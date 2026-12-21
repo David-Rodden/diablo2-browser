@@ -138,6 +138,8 @@ export interface GlobeState {
   readonly potionManaPercent?: number
   /** Optional 25fps frame counter for `0x6FAD6B20` globe fill smoothing. */
   readonly frame?: number
+  /** True when the local player is dead (`PLRMODE_DEAD = 0x11`, suppresses 2px life clamp & 0..1 -> 1 text clamp). */
+  readonly isDead?: boolean
 }
 
 export interface GlobeBounds {
@@ -179,6 +181,9 @@ export const MANA_GLOBE_BOUNDS_640: GlobeBounds = {
   height: 80,
 }
 
+export const SHOW_HP_TEXT_STORAGE_KEY = 'd2_show_hp_text'
+export const SHOW_MP_TEXT_STORAGE_KEY = 'd2_show_mp_text'
+
 export class GlobesHud {
   lifeHovered = false
   manaHovered = false
@@ -187,6 +192,43 @@ export class GlobesHud {
   lang: TblLang = 'CHI'
   is640 = false
   smoother = new VitalStatSmoother113c()
+  /** Optional listener invoked when pinned `Show HP Text` / `Show MP Text` changes (`0x6FBCC4B0` / `0x6FBCC4B4`). */
+  onTextPinChanged: ((showHpText: boolean, showMpText: boolean) => void) | null = null
+
+  constructor() {
+    this.restorePersistedTextPins113c()
+  }
+
+  /** `D2Client.dll 0x6FAD7E9C..0x6FAD7ED5`: restore persistent `Show HP Text` (`0x6FBCC4B0`) & `Show MP Text` (`0x6FBCC4B4`). */
+  restorePersistedTextPins113c(explicit?: { readonly showHpText?: boolean; readonly showMpText?: boolean }): void {
+    if (explicit) {
+      if (typeof explicit.showHpText === 'boolean') this.lifeTextPinned = explicit.showHpText
+      if (typeof explicit.showMpText === 'boolean') this.manaTextPinned = explicit.showMpText
+      return
+    }
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const hpSaved = localStorage.getItem(SHOW_HP_TEXT_STORAGE_KEY)
+        if (hpSaved === '0' || hpSaved === '1') this.lifeTextPinned = hpSaved === '1'
+        const mpSaved = localStorage.getItem(SHOW_MP_TEXT_STORAGE_KEY)
+        if (mpSaved === '0' || mpSaved === '1') this.manaTextPinned = mpSaved === '1'
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  private persistTextPins113c(): void {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(SHOW_HP_TEXT_STORAGE_KEY, this.lifeTextPinned ? '1' : '0')
+        localStorage.setItem(SHOW_MP_TEXT_STORAGE_KEY, this.manaTextPinned ? '1' : '0')
+      }
+    } catch {
+      // ignore storage errors
+    }
+    this.onTextPinChanged?.(this.lifeTextPinned, this.manaTextPinned)
+  }
 
   get hoveredGlobe(): 'hp' | 'mana' | null {
     if (this.lifeHovered) return 'hp'
@@ -209,60 +251,60 @@ export class GlobesHud {
 
   /**
    * Compute vertical clip rectangle for a globe given current/max values.
-   * Life Globe (`D2Client.dll 0x6fad7c09..0x6fad7c21`) clamps `clipH` to a minimum of 2px
-   * when `current > 0` so living players remain visible above the `overlap.dc6` bottom rim.
-   * Mana Globe (`D2Client.dll 0x6fad7abd..0x6fad7ad2`) uses `minAlivePixels = 0` (no minimum clamp).
+   * Per `D2Client.dll 0x6FAD7ABD..0x6FAD7AC4` (Mana) & `0x6FAD7BF7..0x6FAD7C21` (Life):
+   * - Uses truncating integer division `Math.trunc((clampedCur * height) / safeMax)`.
+   * - Life Globe (`0x6FAD7C09..0x6FAD7C21`) clamps `clipH` to `minAlivePixels` (`2`) ONLY when
+   *   `0 < rawClipH <= minAlivePixels` (`test ebx, ebx; jle` skips `0`) AND `!isDead` (`mode != 0x11`).
+   * - Mana Globe (`0x6FAD7A90`) uses `minAlivePixels = 0` (no minimum clamp).
    */
   static computeClipRect(
     bounds: GlobeBounds,
     current: number,
     max: number,
     minAlivePixels = bounds === LIFE_GLOBE_BOUNDS || bounds === LIFE_GLOBE_BOUNDS_640 ? 2 : 0,
+    isDead = false,
   ): { srcY: number; dstY: number; clipH: number; ratio: number } {
     const safeMax = Math.max(1, max)
-    const ratio = Math.max(0, Math.min(1, current / safeMax))
-    const rawClipH = Math.round(bounds.height * ratio)
+    const clampedCur = Math.max(0, Math.min(safeMax, current))
+    const ratio = clampedCur / safeMax
+    const rawClipH = Math.trunc((clampedCur * bounds.height) / safeMax)
     const clipH =
-      current > 0 && minAlivePixels > 0
-        ? Math.min(bounds.height, Math.max(minAlivePixels, rawClipH))
+      !isDead && minAlivePixels > 0 && rawClipH > 0 && rawClipH <= minAlivePixels
+        ? Math.min(bounds.height, minAlivePixels)
         : rawClipH
     const srcY = bounds.height - clipH
     const dstY = bounds.y + srcY
     return { srcY, dstY, clipH, ratio }
   }
 
+  /**
+   * `D2Client.dll 0x6FAD7647..0x6FAD7730`: axis-aligned hover rectangles
+   * `[0x1e..0x6e] x [H - 0x4b .. H - 0x0f]` (`[30..110] x [H-75..H-15]`) for life and
+   * `[W - 0x6f .. W - 0x1f] x [H - 0x4b .. H - 0x0f]` (`[W-111..W-31] x [H-75..H-15]`) for mana.
+   */
   handleMouseMove(logicalX: number, logicalY: number): void {
-    this.lifeHovered = this.hitGlobe(this.lifeGlobeBounds, logicalX, logicalY)
-    this.manaHovered = this.hitGlobe(this.manaGlobeBounds, logicalX, logicalY)
+    const screenW = this.is640 ? 640 : 800
+    const screenH = this.is640 ? 480 : 600
+    const inY = logicalY >= screenH - 75 && logicalY <= screenH - 15
+    this.lifeHovered = inY && logicalX >= 30 && logicalX <= 110
+    this.manaHovered = inY && logicalX >= screenW - 111 && logicalX <= screenW - 31
   }
 
   handleClick(logicalX: number, logicalY: number): boolean {
     const screenW = this.is640 ? 640 : 800
     const screenH = this.is640 ? 480 : 600
-    const inLifeBox =
-      logicalX >= 30 && logicalX <= 105 && logicalY >= screenH - 75 && logicalY <= screenH - 15
-    if (inLifeBox || this.hitGlobe(this.lifeGlobeBounds, logicalX, logicalY)) {
+    const inY = logicalY >= screenH - 75 && logicalY <= screenH - 15
+    if (inY && logicalX >= 30 && logicalX <= 110) {
       this.lifeTextPinned = !this.lifeTextPinned
+      this.persistTextPins113c()
       return true
     }
-    const inManaBox =
-      logicalX >= screenW - 106 &&
-      logicalX <= screenW - 31 &&
-      logicalY >= screenH - 75 &&
-      logicalY <= screenH - 15
-    if (inManaBox || this.hitGlobe(this.manaGlobeBounds, logicalX, logicalY)) {
+    if (inY && logicalX >= screenW - 111 && logicalX <= screenW - 31) {
       this.manaTextPinned = !this.manaTextPinned
+      this.persistTextPins113c()
       return true
     }
     return false
-  }
-
-  private hitGlobe(b: GlobeBounds, x: number, y: number): boolean {
-    const cx = b.x + b.width / 2
-    const cy = b.y + b.height / 2
-    const dx = x - cx
-    const dy = y - cy
-    return dx * dx + dy * dy <= 38 * 38
   }
 
   draw(
@@ -293,8 +335,8 @@ export class GlobesHud {
       state.frame !== undefined
         ? this.smoother.sample(8, manaFixed, maxManaFixed, state.frame)
         : manaFixed
-    const lifeClip = GlobesHud.computeClipRect(lifeBounds, displayHpFixed, maxHpFixed, 2)
-    const manaClip = GlobesHud.computeClipRect(manaBounds, displayManaFixed, maxManaFixed, 0)
+    const lifeClip = GlobesHud.computeClipRect(lifeBounds, displayHpFixed, maxHpFixed, 2, Boolean(state.isDead))
+    const manaClip = GlobesHud.computeClipRect(manaBounds, displayManaFixed, maxManaFixed, 0, Boolean(state.isDead))
     const currentClipH = lifeClip.clipH
     const currentManaClipH = manaClip.clipH
 
@@ -414,20 +456,33 @@ export class GlobesHud {
     }
 
     // 4. Full localized numerical readouts on mouse hover or pinned state via tbl format strings (`panelhealth`, `panelmana`, D2Client.dll 0x6FAD7590)
+    // - Life X = 0x41 (`65` = `lifeBounds.x + 36`), Mana X = `W - 0x50` (`720` @ 800x600 / `560` @ 640x480), Y = `H - 0x5f` (`505` / `385`).
+    // - Uses smoothed `SmoothVitalStat(6/8) >> 8` truncation (`0x6FAD767D..0x6FAD76B2`, `0x6FAD7752`);
+    //   living player (`!isDead`) with `0 <= life <= 1` displays `1` (`0x6FAD76A5..0x6FAD76AE`).
+    const screenW = this.is640 ? 640 : 800
     const tipY = this.is640 ? 385 : 505
     if (this.lifeTextPinned || this.lifeHovered) {
+      let dispHp = displayHpFixed >> 8
+      const dispMaxHp = Math.max(0, maxHpFixed >> 8)
+      if (!state.isDead && dispMaxHp > 0 && dispHp >= 0 && dispHp <= 1) {
+        dispHp = 1
+      } else if (dispHp < 0) {
+        dispHp = 0
+      }
       const tmpl = resolveTblKey('panelhealth', this.lang) ?? (this.lang === 'ENG' ? 'Life: %d / %d' : '生命： %d / %d')
       const text = tmpl
-        .replace(/%[du]/, String(Math.max(0, Math.round(state.hp))))
-        .replace(/%[du]/, String(Math.round(state.maxHp)))
+        .replace(/%[du]/, String(dispHp))
+        .replace(/%[du]/, String(dispMaxHp))
       this.drawGlobeTooltip(ctx, font, text, lifeBounds.x + 36, tipY)
     }
     if (this.manaTextPinned || this.manaHovered) {
+      const dispMana = Math.max(0, displayManaFixed >> 8)
+      const dispMaxMana = Math.max(0, maxManaFixed >> 8)
       const tmpl = resolveTblKey('panelmana', this.lang) ?? (this.lang === 'ENG' ? 'Mana: %d / %d' : '法力： %d / %d')
       const text = tmpl
-        .replace(/%[du]/, String(Math.max(0, Math.round(state.mana))))
-        .replace(/%[du]/, String(Math.round(state.maxMana)))
-      this.drawGlobeTooltip(ctx, font, text, manaBounds.x + 44, tipY)
+        .replace(/%[du]/, String(dispMana))
+        .replace(/%[du]/, String(dispMaxMana))
+      this.drawGlobeTooltip(ctx, font, text, screenW - 0x50, tipY)
     }
   }
 

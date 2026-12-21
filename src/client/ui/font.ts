@@ -13,21 +13,37 @@
 import {
   PD2_D2GL_INI_CONFIG,
   resolveD2GlFontStyle,
+  type D2FontName,
   type D2GlFontStyleResolved,
 } from '../../common/ui/pd2-d2gl.ts'
 import type { UiDataMode } from '../../common/ui/pd2-sgd2freeres.ts'
+import {
+  normalizeD2LangCode113c,
+  type D2LangCode113c,
+  type D2LangSpec113c,
+} from '../../common/ui/d2lang-text-113c.ts'
 
-export type D2FontName =
-  | 'font6'
-  | 'font8'
-  | 'font16'
-  | 'font30'
-  | 'font42'
-  | 'fontexocet10'
-  | 'fontformal10'
-  | 'fontformal11'
-  | 'fontformal12'
-  | 'fontingamechat'
+export type { D2FontName }
+
+/**
+ * Exact 14-slot `D2Win.dll` font table (`0x6F8FC588`, indexed `0..13` by `D2Win!#10184` `SetFont`).
+ */
+export const ALL_D2WIN_FONT_NAMES_113C: readonly D2FontName[] = [
+  'font8', // 0
+  'font16', // 1
+  'font30', // 2
+  'font42', // 3
+  'fontformal10', // 4
+  'fontformal12', // 5
+  'font6', // 6
+  'font24', // 7
+  'fontformal11', // 8
+  'fontexocet10', // 9
+  'fontridiculous', // 10
+  'fontexocet8', // 11
+  'reallythelastsucker', // 12
+  'fontingamechat', // 13
+] as const
 
 export type D2ColorCode =
   | 'white'
@@ -49,7 +65,7 @@ export const D2_COLOR_HEX: Record<D2ColorCode, string> = {
   red: '#ff4d4d',
   green: '#00ff00',
   blue: '#6969ff',
-  gold: '#c8a15a', // authentic pal.pl2 is #c7b377, preserved #c8a15a for tests/ui-hud.test.ts:81 compatibility
+  gold: '#c7b377', // authentic 1.13c pal.pl2 textRgb[4] (D2Win.dll 0x6F8F2940)
   gray: '#696969',
   black: '#000000',
   tan: '#d0c27d',
@@ -119,6 +135,8 @@ export interface FontGlyphMetric {
   readonly y: number
   readonly frameW: number
   readonly frameH: number
+  /** Authentic `.tbl` 14-byte record `u16 frameIdx` (`[rec+8..9]`), used by `D2Win!#10162` `ÿm<X>`. */
+  readonly frameIdx?: number
 }
 
 export interface FontAtlasMeta {
@@ -128,6 +146,8 @@ export interface FontAtlasMeta {
   readonly atlasWidth: number
   readonly atlasHeight: number
   readonly glyphs: readonly FontGlyphMetric[]
+  /** True when `.tbl` glyph codes are non-sequential or exceed 256 (`D2Win:0x6F8F2150` `BinarySearchGlyph`). */
+  readonly sparseCodes?: boolean
 }
 
 export interface TextSpan {
@@ -135,13 +155,45 @@ export interface TextSpan {
   readonly color: D2ColorCode
 }
 
+export type D2FontLocale113c = D2LangSpec113c
+
 /**
- * Authentic Diablo II 1.13c line height, line advance, and baseline constants (`D2WinFont.cpp:82-124`).
+ * Authentic Diablo II v1.13c all 7 locale metric tuples (`D2Win.dll` `0x6F8F3110` `InitFontSystem`):
+ * - `0..5` Latin (`ENG/ESP/DEU/FRA/POR/ITA`): `16 / 16 / 3` (direct glyph lookup)
+ * - `6` `JPN`: `14 / 15 / 5` (binary search glyph lookup)
+ * - `7` `KOR`: `16 / 17 / 5` (binary search glyph lookup)
+ * - `8..9` `SIN/CHI`: `14 / 14 / 2` (binary search glyph lookup)
+ * - `10` `POL`: `13 / 13 / 3` (binary search glyph lookup)
+ * - `11` `RUS`: `16 / 17 / 3` (binary search glyph lookup)
+ * - `12` `ENG_HAN`: `16 / 17 / 3` (direct glyph lookup)
  */
 export const D2_FONT_METRICS_CONSTANTS = {
-  latin: { lineMultiplier: 16, lineAdvance: 16, baselineConstant: 3 },
-  chi: { lineMultiplier: 14, lineAdvance: 14, baselineConstant: 2 },
+  latin: { lineAdvance: 16, lineMultiplier: 16, baselineConstant: 3, usesBinarySearch: false },
+  jpn: { lineAdvance: 14, lineMultiplier: 15, baselineConstant: 5, usesBinarySearch: true },
+  kor: { lineAdvance: 16, lineMultiplier: 17, baselineConstant: 5, usesBinarySearch: true },
+  chi: { lineAdvance: 14, lineMultiplier: 14, baselineConstant: 2, usesBinarySearch: true },
+  pol: { lineAdvance: 13, lineMultiplier: 13, baselineConstant: 3, usesBinarySearch: true },
+  rus: { lineAdvance: 16, lineMultiplier: 17, baselineConstant: 3, usesBinarySearch: true },
+  engHan: { lineAdvance: 16, lineMultiplier: 17, baselineConstant: 3, usesBinarySearch: false },
 } as const
+
+export interface D2FontLocaleTuple113c {
+  readonly lineAdvance: number
+  readonly lineMultiplier: number
+  readonly baselineConstant: number
+  readonly usesBinarySearch: boolean
+}
+
+export function resolveFontLocaleTuple113c(lang: D2FontLocale113c = 'ENG'): D2FontLocaleTuple113c {
+  const code: D2LangCode113c = normalizeD2LangCode113c(lang)
+  if (code <= 5) return D2_FONT_METRICS_CONSTANTS.latin
+  if (code === 6) return D2_FONT_METRICS_CONSTANTS.jpn
+  if (code === 7) return D2_FONT_METRICS_CONSTANTS.kor
+  if (code === 8 || code === 9) return D2_FONT_METRICS_CONSTANTS.chi
+  if (code === 10) return D2_FONT_METRICS_CONSTANTS.pol
+  if (code === 11) return D2_FONT_METRICS_CONSTANTS.rus
+  return D2_FONT_METRICS_CONSTANTS.engHan
+}
 
 export interface D2FontMetricsCalculation {
   readonly lineHeight: number
@@ -149,63 +201,166 @@ export interface D2FontMetricsCalculation {
   readonly baseline: number
 }
 
-export function computeFontMetrics113c(nHeight: number, lang: 'ENG' | 'CHI' = 'ENG'): D2FontMetricsCalculation {
-  const lineMultiplier = lang === 'CHI' ? 14 : 16
-  const lineAdvance = lang === 'CHI' ? 14 : 16
-  const baselineConstant = lang === 'CHI' ? 2 : 3
+export function computeFontMetrics113c(
+  nHeight: number,
+  lang: D2FontLocale113c = 'ENG',
+): D2FontMetricsCalculation {
+  const tuple = resolveFontLocaleTuple113c(lang)
   return {
-    lineHeight: Math.trunc((lineMultiplier * nHeight) / 10),
-    lineAdvance: Math.trunc((lineAdvance * nHeight) / 10),
-    baseline: Math.trunc((baselineConstant * nHeight) / 10),
+    lineHeight: Math.trunc((tuple.lineMultiplier * nHeight) / 10),
+    lineAdvance: Math.trunc((tuple.lineAdvance * nHeight) / 10),
+    baseline: Math.trunc((tuple.baselineConstant * nHeight) / 10),
   }
 }
 
 /**
- * Parse a `Woo!\x01` `.tbl` font metrics binary (`D2WinFont.cpp` & `D2FontStrc`).
+ * `D2Win.dll` `0x6F8F1E80` (`GetBlockHeight`, called by `#10177` `0x6F8F2700` `GetTextDimensions` &
+ * `#10013` `0x6F8F2E90` `DrawFramedTextBg`):
+ * Multiplies `nLines * blockHeightMult * nHeight` BEFORE truncating division by 10 (`0x66666667`).
+ */
+export function computeBlockHeight113c(
+  nLines: number,
+  nHeight: number,
+  lang: D2FontLocale113c = 'ENG',
+): number {
+  const lines = Math.max(0, Math.trunc(nLines))
+  if (lines === 0) return 0
+  const tuple = resolveFontLocaleTuple113c(lang)
+  return Math.trunc((lines * tuple.lineMultiplier * nHeight) / 10)
+}
+
+/**
+ * `D2Win.dll` `0x6F8F2150` (`BinarySearchGlyph`, installed in `[0x6F901508]` for JPN/KOR/SIN/CHI/POL/RUS):
+ * Binary-searches sorted `.tbl` glyph records on `u16 code = [rec+0]`, capped at 1001 iterations
+ * (`cmp ebx, 0x3e8; jg`), returning fallback record `31` (`+0x1b2 = 31*14`) on miss.
+ */
+export function binarySearchGlyph113c<T extends { readonly code: number }>(
+  glyphs: readonly T[],
+  code: number,
+): T | undefined {
+  if (glyphs.length === 0) return undefined
+  let lo = 0
+  let hi = glyphs.length - 1
+  let iters = 0
+  const target = code & 0xffff
+  while (hi >= lo) {
+    const mid = (lo + hi) >> 1
+    const rec = glyphs[mid]!
+    iters += 1
+    if (rec.code === target) return rec
+    if (target < rec.code) {
+      hi = mid - 1
+    } else {
+      lo = mid + 1
+    }
+    if (iters > 0x3e8) break
+  }
+  return glyphs[31] ?? glyphs[0]
+}
+
+/**
+ * `D2Win.dll` `0x6F8F21D0` (Latin direct lookup) vs `0x6F8F2150` (`BinarySearchGlyph`):
+ * - For non-Latin / sparse / `>256`-glyph tables: binary searches on `u16 code`, falling back to record `31`.
+ * - For Latin direct lookup: returns `glyphs[code]` for `code < 256`, falling back to record `0` for `code >= 256`.
+ */
+export function lookupGlyph113c(
+  meta: FontAtlasMeta,
+  code: number,
+  lang: D2FontLocale113c = 'ENG',
+): FontGlyphMetric | undefined {
+  const tuple = resolveFontLocaleTuple113c(lang)
+  if (tuple.usesBinarySearch || meta.sparseCodes || meta.glyphs.length > 256) {
+    return binarySearchGlyph113c(meta.glyphs, code)
+  }
+  const u16 = code & 0xffff
+  if (u16 < meta.glyphs.length && u16 < 256 && meta.glyphs[u16]?.code === u16) {
+    return meta.glyphs[u16]
+  }
+  return meta.glyphs[0]
+}
+
+/**
+ * Parse a `Woo!\x01` `.tbl` font metrics binary (`D2Win.dll` `0x6F8F2B40` `sInitFontCache` & `0x6F8F2150`):
+ * Reads `u16 glyphCount = tbl[8..9]`, `nHeight = tbl[10]`, `nWidth = tbl[11]`, and all `glyphCount`
+ * 14-byte glyph records including their `u16 code = rec[0..1]`.
  */
 export function parseFontTblMetrics(
   tblBytes: Uint8Array,
-  lang: 'ENG' | 'CHI' = 'ENG',
+  lang: D2FontLocale113c = 'ENG',
 ): {
   lineHeight: number
   capHeight: number
   nHeight: number
   nWidth: number
+  glyphCount: number
   lineAdvance: number
   baseline: number
+  codes: number[]
   widths: number[]
   heights: number[]
   frameIndices: number[]
+  glyphs: FontGlyphMetric[]
+  sparseCodes: boolean
 } {
-  if (tblBytes.length < 3596) {
-    throw new Error(`Font tbl too short: expected at least 3596 bytes (12 header + 256*14 characters), got ${tblBytes.length}`)
+  if (tblBytes.length < 12) {
+    throw new Error(`Font tbl too short: expected at least 12-byte header, got ${tblBytes.length}`)
   }
   const magic = new TextDecoder('latin1').decode(tblBytes.slice(0, 4))
   if (magic !== 'Woo!') {
     throw new Error(`Invalid font tbl signature: ${magic}`)
   }
+  const glyphCount = tblBytes[8]! | (tblBytes[9]! << 8)
+  const expectedMinBytes = 12 + glyphCount * 14
+  if (tblBytes.length < expectedMinBytes || glyphCount === 0) {
+    throw new Error(
+      `Font tbl too short: expected at least ${expectedMinBytes} bytes (12 header + ${glyphCount}*14 characters), got ${tblBytes.length}`,
+    )
+  }
   const nHeight = tblBytes[10]!
   const nWidth = tblBytes[11]!
   const metrics = computeFontMetrics113c(nHeight, lang)
+  const codes: number[] = []
   const widths: number[] = []
   const heights: number[] = []
   const frameIndices: number[] = []
-  for (let i = 0; i < 256; i++) {
+  const glyphs: FontGlyphMetric[] = []
+  let sparseCodes = glyphCount > 256
+  for (let i = 0; i < glyphCount; i++) {
     const off = 12 + i * 14
-    widths.push(tblBytes[off + 3]!)
-    heights.push(tblBytes[off + 4]!)
-    frameIndices.push(tblBytes[off + 8]! | (tblBytes[off + 9]! << 8))
+    const code = tblBytes[off]! | (tblBytes[off + 1]! << 8)
+    const width = tblBytes[off + 3]!
+    const height = tblBytes[off + 4]!
+    const frameIdx = tblBytes[off + 8]! | (tblBytes[off + 9]! << 8)
+    if (code !== i) sparseCodes = true
+    codes.push(code)
+    widths.push(width)
+    heights.push(height)
+    frameIndices.push(frameIdx)
+    glyphs.push({
+      code,
+      width,
+      height,
+      x: 0,
+      y: 0,
+      frameW: width,
+      frameH: height,
+      frameIdx,
+    })
   }
   return {
     lineHeight: nHeight,
     capHeight: nWidth,
     nHeight,
     nWidth,
+    glyphCount,
     lineAdvance: metrics.lineAdvance,
     baseline: metrics.baseline,
+    codes,
     widths,
     heights,
     frameIndices,
+    glyphs,
+    sparseCodes,
   }
 }
 
@@ -260,27 +415,35 @@ export function parseColoredText(input: string, defaultColor: D2ColorCode = 'whi
 export const FONT_TBL_NHEIGHT_113C: Record<D2FontName, number> = {
   font6: 7,
   font8: 14,
+  fontexocet8: 13,
   fontexocet10: 10,
   fontformal10: 15,
   fontformal11: 16,
   fontformal12: 20,
   fontingamechat: 15,
   font16: 10,
+  font24: 15,
   font30: 19,
   font42: 27,
+  fontridiculous: 7,
+  reallythelastsucker: 7,
 }
 
 export const FONT_PX_SIZE: Record<D2FontName, number> = {
   font6: 10,
   font8: 11,
+  fontexocet8: 11,
   fontformal10: 11,
   fontingamechat: 12,
   fontformal11: 13,
   fontexocet10: 13,
   fontformal12: 14,
   font16: 16,
+  font24: 22,
   font30: 26,
   font42: 33,
+  fontridiculous: 12,
+  reallythelastsucker: 10,
 }
 
 /**
@@ -291,14 +454,18 @@ export const FONT_PX_SIZE: Record<D2FontName, number> = {
 export const FONT_BASELINE_OFFSET: Record<D2FontName, number> = {
   font6: 8,
   font8: 11,
+  fontexocet8: 11,
   fontformal10: 15,
   fontexocet10: 13,
   font16: 13,
+  font24: 19,
   fontingamechat: 16,
   fontformal11: 23,
   font30: 23,
   fontformal12: 25,
   font42: 32,
+  fontridiculous: 11,
+  reallythelastsucker: 9,
 }
 
 export const D2_EXOCET_FONT_STACK =
@@ -712,6 +879,137 @@ const PL2_TEXT_SHIFTS: Record<D2ColorCode, Record<number, readonly [number, numb
 }
 
 /**
+ * Authentic Diablo II v1.13c per-act (`ACT2..ACT5`) `pal.pl2` `textShifts` RGB deltas relative to
+ * Act 1 (`PL2_TEXT_SHIFTS`), extracted directly from official v1.13c `data/global/palette/ACT2..5/pal.pl2`
+ * (`D2Win.dll` `0x6F8F2940` `DrawTextMultiLine`).
+ */
+export const PL2_TEXT_SHIFTS_ACT_OVERRIDES_113C: Readonly<
+  Record<2 | 3 | 4 | 5, Partial<Record<D2ColorCode, Readonly<Record<number, readonly [number, number, number]>>>>>
+> = {
+  2: {
+    green: { 1314832: [12, 12, 8] },
+    gold: {
+      789512: [8, 8, 8], 1841160: [20, 16, 16], 1842204: [20, 16, 16], 2630684: [32, 24, 20],
+      4735008: [60, 52, 36], 4737096: [60, 52, 36], 5787720: [72, 64, 44], 5789784: [72, 64, 44],
+      6576180: [80, 68, 48], 6579300: [80, 68, 48], 7627836: [88, 76, 52], 8684676: [104, 92, 68],
+      9206864: [112, 100, 72], 10262676: [128, 112, 72], 11312228: [136, 116, 76], 12895428: [156, 136, 92],
+      16041068: [184, 168, 124], 16053492: [184, 168, 124],
+    },
+    tan: {
+      789512: [8, 8, 8], 1841160: [20, 16, 16], 1842204: [20, 16, 16], 2630684: [36, 28, 16],
+      2892816: [36, 28, 24], 2894892: [36, 28, 24], 4735008: [60, 52, 36], 4737096: [60, 52, 36],
+      5523496: [72, 64, 44], 5787720: [72, 64, 44], 5789784: [72, 64, 44], 6576180: [88, 76, 52],
+      6579300: [88, 76, 52], 8156272: [96, 88, 64], 8684676: [104, 92, 68], 9206864: [112, 100, 72],
+      10262676: [128, 112, 72], 12895428: [160, 140, 100], 16041068: [196, 180, 136], 16053492: [196, 180, 136],
+    },
+    yellow: { 1314832: [24, 16, 8] },
+    darkgreen: {
+      1841160: [4, 4, 4], 1842204: [4, 4, 4], 2630684: [12, 12, 8], 2892816: [12, 12, 8], 2894892: [12, 12, 8],
+    },
+    brightgreen: { 1314832: [4, 4, 4], 1841160: [12, 12, 8], 1842204: [12, 12, 8] },
+  },
+  3: {
+    green: { 789512: [4, 12, 0], 1314832: [4, 12, 0], 1841160: [12, 24, 4], 1842204: [12, 24, 4] },
+    gold: {
+      789512: [8, 8, 8], 1841160: [24, 20, 12], 1842204: [24, 20, 12], 2630684: [32, 24, 20],
+      4735008: [52, 48, 32], 4737096: [52, 48, 32],
+    },
+    tan: {
+      789512: [8, 8, 8], 1314832: [20, 16, 8], 1841160: [24, 20, 12], 1842204: [24, 20, 12],
+      2630684: [36, 28, 16], 2892816: [36, 36, 20], 2894892: [36, 36, 20],
+    },
+    orange: {
+      789512: [12, 8, 0], 1314832: [20, 16, 0], 1841160: [24, 20, 4], 1842204: [24, 20, 4],
+      2630684: [32, 28, 4], 2892816: [32, 28, 4], 2894892: [32, 28, 4],
+    },
+    yellow: { 1314832: [20, 16, 8] },
+    darkgreen: {
+      789512: [4, 4, 0], 1314832: [4, 12, 0], 1841160: [4, 12, 0], 1842204: [4, 12, 0],
+      2630684: [4, 12, 0], 2892816: [4, 12, 0], 2894892: [4, 12, 0], 3684408: [12, 24, 4],
+      3945496: [12, 24, 4], 3946544: [12, 24, 4],
+    },
+    brightgreen: {
+      789512: [4, 12, 0], 1314832: [4, 12, 0], 1841160: [4, 12, 0], 1842204: [4, 12, 0],
+      2630684: [12, 24, 4], 2892816: [12, 24, 4], 2894892: [12, 24, 4],
+    },
+  },
+  4: {
+    green: {
+      789512: [4, 4, 0], 6576180: [0, 124, 0], 6579300: [0, 124, 0], 7627836: [0, 124, 0],
+      8156272: [0, 124, 0], 8684676: [0, 124, 0], 9206864: [0, 124, 0], 10262676: [0, 124, 0], 11312228: [0, 124, 0],
+    },
+    gold: { 1841160: [20, 16, 12], 1842204: [20, 16, 12], 2630684: [32, 24, 20] },
+    tan: { 1314832: [16, 16, 12], 2630684: [36, 28, 16], 3684408: [44, 40, 32] },
+    orange: {
+      8684676: [152, 88, 8], 9206864: [152, 88, 8], 10262676: [164, 104, 12], 11312228: [164, 104, 12],
+      12895428: [184, 132, 20], 16041068: [232, 156, 32], 16053492: [232, 156, 32],
+    },
+    yellow: { 1314832: [24, 16, 8] },
+    darkgreen: {
+      789512: [4, 4, 0], 1314832: [4, 4, 0], 1841160: [4, 4, 0], 1842204: [4, 4, 0],
+      16041068: [0, 124, 0], 16053492: [0, 124, 0],
+    },
+    brightgreen: {
+      789512: [4, 4, 0], 8684676: [0, 124, 0], 9206864: [0, 124, 0], 10262676: [0, 124, 0],
+      11312228: [0, 124, 0], 12895428: [0, 124, 0],
+    },
+  },
+  5: {
+    red: { 16041068: [248, 56, 100], 16053492: [248, 56, 100] },
+    green: {
+      1314832: [12, 12, 8], 2630684: [0, 52, 0], 2892816: [0, 52, 0], 2894892: [0, 52, 0],
+      3684408: [0, 52, 0], 3945496: [0, 52, 0], 3946544: [0, 52, 0], 4735008: [0, 52, 0],
+      4737096: [0, 52, 0], 7627836: [0, 132, 0], 8156272: [0, 132, 0], 8684676: [0, 132, 0],
+      9206864: [0, 132, 0], 10262676: [0, 132, 0], 11312228: [12, 196, 28], 12895428: [12, 196, 28],
+    },
+    blue: { 16041068: [92, 112, 228], 16053492: [92, 112, 228] },
+    gold: {
+      789512: [8, 8, 8], 1841160: [20, 16, 16], 1842204: [20, 16, 16], 2630684: [32, 24, 20],
+      2892816: [36, 32, 20], 2894892: [36, 32, 20], 4735008: [52, 48, 32], 4737096: [52, 48, 32],
+    },
+    tan: {
+      789512: [8, 8, 8], 1841160: [20, 16, 16], 1842204: [20, 16, 16], 2630684: [36, 32, 20],
+      2892816: [36, 32, 20], 2894892: [36, 32, 20],
+    },
+    yellow: { 1314832: [24, 16, 8] },
+    darkgreen: {
+      1841160: [4, 4, 4], 1842204: [4, 4, 4], 2630684: [12, 12, 8], 2892816: [12, 12, 8],
+      2894892: [12, 12, 8], 4735008: [0, 52, 0], 4737096: [0, 52, 0], 5523496: [0, 52, 0],
+      5787720: [0, 52, 0], 5789784: [0, 52, 0], 6576180: [0, 52, 0], 6579300: [0, 52, 0],
+      7627836: [0, 52, 0], 8156272: [0, 52, 0], 8684676: [0, 52, 0], 9206864: [0, 52, 0],
+      10262676: [0, 52, 0], 16041068: [0, 132, 0], 16053492: [0, 132, 0],
+    },
+    brightgreen: {
+      1314832: [4, 4, 4], 1841160: [12, 12, 8], 1842204: [12, 12, 8], 3684408: [0, 52, 0],
+      3945496: [0, 52, 0], 3946544: [0, 52, 0], 4735008: [0, 52, 0], 4737096: [0, 52, 0],
+      5523496: [0, 52, 0], 5787720: [0, 52, 0], 5789784: [0, 52, 0], 6576180: [0, 52, 0],
+      6579300: [0, 52, 0], 9206864: [0, 132, 0], 10262676: [0, 132, 0], 11312228: [0, 132, 0],
+      12895428: [0, 132, 0], 16041068: [12, 196, 28], 16053492: [12, 196, 28],
+    },
+  },
+}
+
+/**
+ * Resolve the authentic v1.13c per-act `pal.pl2` `textShifts` RGB triple for `color` and base Act-1 `rgbKey`.
+ */
+export function resolvePl2TextShiftRgb113c(
+  color: D2ColorCode,
+  rgbKey: number,
+  act: number = 1,
+): readonly [number, number, number] | undefined {
+  const actNum = Math.max(1, Math.min(5, Math.trunc(act || 1)))
+  if (actNum >= 2 && actNum <= 5) {
+    const ov = PL2_TEXT_SHIFTS_ACT_OVERRIDES_113C[actNum as 2 | 3 | 4 | 5][color]?.[rgbKey]
+    if (ov) return ov
+  }
+  return PL2_TEXT_SHIFTS[color]?.[rgbKey]
+}
+
+/** Size of one `DATA\GLOBAL\UI\Font\MonsterIndicators.dc6` frame (13 frames of 15x15). */
+export const MONSTER_INDICATOR_CELL_SIZE_113C = 15
+export const MONSTER_INDICATOR_FRAME_COUNT_113C = 13
+
+/**
  * `font6` tinted atlases used by the first in-game panels (character sheet, hireling, party trade,
  * minimap). Under D2GL HD text `font6` keeps the DC6 blit path, so each first-use color would
  * otherwise run a synchronous `getImageData`/`putImageData` pass in the middle of a render frame
@@ -727,6 +1025,8 @@ export class D2FontRenderer {
   private metas: Record<string, FontAtlasMeta> = {}
   private images = new Map<string, HTMLImageElement | HTMLCanvasElement>()
   private tintedCache = new Map<string, HTMLCanvasElement>()
+  private monsterIndicatorsImage: HTMLImageElement | HTMLCanvasElement | null = null
+  private activeAct: 1 | 2 | 3 | 4 | 5 = 1
   private dataMode: UiDataMode
   private hdText: boolean
   private hdTextScale: number
@@ -790,6 +1090,46 @@ export class D2FontRenderer {
   /** Resolve the D2GL font style entry (`Data/assets/atlases/{default,chi}.txt`) for `font` and `lang`. */
   getD2GlFontStyle(font: D2FontName = 'font16', lang: 'ENG' | 'CHI' = 'ENG'): D2GlFontStyleResolved {
     return resolveD2GlFontStyle(font, lang, this.hdTextScale)
+  }
+
+  /** Current act (`1..5`) selecting the active `actN/pal.pl2` `textShifts` remap table (`D2Win:0x6F8F2940`). */
+  getAct(): 1 | 2 | 3 | 4 | 5 {
+    return this.activeAct
+  }
+
+  /** Switch active act (`1..5`) for per-act `pal.pl2` text tinting and invalidate cached tinted atlases. */
+  setAct(act: number): void {
+    const clamped = Math.max(1, Math.min(5, Math.trunc(act || 1))) as 1 | 2 | 3 | 4 | 5
+    if (this.activeAct === clamped) return
+    this.activeAct = clamped
+    this.tintedCache.clear()
+  }
+
+  /** Register or inspect the `DATA\GLOBAL\UI\Font\MonsterIndicators.dc6` sprite strip (`D2Win:0x6F8F331B`). */
+  setMonsterIndicatorsImage(img: HTMLImageElement | HTMLCanvasElement | null): void {
+    this.monsterIndicatorsImage = img
+  }
+
+  getMonsterIndicatorsImage(): HTMLImageElement | HTMLCanvasElement | null {
+    return this.monsterIndicatorsImage
+  }
+
+  /**
+   * `D2Win.dll` `0x6F8F2B40` (`sInitFontCache`): on-demand load of a raw `.tbl` metrics file into the font cache.
+   */
+  loadFontTblMetrics113c(font: D2FontName, tblBytes: Uint8Array, lang: D2FontLocale113c = 'ENG'): FontAtlasMeta {
+    const parsed = parseFontTblMetrics(tblBytes, lang)
+    const meta: FontAtlasMeta = {
+      name: font,
+      lineHeight: parsed.nHeight,
+      capHeight: parsed.nWidth,
+      atlasWidth: 0,
+      atlasHeight: 0,
+      glyphs: parsed.glyphs,
+      sparseCodes: parsed.sparseCodes,
+    }
+    this.metas[font] = meta
+    return meta
   }
 
   /** Whether font metrics or atlases are loaded. */
@@ -895,7 +1235,6 @@ export class D2FontRenderer {
     if (!ctx) return baseImg
     ctx.drawImage(baseImg, 0, 0)
 
-    const colorShift = PL2_TEXT_SHIFTS[color]
     if (typeof ctx.getImageData === 'function' && typeof ctx.putImageData === 'function') {
       try {
         const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height)
@@ -910,7 +1249,7 @@ export class D2FontRenderer {
             continue
           }
           const rgbKey = (d[i]! << 16) | (d[i + 1]! << 8) | d[i + 2]!
-          const mapped = colorShift?.[rgbKey]
+          const mapped = resolvePl2TextShiftRgb113c(color, rgbKey, this.activeAct)
           if (mapped) {
             d[i] = mapped[0]
             d[i + 1] = mapped[1]
@@ -950,23 +1289,93 @@ export class D2FontRenderer {
    * Compute 1.13c lineHeight, lineAdvance (`0x6F8F2ADB`), and baseline (`0x6F8F352A`)
    * from `tbl[10]` using truncating integer division (`D2Win.dll` `0x6F8F3110`).
    */
-  getFontMetrics113c(font: D2FontName = 'font16', lang: 'ENG' | 'CHI' = 'ENG'): D2FontMetricsCalculation {
+  getFontMetrics113c(font: D2FontName = 'font16', lang: D2FontLocale113c = 'ENG'): D2FontMetricsCalculation {
     return computeFontMetrics113c(this.getFontHeight113c(font), lang)
   }
 
   /**
    * Return 1.13c multi-line vertical step (`(lineAdvanceMult * tbl[10]) / 10` truncated at `0x6F8F2ADB`).
    */
-  getLineAdvance113c(font: D2FontName = 'font16', lang: 'ENG' | 'CHI' = 'ENG'): number {
+  getLineAdvance113c(font: D2FontName = 'font16', lang: D2FontLocale113c = 'ENG'): number {
     return this.getFontMetrics113c(font, lang).lineAdvance
   }
 
-  private measureGlyphCode(code: number, _font: D2FontName, meta: FontAtlasMeta | undefined, pxSize: number): number {
+  /**
+   * `D2Win.dll` `0x6F8F1E80` (`GetBlockHeight`): `trunc(nLines * blockHeightMult * tbl[10] / 10)`
+   * multiplying `nLines` BEFORE dividing by 10.
+   */
+  getBlockHeight113c(nLines: number, font: D2FontName = 'font16', lang: D2FontLocale113c = 'ENG'): number {
+    return computeBlockHeight113c(nLines, this.getFontHeight113c(font), lang)
+  }
+
+  /**
+   * `D2Win.dll` `#10177` (`0x6F8F2700` `GetTextDimensions`):
+   * Returns `{ width: measureText(text, font), height: getBlockHeight113c(nLines, font, lang) }`.
+   */
+  getTextDimensions113c(
+    text: string,
+    font: D2FontName = 'font16',
+    lang: D2FontLocale113c = 'ENG',
+  ): { readonly width: number; readonly height: number } {
+    if (!text) return { width: 0, height: 0 }
+    let lineCount = 1
+    for (let i = 0; i < text.length; i += 1) {
+      if (text.charCodeAt(i) === 0x0a) lineCount += 1
+    }
+    return {
+      width: this.measureText(text, font),
+      height: this.getBlockHeight113c(lineCount, font, lang),
+    }
+  }
+
+  private measureGlyphCode(
+    code: number,
+    _font: D2FontName,
+    meta: FontAtlasMeta | undefined,
+    pxSize: number,
+    lang: D2FontLocale113c = 'ENG',
+  ): number {
     const normalized = normalizeDc6CharCode(code)
-    if (normalized < 256 && meta?.glyphs[normalized]) {
-      return meta.glyphs[normalized]!.width
+    if (meta && meta.glyphs.length > 0) {
+      if (meta.sparseCodes || meta.glyphs.length > 256) {
+        const rec = binarySearchGlyph113c(meta.glyphs, normalized)
+        if (rec) return rec.width
+      } else if (normalized < 256) {
+        const rec = meta.glyphs[normalized] ?? meta.glyphs[0]
+        if (rec) return rec.width
+      } else if (resolveFontLocaleTuple113c(lang).usesBinarySearch && meta.glyphs[31]) {
+        // Hybrid web mode still uses pxSize for unbaked CJK glyphs on 256-entry Latin atlases
+        return pxSize
+      }
     }
     return normalized > 255 ? pxSize : Math.round(pxSize * 0.58)
+  }
+
+  /**
+   * `D2Win.dll` `#10055` (`0x6F8F2080` `GetRawWidthN`):
+   * Sums glyph width byte `[rec+3]` for up to `maxChars` UTF-16 code units,
+   * skipping ONLY `'\n'` (`0x0A`) and NOT stripping `'ÿc'`/`'ÿm'` (`0xFF`) escapes.
+   */
+  measureRawWidthN113c(text: string, maxChars: number, font: D2FontName = 'font16'): number {
+    if (!text || maxChars <= 0) return 0
+    const meta = this.metas[font]
+    const pxSize = FONT_PX_SIZE[font]
+    const limit = Math.min(maxChars, text.length)
+    let total = 0
+    for (let i = 0; i < limit; i += 1) {
+      const code = text.charCodeAt(i)
+      if (code === 0x0a) continue
+      total += this.measureGlyphCode(code, font, meta, pxSize)
+    }
+    return total
+  }
+
+  /**
+   * `D2Win.dll` `#10028` (`0x6F8F2B20` `GetRawWidth`):
+   * Calls `strlen` then tail-calls `#10055` `GetRawWidthN` without stripping `'ÿc'`/`'ÿm'`.
+   */
+  measureRawWidth113c(text: string, font: D2FontName = 'font16'): number {
+    return this.measureRawWidthN113c(text, text.length, font)
   }
 
   /**
@@ -1072,6 +1481,130 @@ export class D2FontRenderer {
     return false
   }
 
+  private resolveMonsterIndicatorFrameIndex(code: number, font: D2FontName): number {
+    const meta = this.metas[font]
+    const g = meta ? lookupGlyph113c(meta, code) : undefined
+    const rawFrame = g?.frameIdx ?? code
+    if (rawFrame >= 0 && rawFrame < MONSTER_INDICATOR_FRAME_COUNT_113C) return rawFrame
+    return ((rawFrame % MONSTER_INDICATOR_FRAME_COUNT_113C) + MONSTER_INDICATOR_FRAME_COUNT_113C) % MONSTER_INDICATOR_FRAME_COUNT_113C
+  }
+
+  private drawMonsterIndicatorFrame(
+    ctx: CanvasRenderingContext2D,
+    code: number,
+    font: D2FontName,
+    x: number,
+    baseY: number,
+  ): number {
+    const meta = this.metas[font]
+    const pxSize = FONT_PX_SIZE[font]
+    const adv = this.measureGlyphCode(0x6d, font, meta, pxSize)
+    const img = this.monsterIndicatorsImage
+    if (img && typeof ctx.drawImage === 'function') {
+      const frameIdx = this.resolveMonsterIndicatorFrameIndex(code, font)
+      const cell = MONSTER_INDICATOR_CELL_SIZE_113C
+      ctx.drawImage(
+        img,
+        frameIdx * cell,
+        0,
+        cell,
+        cell,
+        Math.round(x),
+        Math.round(baseY - cell + 2),
+        cell,
+        cell,
+      )
+    }
+    return adv
+  }
+
+  /**
+   * `D2Win.dll` `#10162` (`0x6F8F1C30` `DrawClippedText`, called by `D2Client:0x6FB2BD50..0x6FB2BE43`
+   * for scrolling NPC speech):
+   * - Clips vertically inside `clipRect` (`D2gfx!#10074`).
+   * - Skips `'ÿc<X>'` WITHOUT changing the active text color (`0x6F8F1CC7..0x6F8F1CE7`).
+   * - Draws inline `'ÿm<X>'` icon glyphs from `DATA\GLOBAL\UI\Font\MonsterIndicators.dc6` (`0x6F8F1CEE..0x6F8F1D35`).
+   */
+  drawClippedText113c(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    x: number,
+    y: number,
+    clipRect: { readonly x: number; readonly y: number; readonly w: number; readonly h: number } | null,
+    options: {
+      font?: D2FontName
+      color?: D2ColorCode
+      align?: 'left' | 'center' | 'right'
+      shadow?: boolean
+      lang?: D2FontLocale113c
+    } = {},
+  ): void {
+    const font = options.font ?? 'fontformal11'
+    const color = options.color ?? 'white'
+    const lang = options.lang ?? 'ENG'
+
+    // Strip `ÿc<X>` without changing color (`0x6F8F1CC7`), splitting out `ÿm<X>` indicator tokens (`0x6F8F1CEE`)
+    type ClippedSeg = { readonly kind: 'text'; readonly text: string } | { readonly kind: 'indicator'; readonly code: number }
+    const segs: ClippedSeg[] = []
+    let buf = ''
+    for (let i = 0; i < text.length; i += 1) {
+      if (text.charCodeAt(i) === 0xff && i + 1 < text.length) {
+        const tag = text[i + 1]!
+        if (tag === 'c' || tag === 'C') {
+          i += i + 2 < text.length ? 2 : 1
+          continue
+        }
+        if (tag === 'm' || tag === 'M') {
+          if (buf.length > 0) {
+            segs.push({ kind: 'text', text: buf })
+            buf = ''
+          }
+          const code = i + 2 < text.length ? text.charCodeAt(i + 2) : 0
+          segs.push({ kind: 'indicator', code })
+          i += i + 2 < text.length ? 2 : 1
+          continue
+        }
+      }
+      buf += text[i]!
+    }
+    if (buf.length > 0) segs.push({ kind: 'text', text: buf })
+
+    ctx.save()
+    if (clipRect && typeof ctx.beginPath === 'function' && typeof ctx.rect === 'function' && typeof ctx.clip === 'function') {
+      ctx.beginPath()
+      ctx.rect(clipRect.x, clipRect.y, clipRect.w, clipRect.h)
+      ctx.clip()
+    }
+    let curX = Math.round(x)
+    const align = options.align ?? 'left'
+    if (align === 'center' || align === 'right') {
+      const meta = this.metas[font]
+      const pxSize = FONT_PX_SIZE[font]
+      const indAdv = this.measureGlyphCode(0x6d, font, meta, pxSize)
+      let totalW = 0
+      for (const seg of segs) {
+        totalW += seg.kind === 'indicator' ? indAdv : this.measureText(seg.text, font)
+      }
+      curX = align === 'center' ? Math.round(x - totalW / 2) : Math.round(x - totalW)
+    }
+    const drawLang: 'ENG' | 'CHI' = normalizeD2LangCode113c(lang) === 9 || normalizeD2LangCode113c(lang) === 8 ? 'CHI' : 'ENG'
+    for (const seg of segs) {
+      if (seg.kind === 'indicator') {
+        curX += this.drawMonsterIndicatorFrame(ctx, seg.code, font, curX, Math.round(y))
+      } else {
+        this.drawText(ctx, seg.text, curX, y, {
+          font,
+          color,
+          align: 'left',
+          ...(options.shadow !== undefined ? { shadow: options.shadow } : {}),
+          lang: drawLang,
+        })
+        curX += this.measureText(seg.text, font)
+      }
+    }
+    ctx.restore()
+  }
+
   /**
    * Draw text onto a CanvasRenderingContext2D using D2GL HD Text vector typography
    * (`ExocetBlizzardMedium.otf` / `Formal436BT.ttf` / `Chi.ttf`) in `'pd2'` mode (`hd_text = true`),
@@ -1109,6 +1642,44 @@ export class D2FontRenderer {
         })
         if (lineSpans.length > 0) {
           carryColor = lineSpans[lineSpans.length - 1]!.color
+        }
+      }
+      return
+    }
+
+    // Handle inline `ÿm<X>` / `ÿM<X>` MonsterIndicators.dc6 icon tokens consistently with `measureText`
+    if (text.includes('\xffm') || text.includes('\xffM')) {
+      const spans = parseColoredText(text, defaultColor)
+      const totalW = this.measureText(text, font)
+      let curX = Math.round(
+        align === 'center' ? x - totalW / 2 : align === 'right' ? x - totalW : x,
+      )
+      const baseY = Math.round(y)
+      for (const span of spans) {
+        let i = 0
+        let segStart = 0
+        while (i < span.text.length) {
+          if (
+            span.text.charCodeAt(i) === 0xff &&
+            (span.text[i + 1] === 'm' || span.text[i + 1] === 'M')
+          ) {
+            if (i > segStart) {
+              const part = span.text.slice(segStart, i)
+              this.drawText(ctx, part, curX, baseY, { ...options, color: span.color, align: 'left' })
+              curX += this.measureText(part, font)
+            }
+            const code = i + 2 < span.text.length ? span.text.charCodeAt(i + 2) : 0
+            curX += this.drawMonsterIndicatorFrame(ctx, code, font, curX, baseY)
+            i += i + 2 < span.text.length ? 3 : 2
+            segStart = i
+          } else {
+            i += 1
+          }
+        }
+        if (segStart < span.text.length) {
+          const tail = span.text.slice(segStart)
+          this.drawText(ctx, tail, curX, baseY, { ...options, color: span.color, align: 'left' })
+          curX += this.measureText(tail, font)
         }
       }
       return

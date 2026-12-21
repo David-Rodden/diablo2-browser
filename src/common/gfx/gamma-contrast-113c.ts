@@ -29,8 +29,17 @@ export const CONTRAST_MAX_113C = 100
  */
 export const CONTRAST_DEFAULT_113C = 100
 
-/** Number of discrete steps on the 1.13c Gamma and Contrast OptBar sliders (`0..20`, count = 21). */
+/** Number of discrete steps on the 1.13c Gamma OptBar slider (`0..20`, count = 21; `.data 0x6FB99560+0x120 = 0x15`). */
+export const GAMMA_SLIDER_STEPS_113C = 21
+
+/** Legacy alias for Gamma's 21-step count (`0..20`). Contrast uses {@link CONTRAST_SLIDER_STEPS_113C} (`100`). */
 export const GAMMA_CONTRAST_SLIDER_STEPS_113C = 21
+
+/**
+ * Number of discrete steps on the 1.13c Contrast OptBar slider (`0..99`, count = `0x64` = 100).
+ * Verified in `D2Client.dll` `.data` at `0x6FB99AB0 + 0x120` and `0x6FB9C548 + 0x120` (`nSteps = 0x64`, `cur = 0x32`).
+ */
+export const CONTRAST_SLIDER_STEPS_113C = 100
 
 /**
  * Clamp and normalize a 1.13c Gamma value into `[55, 255]` (default `155`).
@@ -59,6 +68,7 @@ export function normalizeContrast113c(
  * Converts a 21-step slider index (`0..20`) to a 1.13c Gamma value (`55..255`, step `10`).
  */
 export function gammaFromSliderStep113c(step: number): number {
+  if (!Number.isFinite(step)) return GAMMA_DEFAULT_113C
   const clampedStep = Math.max(0, Math.min(GAMMA_CONTRAST_SLIDER_STEPS_113C - 1, Math.trunc(step)))
   return Math.trunc(
     ((GAMMA_MAX_113C - GAMMA_MIN_113C) / (GAMMA_CONTRAST_SLIDER_STEPS_113C - 1)) * clampedStep +
@@ -80,29 +90,31 @@ export function sliderStepFromGamma113c(gamma: number): number {
 }
 
 /**
- * `D2Client.dll` `0x6FB13620(maxVal = 0x64, minVal = 0, row)`:
- * Converts a 21-step slider index (`0..20`) to a 1.13c Contrast value (`0..100`, step `5`).
+ * `D2Client.dll` `0x6FB14110` -> `0x6FB13620(maxVal = 0x64, minVal = 0, row)` with `nSteps = 0x64` (100):
+ * Converts a 100-step Contrast slider index (`0..99`) to a 1.13c Contrast registry value (`0..100`)
+ * via `Math.trunc((100 / 99) * step)`.
  */
 export function contrastFromSliderStep113c(step: number): number {
-  const clampedStep = Math.max(0, Math.min(GAMMA_CONTRAST_SLIDER_STEPS_113C - 1, Math.trunc(step)))
+  if (!Number.isFinite(step)) return CONTRAST_DEFAULT_113C
+  const clampedStep = Math.max(0, Math.min(CONTRAST_SLIDER_STEPS_113C - 1, Math.trunc(step)))
   return Math.trunc(
-    ((CONTRAST_MAX_113C - CONTRAST_MIN_113C) / (GAMMA_CONTRAST_SLIDER_STEPS_113C - 1)) *
+    ((CONTRAST_MAX_113C - CONTRAST_MIN_113C) / (CONTRAST_SLIDER_STEPS_113C - 1)) *
       clampedStep +
       CONTRAST_MIN_113C,
   )
 }
 
 /**
- * `D2Client.dll` `0x6FB136A0(value, maxVal = 0x64, minVal = 0, row)`:
- * Converts a 1.13c Contrast value (`0..100`) to a 21-step slider index (`0..20`).
+ * `D2Client.dll` `0x6FB14810` -> `0x6FB136A0(value, maxVal = 0x64, minVal = 0, row)` with `nSteps = 0x64` (100):
+ * Converts a 1.13c Contrast value (`0..100`) to a 100-step slider index (`0..99`, passed raw to `D2gfx#10068(0x0b, step)`).
  */
 export function sliderStepFromContrast113c(contrast: number): number {
   const clamped = normalizeContrast113c(contrast)
   const step = Math.trunc(
-    ((GAMMA_CONTRAST_SLIDER_STEPS_113C - 1) * (clamped - CONTRAST_MIN_113C + 1)) /
+    ((CONTRAST_SLIDER_STEPS_113C - 1) * (clamped - CONTRAST_MIN_113C + 1)) /
       (CONTRAST_MAX_113C - CONTRAST_MIN_113C),
   )
-  return Math.max(0, Math.min(GAMMA_CONTRAST_SLIDER_STEPS_113C - 1, step))
+  return Math.max(0, Math.min(CONTRAST_SLIDER_STEPS_113C - 1, step))
 }
 
 /**
@@ -124,18 +136,21 @@ export function buildFogGammaRamp113c(
   count = 256,
   maxVal = 255,
 ): Uint8Array {
-  const out = new Uint8Array(count)
-  if (count <= 0 || maxVal <= 0) return out
-  const safeGamma = Math.max(1, Math.trunc(gamma))
-  const safeContrast = Math.max(0, Math.min(100, contrast))
+  const safeCount = Number.isFinite(count) && count > 0 ? Math.trunc(count) : 0
+  const out = new Uint8Array(safeCount)
+  if (safeCount <= 0 || !Number.isFinite(maxVal) || maxVal <= 0) return out
+  const finiteGamma = Number.isFinite(gamma) ? gamma : GAMMA_DEFAULT_113C
+  const finiteContrast = Number.isFinite(contrast) ? contrast : CONTRAST_DEFAULT_113C
+  const safeGamma = Math.max(1, Math.trunc(finiteGamma))
+  const safeContrast = Math.max(0, Math.min(100, finiteContrast))
   const oneMinusContrast = 100.0 - safeContrast
   const gammaScale = safeGamma * 0.01
   const gammaExp = 100.0 / safeGamma
-  const denom = count - 1.0
+  const denom = safeCount - 1.0
   if (denom <= 0) return out
   const invRange = 1.0 / denom
 
-  for (let i = 0; i < count; i += 1) {
+  for (let i = 0; i < safeCount; i += 1) {
     const x = i * invRange
     let lin = x * maxVal * gammaScale
     if (lin > maxVal) {

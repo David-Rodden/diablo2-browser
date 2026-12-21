@@ -14,7 +14,11 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { OnlineSession, type OnlineSessionLostEvent } from '../../src/client/session/online-session.ts'
+import {
+  OnlineSession,
+  type GameDisconnectErrorEvent,
+  type OnlineSessionLostEvent,
+} from '../../src/client/session/online-session.ts'
 import { createSettingsStore } from '../../src/client/settings/settings-store.ts'
 import { getCanonicalItemDataTables } from '../../src/client/world/item-tables-provider.ts'
 import { FakeClock } from '../../src/netproto/core/clock.ts'
@@ -267,7 +271,9 @@ describe('Issue #2022 — 1.13c S2C 0x7A size parity, 0x03 LoadAct validation, a
       journalEntries.push({ kind, detail })
     }
     const lost: OnlineSessionLostEvent[] = []
+    const gameErrors: GameDisconnectErrorEvent[] = []
     session.onSessionLost((ev) => lost.push(ev))
+    session.onGameDisconnectError((ev) => gameErrors.push(ev))
 
     await session.login({ username: 'tester', password: 'pw' })
     await session.selectCharacter('d2webbot_sorc')
@@ -287,15 +293,25 @@ describe('Issue #2022 — 1.13c S2C 0x7A size parity, 0x03 LoadAct validation, a
     const badLoadAct = buildLoadActPacket(169, 0x101, 512)
     gameConn.server.write(compressS2cFrame(badLoadAct))
 
-    expect(lost).toHaveLength(1)
-    expect(lost[0]).toMatchObject({ session: 'd2gs', cause: 'error' })
-    expect(lost[0]!.technical).toContain('0x03 LoadAct: act=169 areaId=512')
-    expect(session.phase).toBe('disconnected')
+    // D2Client.dll 0x6FAF3550 (called from 0x6FAF360F with errorCode=7 on D2GS drop while in-game):
+    // closes only the game socket and returns to lobby with the 600-frame disconnect modal, keeping BNCS/MCP alive.
+    expect(lost).toHaveLength(0)
+    expect(gameErrors).toHaveLength(1)
+    expect(gameErrors[0]).toMatchObject({
+      errorCode: 7,
+      stringId: 5357,
+      remainingFrames: 600,
+      returnToLobby: true,
+    })
+    expect(session.phase).toBe('lobby')
     expect(gameConn.client.isClosed).toBe(true)
+    expect(realm.latest('bnet').client.isClosed).toBe(false)
+    expect(realm.latest('realm').client.isClosed).toBe(false)
 
-    // Journal captured the 64-packet ring buffer (including the trailing 0x03 packet hex)
+    // Journal captured the 64-packet ring buffer (including the trailing 0x03 packet hex) and technical reason.
     const diagEntry = journalEntries.find((j) => j.kind === 'd2gs-error-disconnect')
     expect(diagEntry).toBeDefined()
+    expect(diagEntry!.detail.technical).toContain('0x03 LoadAct: act=169 areaId=512')
     expect(diagEntry!.detail.recentS2cCount).toBe(D2GS_S2C_RING_BUFFER_SIZE)
     const recentList = diagEntry!.detail.recentS2c as Array<{ op: string; hex: string }>
     expect(recentList).toHaveLength(D2GS_S2C_RING_BUFFER_SIZE)
@@ -315,8 +331,14 @@ describe('Issue #2022 — 1.13c S2C 0x7A size parity, 0x03 LoadAct validation, a
       flowFactory: (cfg) => createD2OnlineFlow({ ...cfg, resolver: realm.resolver, clock }),
     })
     const lost: OnlineSessionLostEvent[] = []
+    const gameErrors: GameDisconnectErrorEvent[] = []
     session.onSessionLost((ev) => lost.push(ev))
+    session.onGameDisconnectError((ev) => gameErrors.push(ev))
 
+    const journalEntries: Array<{ kind: string; detail: Readonly<Record<string, unknown>> }> = []
+    session.commandMapper.assists.journal = (kind, detail) => {
+      journalEntries.push({ kind, detail })
+    }
     await session.login({ username: 'tester', password: 'pw' })
     await session.selectCharacter('d2webbot_sorc')
     await session.enterGame({ mode: 'create', spec: { name: 'gframe', difficulty: 0 } })
@@ -327,11 +349,22 @@ describe('Issue #2022 — 1.13c S2C 0x7A size parity, 0x03 LoadAct validation, a
     const validThenCorrupt = concatBytes(new Uint8Array([0x19, 0x2a]), new Uint8Array([0x2b, 0xde, 0xad]))
     gameConn.server.write(wrapD2gsCompressedBlock(defaultD2gsHuffmanCodec.compress(validThenCorrupt)))
 
-    expect(lost).toHaveLength(1)
-    expect(lost[0]).toMatchObject({ session: 'd2gs', cause: 'error' })
-    expect(lost[0]!.technical).toContain('0x2b')
-    expect(session.phase).toBe('disconnected')
+    // D2Client.dll 0x6FAF3550: D2GS framing error closes game socket and routes to lobby via onGameDisconnectError.
+    expect(lost).toHaveLength(0)
+    expect(gameErrors).toHaveLength(1)
+    expect(gameErrors[0]).toMatchObject({
+      errorCode: 7,
+      stringId: 5357,
+      remainingFrames: 600,
+      returnToLobby: true,
+    })
+    expect(session.phase).toBe('lobby')
     expect(gameConn.client.isClosed).toBe(true)
+    expect(realm.latest('bnet').client.isClosed).toBe(false)
+    expect(realm.latest('realm').client.isClosed).toBe(false)
+    const diagEntry = journalEntries.find((j) => j.kind === 'd2gs-error-disconnect')
+    expect(diagEntry).toBeDefined()
+    expect(String(diagEntry!.detail.technical)).toContain('0x2b')
 
     // Preceding valid 0x19 packet in the same chunk was still preserved in packetTap before failing closed
     const recent = session.packetTap.recentGameS2cPackets(8)

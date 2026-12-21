@@ -18,7 +18,7 @@
 import {
   BncsCreateAccountError, D2gsS2cFramer, InMemoryPacketTap, createD2OnlineFlow,
   createRealmOnlineFlow, createWsBridgeResolver, getLocalLobbyProvider,
-  normalizeExplicitRealmApiBaseUrl, resolveRealmApiBaseUrl,
+  normalizeExplicitRealmApiBaseUrl, resolveD2ClientErrorCode113c, resolveRealmApiBaseUrl,
   type CharCreateSpec, type CharSummary, type ChatEvent, type ClientCommand, type CloseReason, type D2CapRecord,
   type D2OnlineConfig, type D2OnlineFlow, type D2OnlineSessionKind, type D2OnlineSessionLost,
   type D2OnlineSessionLostCause, type D2OnlineState, type EndpointResolver, type GameCreateSpec,
@@ -34,8 +34,9 @@ import {
 } from '../../common/chat/chat-113c.ts'
 import { D2Rng } from '../../common/rng/d2-rng.ts'
 import { Environment } from '../../common/world/environment.ts'
-import { requireTbl } from '../i18n/lang.ts'
+import { getTblLang, requireTbl } from '../i18n/lang.ts'
 import { HudManager } from '../ui/hud-manager.ts'
+import type { Minimap } from '../ui/minimap.ts'
 import { AutomapView } from '../automap/automap-view.ts'
 import { CommandMapper, ViewportCamera, type CameraLike } from '../input/command-mapper.ts'
 import { lookupLevelViewFloorMaterialFlags113c, type LevelView } from '../map/level-view.ts'
@@ -58,7 +59,13 @@ import type { ClientUnit } from '../world/client-unit.ts'
 import { LogicClock } from '../loop/logic-clock.ts'
 import { OutboundRateLimiter } from './rate-limiter.ts'
 import { C2sIdenticalPacketDedupe113c } from './c2s-identical-dedupe-113c.ts'
-import { computeGameCompletion113c, type GameCompletion113c } from './game-completion-113c.ts'
+import {
+  computeClassicGameCompletion113c,
+  computeGameCompletion113c,
+  packCharacterFlagsWord113c,
+  type GameCompletion113c,
+  type GameCompletionCharacter,
+} from './game-completion-113c.ts'
 import { AudioRuntime113c } from '../audio/audio-runtime-113c.ts'
 import {
   ACTIVE_CHAR_LEASE_HEARTBEAT_MS, DuplicateCharacterLoginError, createMemoryLeaseStorage,
@@ -75,8 +82,8 @@ import {
 import {
   applyViewRetention, enforceActiveInteractionRange113c, findObjectNearLocalPlayer,
   findObjectNearSubTile, findStoneAlphaNearLocalPlayer, startNihlathakShowIfNear, getCandidateAreaIds, isLocalPlayerInTown,
-  isSubTileBlockedInView, isSubTileInTown, isSubTileMissileBlockedInView, isWorldSubTileBlocked,
-  isWorldSubTileMissileBlocked, prefetchGateNeighbourLevels, pruneMissingInterpolatorEntities,
+  isSubTileBlockedInView, isSubTileCollisionMaskBlockedInView, isSubTileInTown, isSubTileMissileBlockedInView,
+  isWorldSubTileBlocked, isWorldSubTileCollisionMaskBlocked, isWorldSubTileMissileBlocked, prefetchGateNeighbourLevels, pruneMissingInterpolatorEntities,
   resolveCollisionLevelView, resolveNeighbourLevelViews, resolveSceneAmbient,
   resolveUnitRoomLevelId, runStateSetFunctions, spawnDiabloAppearsIfInChaosSanctuary,
   spawnHoradricStaffIfOrificeNear, spawnHellforgeShowIfForgeNear,
@@ -172,6 +179,8 @@ export interface OnlineSessionOptions {
   readonly predictor?: LocalMovementPredictor | undefined
   readonly interpolator?: RemoteEntityInterpolator | undefined
   readonly rateLimiter?: OutboundRateLimiter | undefined
+  /** Optional Minimap instance for SP `.map`/`.ma0..ma3` persistence (`0x6FB0F3E0`) & post-warp reveal delay (`0x6FB12AF0`). */
+  readonly minimap?: Minimap | undefined
   readonly settingsStore?: SettingsStore | undefined
   readonly resolver?: EndpointResolver | undefined
   readonly flowFactory?: ((config: D2OnlineConfig) => D2OnlineFlow) | undefined
@@ -200,6 +209,13 @@ export interface OnlineSessionOptions {
   readonly leaseStorage?: ActiveCharLeaseStorage | null | undefined
   /** Optional tab identifier for cross-tab active character lease coordination. */
   readonly tabId?: string | undefined
+  /**
+   * Optional persistence sink for completed, header-valid `.d2s` payloads reassembled from S2C `0xB3 SaveChunk`
+   * (`D2Client.dll 0x6FB5C530` `SaveCharacterD2S`).
+   */
+  readonly onSaveCharacterD2s?:
+    | ((charName: string, bytes: Uint8Array, flagsWord: number) => void | Promise<void>)
+    | undefined
 }
 
 /**
@@ -226,6 +242,25 @@ export interface AttachGameServerOptions {
 /** Which connection ended the session (`client` = ended on purpose by this client). */
 export type OnlineSessionLostSource = D2OnlineSessionKind | 'client'
 export type OnlineSessionLostCause = D2OnlineSessionLostCause | 'local'
+
+/** `D2Client.dll 0x6FAF360A` / `0x6FB5CB3C`: mid-game connection lost error code (`string #5357`). */
+export const DISCONNECT_ERROR_INTERRUPTED_CODE_113C = 7
+/** `D2Client.dll 0x6FAF3578`: fallback error code when `errorCode < 0` or `>= 29` (`string #5372`). */
+export const DISCONNECT_ERROR_FALLBACK_CODE_113C = 9
+/** `D2Client.dll 0x6FAF358B`: disconnect-error overlay duration `[0x6FBCC3D0] = 0x258` frames. */
+export const DISCONNECT_ERROR_FRAMES_113C = 600
+
+/**
+ * Payload emitted when an in-game D2GS connection drops while BNCS/MCP remain alive
+ * (`D2Client.dll 0x6FAF3550` `SetDisconnectError` -> `0x6FAF3420` `DrawDisconnectError`).
+ */
+export interface GameDisconnectErrorEvent {
+  readonly errorCode: number
+  readonly stringId: number
+  readonly message: string
+  readonly remainingFrames: number
+  readonly returnToLobby: boolean
+}
 
 export interface OnlineSessionLostEvent {
   /** User-facing reason (1.13c tbl text + technical detail), shown on the login screen. */
@@ -326,6 +361,7 @@ export class OnlineSession {
   readonly weather: WeatherController
   /** 1.13c client sound runtime (`SOUND_Tick` / `AudioRuntime113c`). */
   readonly audioRuntime: AudioRuntime113c
+  readonly minimap: Minimap | null
   levelView?: LevelView | null | undefined
 
   private resolver: EndpointResolver
@@ -384,6 +420,7 @@ export class OnlineSession {
   private lastWorldRenderNowMs: number | null = null
   private unsubFlowState: (() => void) | null = null
   private unsubFlowLost: (() => void) | null = null
+  private unsubFlowGameDisconnected: (() => void) | null = null
   private unsubFlowChat: (() => void) | null = null
   private unsubSettings: (() => void) | null = null
   /** The loss that ended the current session lifecycle (reset by `login` / `attachGameServer`). */
@@ -409,6 +446,7 @@ export class OnlineSession {
   private gamesValue: readonly GameListEntry[] = []
   private activeGameNameValue: string | null = null
   private disconnectReasonValue: string | null = null
+  private activeDisconnectErrorValue: GameDisconnectErrorEvent | null = null
   private pingMsValue = 0
   private tickCounter = 0
   private readonly knownAreaIds = new Set<number>()
@@ -426,7 +464,11 @@ export class OnlineSession {
   private readonly chatListeners = new Set<(entry: ChatLogEntry) => void>()
   private readonly disconnectListeners = new Set<(reason: string) => void>()
   private readonly sessionLostListeners = new Set<(ev: OnlineSessionLostEvent) => void>()
+  private readonly gameDisconnectErrorListeners = new Set<(ev: GameDisconnectErrorEvent) => void>()
   private readonly leaseStorage: ActiveCharLeaseStorage | null
+  private readonly onSaveCharacterD2sSink:
+    | ((charName: string, bytes: Uint8Array, flagsWord: number) => void | Promise<void>)
+    | null
   private readonly tabId: string
   private activeLeaseHost: string | null = null
   private activeLeaseChar: string | null = null
@@ -471,6 +513,7 @@ export class OnlineSession {
     })
     this.camera = options.camera ?? new ViewportCamera(initialViewport)
     this.hudManager = options.hudManager ?? new HudManager()
+    this.minimap = options.minimap ?? null
     // 1.13c D2Client 0x6FB6F850 (UI_InitOnGameJoin): apply persisted "Always Run" & "PopupHireling" prefs.
     if (typeof currentSettings.alwaysRun === 'boolean') {
       this.hudManager.isRunning = currentSettings.alwaysRun
@@ -478,6 +521,20 @@ export class OnlineSession {
     }
     if (typeof currentSettings.popupHirelingDisabled === 'boolean') {
       this.world.popupHirelingDisabled = currentSettings.popupHirelingDisabled
+    }
+    // 1.13c D2Client 0x6FAD7E9C / 0x6FAD7EC4 ("Show HP Text" / "Show MP Text"): restore & persist pins.
+    if (typeof currentSettings.showHpText === 'boolean' || typeof currentSettings.showMpText === 'boolean') {
+      this.hudManager.globes.restorePersistedTextPins113c({
+        ...(typeof currentSettings.showHpText === 'boolean' ? { showHpText: currentSettings.showHpText } : {}),
+        ...(typeof currentSettings.showMpText === 'boolean' ? { showMpText: currentSettings.showMpText } : {}),
+      })
+    }
+    this.hudManager.globes.onTextPinChanged = (showHpText, showMpText) => {
+      try {
+        this.settingsStore.set({ showHpText, showMpText })
+      } catch {
+        // Ignore storage errors
+      }
     }
     // Level entry title quest overrides (D2Client 0x6fb8be88) read `g_QuestAvail` (S2C 0x5E).
     this.hudManager.levelEntryQuestSource = this.questFx
@@ -576,11 +633,57 @@ export class OnlineSession {
           const snap = this.predictor.getSnapshot()
           const x = snap.x !== 0 || snap.y !== 0 ? snap.x : this.world.self.x
           const y = snap.x !== 0 || snap.y !== 0 ? snap.y : this.world.self.y
-          return { x: Math.round(x), y: Math.round(y) }
+          return { x, y }
         },
         settings: {
           masterVolume: () => this.settingsStore.get().masterVolume,
+          musicVolume: () => this.settingsStore.get().musicVolume ?? 0.5,
+          soundMode: () => this.settingsStore.get().soundMode ?? 0,
+          positionalBias: () => this.settingsStore.get().positionalBias ?? 50,
+          npcSpeech: () => this.settingsStore.get().npcSpeech ?? 'audioAndText',
+          optionsMusic: () => this.settingsStore.get().optionsMusic ?? true,
           muted: () => this.settingsStore.get().audioMuted,
+        },
+        isPlayerDead: () => {
+          const selfUnit = this.world.selfId ? this.world.getUnit('player', this.world.selfId) : undefined
+          const mode = selfUnit?.mode ?? this.world.self.mode
+          return this.world.isSelfDead || mode === 0 || mode === 17
+        },
+        // D2Client.dll 0x6FB38440 -> D2Common.#10839(gpPlayer, unit, 0x2): full Bresenham LOS check against COLLIDE_VISIBLE (0x0002)
+        isLineOfSightBlocked: (unit) => {
+          if (unit.isLocalPlayer === true) return false
+          const uPos = unit.getPos ? unit.getPos() : unit.x !== undefined && unit.y !== undefined ? { x: unit.x, y: unit.y } : null
+          if (uPos === null) return false
+          const snap = this.predictor.getSnapshot()
+          const rawX0 = snap.x !== 0 || snap.y !== 0 ? snap.x : this.world.self.x
+          const rawY0 = snap.x !== 0 || snap.y !== 0 ? snap.y : this.world.self.y
+          if (
+            !Number.isFinite(rawX0) ||
+            !Number.isFinite(rawY0) ||
+            !Number.isFinite(uPos.x) ||
+            !Number.isFinite(uPos.y)
+          ) {
+            return false
+          }
+          const x0 = Math.round(rawX0)
+          const y0 = Math.round(rawY0)
+          const x1 = Math.round(uPos.x)
+          const y1 = Math.round(uPos.y)
+          const dx = Math.abs(x1 - x0)
+          const dy = Math.abs(y1 - y0)
+          const steps = Math.max(dx, dy)
+          // Safe upper bound well beyond v1.13c audible range (~50 subtiles) so real dungeon rays (>64 subtiles)
+          // are never truncated while unpositioned (0,0) / cross-map coordinates cannot burn 15k lookups.
+          const MAX_LOS_STEPS = 512
+          if (steps <= 1 || steps > MAX_LOS_STEPS) return false
+          for (let s = 1; s < steps; s += 1) {
+            const sx = Math.round(x0 + ((x1 - x0) * s) / steps)
+            const sy = Math.round(y0 + ((y1 - y0) * s) / steps)
+            if (this.world.isSubTileCollisionMaskBlocked(sx, sy, 0x0002)) {
+              return true
+            }
+          }
+          return false
         },
       })
     this.audioRuntime.setAreaSpeechContextProvider(() => {
@@ -615,6 +718,9 @@ export class OnlineSession {
     this.world.setMissileCollisionChecker((subX, subY, collideType) =>
       isWorldSubTileMissileBlocked(this.asNavHost(), subX, subY, collideType),
     )
+    this.world.setCollisionMaskChecker((subX, subY, maskBits) =>
+      isWorldSubTileCollisionMaskBlocked(this.asNavHost(), subX, subY, maskBits),
+    )
     this.interpolator.setCollisionChecker((x, y) => this.world.isSubTileBlocked(x, y))
     this.predictor.setCollisionChecker((x, y) => this.world.isSubTileBlocked(x, y))
     this.rateLimiter = options.rateLimiter ?? new OutboundRateLimiter()
@@ -628,6 +734,7 @@ export class OnlineSession {
       hudManager: this.hudManager,
       predictor: this.predictor,
       automap: this.automapView,
+      ...(this.minimap ? { getAutomapVisible: () => Boolean(this.minimap?.visible) } : {}),
       onCommand: (cmd, nowMs) => {
         this.dispatchCommand(cmd, nowMs)
       },
@@ -644,7 +751,7 @@ export class OnlineSession {
     }
     this.hudManager.worldPanels.onPlayNpcSpeech = (soundId) => {
       if (this.hudManager.tradeHallMode) return
-      this.audioRuntime.playSpeech(soundId)
+      this.audioRuntime.playSpeech(soundId, { npcDialog: true })
     }
     this.hudManager.onSoundChaosDebug = () => {
       this.hudManager.soundChaosDebug = this.audioRuntime.toggleSoundChaosDebug()
@@ -664,6 +771,11 @@ export class OnlineSession {
           const s = this.settingsStore.get()
           return {
             masterVolume: s.masterVolume,
+            musicVolume: s.musicVolume,
+            soundMode: s.soundMode,
+            positionalBias: s.positionalBias,
+            npcSpeech: s.npcSpeech,
+            optionsMusic: s.optionsMusic,
             audioMuted: s.audioMuted,
             viewport: s.viewport,
             worldRenderFps: s.worldRenderFps,
@@ -725,6 +837,7 @@ export class OnlineSession {
     this.realmFlowFactory = options.realmFlowFactory ?? createRealmOnlineFlow
     this.leaseStorage =
       options.leaseStorage !== undefined ? options.leaseStorage : getDefaultBrowserLeaseStorage()
+    this.onSaveCharacterD2sSink = options.onSaveCharacterD2s ?? null
     this.tabId =
       options.tabId ?? `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -792,7 +905,18 @@ export class OnlineSession {
       if (next.weatherOverride !== prev.weatherOverride) {
         this.weather.setOverride(next.weatherOverride)
       }
-      if (next.masterVolume !== prev.masterVolume || next.audioMuted !== prev.audioMuted) {
+      if (
+        next.masterVolume !== prev.masterVolume ||
+        next.musicVolume !== prev.musicVolume ||
+        next.audioMuted !== prev.audioMuted ||
+        next.soundMode !== prev.soundMode ||
+        next.positionalBias !== prev.positionalBias ||
+        next.npcSpeech !== prev.npcSpeech ||
+        next.optionsMusic !== prev.optionsMusic
+      ) {
+        if (next.soundMode !== prev.soundMode) {
+          this.audioRuntime.setSoundMode(next.soundMode ?? 0)
+        }
         this.audioRuntime.applySettings()
       }
       if (next.keyBindings !== prev.keyBindings) {
@@ -945,6 +1069,10 @@ export class OnlineSession {
     return this.outboundBncsChatLog
   }
 
+  isSinglePlayerSession(): boolean {
+    return this.localCharacterContext !== null && this.flow === null && this.gameAdapter !== null
+  }
+
   getSnapshot(): OnlineSessionLobbySnapshot {
     return {
       phase: this.phaseValue,
@@ -1036,6 +1164,30 @@ export class OnlineSession {
     return this.sessionLostValue?.event ?? null
   }
 
+  /**
+   * Fires when D2GS drops in-game while BNCS/MCP remain alive (`D2Client.dll 0x6FAF3550`),
+   * prompting the frontend to display the 600-frame black-screen disconnect message before lobby return.
+   */
+  onGameDisconnectError(cb: (ev: GameDisconnectErrorEvent) => void): () => void {
+    this.gameDisconnectErrorListeners.add(cb)
+    return () => {
+      this.gameDisconnectErrorListeners.delete(cb)
+    }
+  }
+
+  /** Active post-game disconnect error (`[0x6FBCC3D0] != 0`), or `null`. */
+  get disconnectError(): GameDisconnectErrorEvent | null {
+    return this.activeDisconnectErrorValue
+  }
+
+  /** Clears the active disconnect error once the 600-frame overlay completes (`0x6FAF3A54`). */
+  clearDisconnectError(): void {
+    this.activeDisconnectErrorValue = null
+    if (this.phaseValue === 'lobby' || this.phaseValue === 'idle') {
+      this.disconnectReasonValue = null
+    }
+  }
+
   // ─── Online Flow Lifecycle (BNCS -> MCP -> D2GS) ─────────────
 
   /**
@@ -1086,6 +1238,7 @@ export class OnlineSession {
     this.sessionLostValue = null
     this.lostFlow = null
     this.disconnectReasonValue = null
+    this.activeDisconnectErrorValue = null
     this.mcpLoggedInChar = null
     this.usernameValue = params.username
     this.loginHostValue = (params.host ?? this.defaultHost).trim() || this.defaultHost
@@ -1424,16 +1577,25 @@ export class OnlineSession {
     ) {
       await (this.mapService as { ensureLoaded: () => Promise<unknown> }).ensureLoaded()
     }
-    const effectiveSpec: GameCreateSpec | undefined =
-      request.mode === 'create'
-        ? this.persistedPlayersCount !== null &&
+    const isLocalStandalone = !this.flow && this.localCharacterContext !== null
+    let effectiveSpec: GameCreateSpec | undefined
+    if (request.mode === 'create') {
+      if (isLocalStandalone) {
+        effectiveSpec =
+          this.persistedPlayersCount !== null &&
           this.persistedPlayersCount >= 1 &&
           this.persistedPlayersCount <= 8 &&
           request.spec.playersX === undefined
-          ? { ...request.spec, playersX: this.persistedPlayersCount }
-          : request.spec
-        : undefined
-    if (effectiveSpec?.playersX !== undefined) {
+            ? { ...request.spec, playersX: this.persistedPlayersCount }
+            : request.spec
+      } else if (request.spec.playersX !== undefined) {
+        const { playersX: _ignored, ...realmSpec } = request.spec
+        effectiveSpec = realmSpec
+      } else {
+        effectiveSpec = request.spec
+      }
+    }
+    if (isLocalStandalone && effectiveSpec?.playersX !== undefined) {
       getLocalLobbyProvider()?.setPersistedPlayersX?.(effectiveSpec.playersX)
     }
     if (!this.flow && this.localCharacterContext) {
@@ -1558,11 +1720,13 @@ export class OnlineSession {
     if (!reattach) {
       this.appliedPersistedPlayersForGame = false
       this.c2sDedupe.reset()
+      this.seedClassicEndgameFlagsFromSelectedChar()
     }
     this.rateLimiter.reset()
     this.gameAdapter = adapter
     this.world.gameType = this.localCharacterContext !== null && this.flow === null ? 0 : 3
     this.disconnectReasonValue = null
+    this.activeDisconnectErrorValue = null
     this.setPhase('ingame')
 
     this.unsubGameEvent = adapter.onEvent((ev) => {
@@ -1579,17 +1743,32 @@ export class OnlineSession {
         // Our own LeaveGame (C2S 0x69 / local save-and-exit) closing the game is not a lost session.
         if (this.leavingAdapter === adapter) return
         if (this.phaseValue === 'ingame' || this.phaseValue === 'entering-game') {
+          // D2Client.dll 0x6FAF355A (`SetDisconnectError`): when Classic endgame (`[0x6FBCC388] != 0`)
+          // or Expansion completion (`[0x6FBCC3B0] != 0`) is armed, suppress disconnect error alerts
+          // and transition cleanly through the post-game victory screen flow (`0x6FAF51E3`).
+          if (this.world.questLog.classicEndgameTitleFlag || this.pendingGameCompletionValue !== null) {
+            void this.leaveGame()
+            return
+          }
           const technical =
             reason.kind === 'error'
               ? `D2GS game connection error: ${reason.error.message}`
               : reason.kind === 'remote'
                 ? `D2GS game connection closed by server${reason.code !== undefined ? ` (code ${reason.code})` : ''}`
                 : 'D2GS game connection closed'
-          this.handleSessionLost({
-            session: 'd2gs',
-            cause: reason.kind === 'error' ? 'error' : 'closed',
-            technical,
-          })
+          if (this.flow !== null && this.flow.state !== 'closed') {
+            this.handleGameDisconnectError({
+              errorCode: DISCONNECT_ERROR_INTERRUPTED_CODE_113C,
+              cause: reason.kind === 'error' ? 'error' : 'closed',
+              technical,
+            })
+          } else {
+            this.handleSessionLost({
+              session: 'd2gs',
+              cause: reason.kind === 'error' ? 'error' : 'closed',
+              technical,
+            })
+          }
         }
       })
     } else {
@@ -1628,13 +1807,14 @@ export class OnlineSession {
     this.environmentValue = Environment.alloc()
     this.clientActLoaded = false
     this.pendingPreAssignHandshake = null
+    this.activeDisconnectErrorValue = null
     this.weather.onGameInit()
     this.audioRuntime.gameInit()
     this.hudModel.resetTrackedMonsters()
     this.hudManager.disconnecting = false
     this.hudManager.worldPanels.resetNpcGossipRotation()
     this.hudManager.soundChaosDebug = false
-    this.hudManager.resetVitalSmoothers()
+    this.hudManager.resetForInitUi()
     this.questFx.resetForNewGame()
     this.knownAreaIds.clear()
     this.lastSyncedAreaId = 0
@@ -1707,7 +1887,134 @@ export class OnlineSession {
    * closing as a consequence is never reported as a lost session. `afterGameClosed` runs after the game
    * connection is closed (and the local game saved) but before the phase change is published.
    */
+  /**
+   * Seeds `QuestLogState.classicEndgameTitleBits` (`WORD [pGameInfo + 0x1EB]`) from the currently
+   * selected character's flags & progression on game entry so `0x6FAF2BD0` preserves low/upper flags.
+   */
+  private seedClassicEndgameFlagsFromSelectedChar(): void {
+    const name = this.selectedCharValue
+    const character = name === null ? undefined : this.charactersValue.find((c) => c.name === name)
+    if (!character) return
+    const flagsWord = packCharacterFlagsWord113c({
+      hardcore: character.hardcore,
+      expansion: character.expansion,
+      progression: character.progression,
+    })
+    this.world.questLog.seedClassicEndgameFlags113c(flagsWord)
+  }
+
+  /**
+   * `D2Client.dll 0x6FAF2BD0` (`TriggerClassicEndgame`): immediately writes updated Classic
+   * progression `((classicEndgameTitleBits >> 8) & 0x1f)` (`(difficulty + 1) * 4`) back into the
+   * cached character info when S2C `0x5D` (`flags & 2`, quest 23) fires on a Classic character.
+   */
+  onClassicEndgameTriggered(): void {
+    const name = this.selectedCharValue
+    const character = name === null ? undefined : this.charactersValue.find((c) => c.name === name)
+    if (!character) return
+    const newProg = (this.world.questLog.classicEndgameTitleBits >> 8) & 0x1f
+    if (newProg > 0 && character.progression !== newProg) {
+      this.charactersValue = this.charactersValue.map((c) =>
+        c === character ? { ...c, progression: newProg } : c,
+      )
+    }
+  }
+
+  /**
+   * `D2Client.dll 0x6FB5C530` (`SaveCharacterD2S`): updates the cached character entry from the
+   * extracted `u16` `WORD [pGameInfo + 0x1EB]` flags/progression word (`+0x18` for `version <= 0x5B`,
+   * `+0x24` for `version > 0x5B`) and forwards the validated `.d2s` payload to `onSaveCharacterD2s`.
+   */
+  onCompletedSaveD2s(bytes: Uint8Array, flagsWord: number): void {
+    const charName = this.selectedCharValue ?? (this.world.self.name || '')
+    if (!charName) return
+    const word = flagsWord & 0xffff
+    const character = this.charactersValue.find((c) => c.name === charName)
+    if (character) {
+      const nextHardcore = (word & 0x04) !== 0
+      const nextDead = (word & 0x08) !== 0
+      const nextExpansion = (word & 0x20) !== 0
+      const nextLadder = (word & 0x40) !== 0
+      const nextProgression = (word >> 8) & 0x1f
+      if (
+        character.hardcore !== nextHardcore ||
+        character.dead !== nextDead ||
+        character.expansion !== nextExpansion ||
+        character.ladder !== nextLadder ||
+        character.progression !== nextProgression
+      ) {
+        this.charactersValue = this.charactersValue.map((c) =>
+          c === character
+            ? {
+                ...c,
+                hardcore: nextHardcore,
+                dead: nextDead,
+                expansion: nextExpansion,
+                ladder: nextLadder,
+                progression: nextProgression,
+              }
+            : c,
+        )
+      }
+    }
+    if (this.onSaveCharacterD2sSink !== null) {
+      void this.onSaveCharacterD2sSink(charName, bytes, word)
+    }
+  }
+
+  /**
+   * Builds and records the Classic victory-screen completion (`0x6FAF51E3..0x6FAF5287 -> 0x6FAF3A70`)
+   * when exiting a game with `classicEndgameTitleFlag` (`[0x6FBCC388]`) set.
+   */
+  private prepareClassicEndgameCompletionOnLeave(): (() => void) | undefined {
+    if (this.pendingGameCompletionValue !== null || !this.world.questLog.classicEndgameTitleFlag) {
+      return undefined
+    }
+    this.world.questLog.classicEndgameTitleFlag = false
+    const diff = this.world.difficulty
+    if (!Number.isInteger(diff) || diff < 0 || diff > 2) {
+      return undefined
+    }
+    const name = this.selectedCharValue ?? (this.world.self.name || null)
+    const character = name === null ? undefined : this.charactersValue.find((c) => c.name === name)
+    const bits = this.world.questLog.classicEndgameTitleBits
+    const charSummary = character
+      ? {
+          name: character.name,
+          charClass: character.charClass,
+          hardcore: character.hardcore,
+          expansion: false,
+          progression: character.progression ?? ((bits >> 8) & 0x1f),
+        }
+      : {
+          name: name ?? '',
+          charClass: (this.world.self.charClass ?? 0) as GameCompletionCharacter['charClass'],
+          hardcore: (bits & 0x04) !== 0,
+          expansion: false,
+          progression: (bits >> 8) & 0x1f,
+        }
+    const completion = computeClassicGameCompletion113c(diff, charSummary)
+    if (character) {
+      this.charactersValue = this.charactersValue.map((c) =>
+        c === character ? { ...c, progression: completion.newProgression } : c,
+      )
+    }
+    this.pendingGameCompletionValue = completion
+    const writeProgression = this.localProgressionWriter
+    return writeProgression && charSummary.name
+      ? () => writeProgression(charSummary.name, completion.newProgression)
+      : undefined
+  }
+
   async leaveGame(afterGameClosed?: () => void): Promise<void> {
+    const classicAfterClosed = this.prepareClassicEndgameCompletionOnLeave()
+    const combinedAfterClosed =
+      afterGameClosed || classicAfterClosed
+        ? () => {
+            classicAfterClosed?.()
+            afterGameClosed?.()
+          }
+        : undefined
     const flow = this.flow
     const adapter = this.gameAdapter
     this.leavingAdapter = adapter
@@ -1721,6 +2028,7 @@ export class OnlineSession {
     }
     this.hudModel.closeAllPanels()
     this.hudManager.closeAllPanels()
+    this.minimap?.closeSinglePlayerMapSession113c()
     // 1.13c D2Client 0x6FB70250 -> 0x6FB7035A (UI_ShutdownOnGameLeave): persist "Always Run" pref across sessions.
     try {
       this.settingsStore.set({ alwaysRun: Boolean(this.hudManager.isRunning) })
@@ -1755,7 +2063,7 @@ export class OnlineSession {
     this.c2sDedupe.reset()
     let afterGameClosedError: unknown = null
     try {
-      afterGameClosed?.()
+      combinedAfterClosed?.()
     } catch (err) {
       afterGameClosedError = err
     }
@@ -1776,6 +2084,7 @@ export class OnlineSession {
     const savedName = this.world.self.name
     const savedClass = this.world.self.charClass
     const savedDifficulty = this.world.difficulty
+    this.minimap?.closeSinglePlayerMapSession113c()
     this.world.reset()
     this.clientActLoaded = false
     this.pendingPreAssignHandshake = null
@@ -1790,6 +2099,12 @@ export class OnlineSession {
     }
     if (typeof persistedPrefs.popupHirelingDisabled === 'boolean') {
       this.world.popupHirelingDisabled = persistedPrefs.popupHirelingDisabled
+    }
+    if (typeof persistedPrefs.showHpText === 'boolean' || typeof persistedPrefs.showMpText === 'boolean') {
+      this.hudManager.globes.restorePersistedTextPins113c({
+        ...(typeof persistedPrefs.showHpText === 'boolean' ? { showHpText: persistedPrefs.showHpText } : {}),
+        ...(typeof persistedPrefs.showMpText === 'boolean' ? { showMpText: persistedPrefs.showMpText } : {}),
+      })
     }
     this.predictor.setPosition(0, 0)
     this.interpolator.clear()
@@ -1857,7 +2172,22 @@ export class OnlineSession {
     readonly technical: string
     readonly reason?: string | undefined
   }): SessionLostError {
+    // D2Client.dll 0x6FAF355A (`SetDisconnectError`): suppress D2GS disconnect loss when Classic
+    // endgame (`[0x6FBCC388] != 0`) or Expansion completion (`[0x6FBCC3B0] != 0`) is armed.
+    if (
+      input.session === 'd2gs' &&
+      (this.world.questLog.classicEndgameTitleFlag || this.pendingGameCompletionValue !== null)
+    ) {
+      void this.leaveGame()
+      return new SessionLostError({
+        reason: input.reason ?? input.technical,
+        session: input.session,
+        cause: input.cause,
+        technical: input.technical,
+      })
+    }
     if (this.sessionLostValue) return this.sessionLostValue
+    this.activeDisconnectErrorValue = null
     this.releaseActiveCharLease()
     const event: OnlineSessionLostEvent = {
       reason: input.reason ?? formatSessionLostReason(input.session, input.cause, input.technical),
@@ -1870,23 +2200,7 @@ export class OnlineSession {
     this.lostFlow = this.flow
 
     if (input.session === 'd2gs' && input.cause === 'error') {
-      const recentS2c = this.packetTap.recentGameS2cPackets(64)
-      const recentSummary = this.packetTap.formatRecentGameS2cSummary(64)
-      console.error(
-        `[OnlineSession] Unexpected D2GS error disconnect: ${input.technical}; areaId=${this.world.areaId}, act=${this.world.act}; recentS2C(${recentS2c.length})=[${recentSummary}]`,
-      )
-      this.commandMapper.assists.journal?.('d2gs-error-disconnect', {
-        technical: input.technical,
-        areaId: this.world.areaId,
-        act: this.world.act,
-        recentS2cCount: recentS2c.length,
-        recentS2c: recentS2c.map((p) => ({
-          seq: p.seq,
-          op: `0x${p.packetId.toString(16).padStart(2, '0')}`,
-          len: p.len,
-          hex: p.hex,
-        })),
-      })
+      this.recordD2gsErrorDisconnect(input.technical)
     }
 
     this.detachGameServerListeners()
@@ -1913,6 +2227,8 @@ export class OnlineSession {
     }
     this.hudModel.closeAllPanels()
     this.hudManager.closeAllPanels()
+    if (this.minimap) this.minimap.visible = false
+    this.minimap?.closeSinglePlayerMapSession113c()
     // 1.13c D2Client 0x6FB70250 -> 0x6FB7035A (UI_ShutdownOnGameLeave): persist "Always Run" pref across sessions.
     try {
       this.settingsStore.set({ alwaysRun: Boolean(this.hudManager.isRunning) })
@@ -1945,6 +2261,7 @@ export class OnlineSession {
   private verifyLocalPlayerPosition(x: number, y: number, source: ServerPositionSource): void { verifyLocalPlayerPosition(this.asNavHost(), x, y, source) }
   private isSubTileBlockedInView(activeView: LevelView, subX: number, subY: number): boolean { return isSubTileBlockedInView(activeView, subX, subY) }
   private isSubTileMissileBlockedInView(activeView: LevelView, subX: number, subY: number, collideType = 3): boolean { return isSubTileMissileBlockedInView(activeView, subX, subY, collideType) }
+  private isSubTileCollisionMaskBlockedInView(activeView: LevelView, subX: number, subY: number, maskBits: number): boolean { return isSubTileCollisionMaskBlockedInView(activeView, subX, subY, maskBits) }
   private prefetchGateNeighbourLevels(view: LevelView): void { prefetchGateNeighbourLevels(this.asNavHost(), view) }
   private resolveNeighbourLevelViews(primaryView: LevelView | null | undefined): readonly LevelView[] { return resolveNeighbourLevelViews(this.asNavHost(), primaryView) }
   private applyViewRetention(primaryView: LevelView, neighbours: readonly LevelView[]): void { applyViewRetention(this.asNavHost(), primaryView, neighbours) }
@@ -2065,8 +2382,10 @@ export class OnlineSession {
     return { sentNetworkResync }
   }
   /**
-   * In-memory `/players N` (`1..8`) setting persisted across games within the current session
+   * In-memory `/players N` (`1..8`) setting persisted across local games within the current session
    * (`null` when the player has not set `/players N` in this session; resets to default on page reload).
+   * Preserved dormant across flow-backed / non-local sessions (`D2Client.dll 0x6FB20A4B..0x6FB20AA7`,
+   * `D2Game.dll 0x6FD31C1C`) and never read, written, or sent when `gameType` is outside `{0, 1, 6, 8}`.
    */
   persistedPlayersCount: number | null = null
   appliedPersistedPlayersForGame = false
@@ -2305,6 +2624,7 @@ export class OnlineSession {
   private bindFlowListeners(flow: D2OnlineFlow): void {
     this.unsubFlowState?.()
     this.unsubFlowLost?.()
+    this.unsubFlowGameDisconnected?.()
     this.unsubFlowChat?.()
 
     this.unsubFlowState = flow.onState(() => {
@@ -2317,6 +2637,23 @@ export class OnlineSession {
       this.handleSessionLost({ session: ev.session, cause: ev.cause, technical: ev.message })
     })
 
+    if (typeof flow.onGameDisconnected === 'function') {
+      this.unsubFlowGameDisconnected = flow.onGameDisconnected((ev: D2OnlineSessionLost) => {
+        if (this.flow !== flow) return
+        if (this.world.questLog.classicEndgameTitleFlag || this.pendingGameCompletionValue !== null) {
+          void this.leaveGame()
+          return
+        }
+        this.handleGameDisconnectError({
+          errorCode: DISCONNECT_ERROR_INTERRUPTED_CODE_113C,
+          cause: ev.cause,
+          technical: ev.message,
+        })
+      })
+    } else {
+      this.unsubFlowGameDisconnected = null
+    }
+
     if (typeof flow.onChatEvent === 'function') {
       this.unsubFlowChat = flow.onChatEvent((ev: ChatEvent) => {
         if (this.flow !== flow) return
@@ -2327,12 +2664,143 @@ export class OnlineSession {
     }
   }
 
+  /**
+   * Port of `D2Client.dll 0x6FAF3550` (`SetDisconnectError`):
+   * guards against an active disconnect error or armed Classic/Expansion endgame, clamps
+   * `errorCode` (`< 0` or `>= 29`) to `9`, closes cancelable UI including the automap
+   * (`CloseCancelableUI(1, 0)`), exits the game while keeping BNCS/MCP alive, and emits the
+   * 600-frame (`0x258`) disconnect overlay event before moving to `lobby`.
+   */
+  private handleGameDisconnectError(input: {
+    readonly errorCode: number
+    readonly cause: OnlineSessionLostCause
+    readonly technical: string
+  }): GameDisconnectErrorEvent | null {
+    if (this.sessionLostValue || this.activeDisconnectErrorValue !== null) return null
+    if (this.world.questLog.classicEndgameTitleFlag || this.pendingGameCompletionValue !== null) {
+      void this.leaveGame()
+      return null
+    }
+    const rawCode =
+      Number.isInteger(input.errorCode) && input.errorCode >= 0 && input.errorCode < 29
+        ? input.errorCode
+        : DISCONNECT_ERROR_FALLBACK_CODE_113C
+    const selectedChar =
+      this.selectedCharValue !== null
+        ? this.charactersValue.find((c) => c.name === this.selectedCharValue)
+        : undefined
+    const expansion = selectedChar ? selectedChar.expansion : Boolean(this.world.expansion)
+    const resolved = resolveD2ClientErrorCode113c(rawCode, { expansion })
+    const message = getTblLang() === 'ENG' ? resolved.messageEn : resolved.messageZh
+
+    if (input.cause === 'error') {
+      this.recordD2gsErrorDisconnect(input.technical, resolved.errorCode)
+    }
+
+    this.releaseActiveCharLease()
+    this.detachGameServerListeners()
+    const flow = this.flow
+    const adapter = this.gameAdapter
+    this.gameAdapter = null
+    this.activeGameNameValue = null
+    this.lastSyncedAreaId = 0
+    this.appliedPersistedPlayersForGame = false
+    this.c2sDedupe.reset()
+
+    // CloseCancelableUI(1, 0) (`0x6fb6e350`): close chat, all HUD panels, and automap.
+    this.hudManager.disconnecting = true
+    if (this.hudManager.chatInputOpen) {
+      this.hudManager.chatInputOpen = false
+      this.hudManager.chatInputText = ''
+      this.hudManager.onCloseChatInput?.()
+    }
+    this.hudModel.closeAllPanels()
+    this.hudManager.closeAllPanels()
+    if (this.minimap) this.minimap.visible = false
+    this.minimap?.closeSinglePlayerMapSession113c()
+    try {
+      this.settingsStore.set({ alwaysRun: Boolean(this.hudManager.isRunning) })
+    } catch {
+      // Ignore storage persistence errors on leave
+    }
+    if (flow && flow.state === 'ingame') {
+      this.leavingAdapter = adapter
+      void flow
+        .leaveToLobby()
+        .catch(() => {
+          // Ignore close errors while leaving a disconnected game
+        })
+        .finally(() => {
+          if (this.leavingAdapter === adapter) this.leavingAdapter = null
+        })
+    } else if (adapter && !flow) {
+      try {
+        adapter.leave()
+      } catch {
+        // Already closed.
+      }
+    }
+    this.clearActiveGameWorldState()
+
+    const returnToLobby = flow !== null && flow.state !== 'closed'
+    const event: GameDisconnectErrorEvent = {
+      errorCode: resolved.errorCode,
+      stringId: resolved.stringId,
+      message,
+      remainingFrames: DISCONNECT_ERROR_FRAMES_113C,
+      returnToLobby,
+    }
+    this.activeDisconnectErrorValue = event
+    this.disconnectReasonValue = message
+    for (const listener of [...this.gameDisconnectErrorListeners]) {
+      listener(event)
+    }
+    this.setPhase(returnToLobby ? 'lobby' : 'idle')
+    return event
+  }
+
+  private recordD2gsErrorDisconnect(technical: string, errorCode?: number): void {
+    const recentS2c = this.packetTap.recentGameS2cPackets(64)
+    const recentSummary = this.packetTap.formatRecentGameS2cSummary(64)
+    const codeTag = errorCode !== undefined ? ` (code=${errorCode})` : ''
+    console.error(
+      `[OnlineSession] Unexpected D2GS error disconnect${codeTag}: ${technical}; areaId=${this.world.areaId}, act=${this.world.act}; recentS2C(${recentS2c.length})=[${recentSummary}]`,
+    )
+    this.commandMapper.assists.journal?.('d2gs-error-disconnect', {
+      technical,
+      areaId: this.world.areaId,
+      act: this.world.act,
+      recentS2cCount: recentS2c.length,
+      recentS2c: recentS2c.map((p) => ({
+        seq: p.seq,
+        op: `0x${p.packetId.toString(16).padStart(2, '0')}`,
+        len: p.len,
+        hex: p.hex,
+      })),
+    })
+  }
+
   /** The game ended for a client-side reason (bad server data, send failure, GameLogout). */
   private handleUnexpectedDisconnect(
     reason: string,
     cause: Extract<OnlineSessionLostCause, 'error' | 'closed'> = 'error',
     useTbl = false,
+    errorCode?: number,
   ): void {
+    // D2Client.dll 0x6FAF355A (`SetDisconnectError`): suppress disconnect error alerts when
+    // Classic endgame (`[0x6FBCC388]`) or Expansion completion (`[0x6FBCC3B0]`) is active.
+    if (this.world.questLog.classicEndgameTitleFlag || this.pendingGameCompletionValue !== null) {
+      void this.leaveGame()
+      return
+    }
+    if (this.flow !== null && this.flow.state !== 'closed') {
+      this.handleGameDisconnectError({
+        errorCode: errorCode ?? DISCONNECT_ERROR_INTERRUPTED_CODE_113C,
+        cause,
+        technical: reason,
+      })
+      return
+    }
     this.handleSessionLost({
       session: 'd2gs',
       cause,
@@ -2360,6 +2828,8 @@ export class OnlineSession {
     this.unsubFlowState = null
     this.unsubFlowLost?.()
     this.unsubFlowLost = null
+    this.unsubFlowGameDisconnected?.()
+    this.unsubFlowGameDisconnected = null
     this.unsubFlowChat?.()
     this.unsubFlowChat = null
     if (this.flow) {

@@ -11,6 +11,7 @@ import {
   ARREAT_SUMMIT_LEVEL_ID,
   ArcaneStarfield113c,
   ArreatClouds113c,
+  CLOUD_TINT_113C,
   summitTiles113c,
   timeSeed113c,
 } from './backdrop-113c.ts'
@@ -32,6 +33,8 @@ export interface SceneBackdropFrame {
   /** Local player precise position in sub-tiles. */
   readonly playerX: number
   readonly playerY: number
+  /** `D2Client.dll [0x6fbcc3a4]`: early-returns from Arreat Summit draw (`0x6fb3a6ce..0x6fb3a6e5`). */
+  readonly gameExiting?: boolean | undefined
 }
 
 export interface SceneBackdropPass {
@@ -84,15 +87,24 @@ export class BackdropScenePass implements SceneBackdropPass {
         1,
       ])
     }
-    this.starfield.step(frame.nowMs)
+    this.starfield.step(frame.nowMs, frame.width, frame.height)
   }
 
   private drawArreat(target: BackdropDrawTarget, frame: SceneBackdropFrame, assets: BackdropManifestData): void {
+    // D2Client.dll 0x6fb3a6ce..0x6fb3a6e5: skip Arreat Summit backdrop once `[0x6fbcc3a4]` is set.
+    if (frame.gameExiting === true) return
     const atlas = this.atlasFor(target, assets)
-    const cel = (f: PackedBackdropCelFrame, x: number, bottomY: number, blendMode: 'normal' | 'additive'): void => {
+    const cel = (
+      f: PackedBackdropCelFrame,
+      x: number,
+      bottomY: number,
+      blendMode: 'normal' | 'additive',
+      tint?: readonly [number, number, number, number],
+    ): void => {
       target.draw({ x: f.ax, y: f.ay, width: f.w, height: f.h }, frame.originX + x + f.ox, frame.originY + bottomY + f.oy - f.h, {
         atlas,
         blendMode,
+        ...(tint !== undefined ? { tint } : {}),
       })
     }
     const rows1132 = frame.width >= 800 ? 3 : 2
@@ -100,16 +112,18 @@ export class BackdropScenePass implements SceneBackdropPass {
       cel(assets.cels.summit01[t.frame]!, t.x, t.y, 'normal')
     }
     this.clouds ??= new ArreatClouds113c(this.seedFactory(), frame.width)
+    // D2Client.dll 0x6fb3ab2e..0x6fb3ab50: after first-call init, fall straight through into the step loop
+    // (using live `[0x6fba9e14]` screen width) before drawing `cloud01`.
     if (frame.tick !== this.lastCloudTick) {
-      if (this.lastCloudTick >= 0) this.clouds.step()
+      this.clouds.step(frame.width)
       this.lastCloudTick = frame.tick
     }
     const [c0, c1] = assets.cels.cloud01
     for (const c of this.clouds.clouds) {
       const x = ArreatClouds113c.screenX(c)
-      // DrawCelContext mode 3 = additive (kb/render/d2gfx-draw-mode-113c.md); colour 0xDDDDDDDD.
-      cel(c0!, x, c.y, 'additive')
-      cel(c1!, x + 256, c.y, 'additive')
+      // DrawCelContext mode 3 = additive (kb/render/d2gfx-draw-mode-113c.md); colour 0xDDDDDDDD (0x6fb3abce / 0x6fb3abf1).
+      cel(c0!, x, c.y, 'additive', CLOUD_TINT_113C)
+      cel(c1!, x + 256, c.y, 'additive', CLOUD_TINT_113C)
     }
   }
 

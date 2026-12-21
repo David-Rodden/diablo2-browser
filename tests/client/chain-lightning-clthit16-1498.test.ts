@@ -24,17 +24,19 @@ describe('MissCltHitFunc[16] chain lightning bounce (0x6fb667d0, #1498)', () => 
     expect(lightningStrikeHits113c(10)).toBe(11)
   })
 
-  it('radius = cHitPar1 when > 0 (chainlightning2 = 10), else the skill aurarangecalc (20), unknown skill throws', () => {
+  it('radius = cHitPar1 when > 0 (chainlightning2 = 10), else the skill aurarangecalc (20), unknown skill returns 0 cleanly (0x6fb6689a)', () => {
     expect(missileCltColsByName113c('chainlightning2')?.cHitPar[0]).toBe(10)
     expect(missileCltColsByName113c('chainlightning2')?.pCltHitFunc).toBe(16)
     expect(cltHit16Radius113c(10, undefined)).toBe(10)
     expect(cltHit16Radius113c(0, 53)).toBe(20)
     expect(cltHit16Radius113c(0, 34)).toBe(20)
-    expect(() => cltHit16Radius113c(0, 999)).toThrow()
+    expect(cltHit16Radius113c(0, 280)).toBe(8)
+    expect(cltHit16Radius113c(0, 999)).toBe(0)
   })
 
   it('on hit with count > 1 spawns a new chainlightning from the hit unit with count - 1 and ends the hit segment', () => {
     const world = new ClientWorld() as any
+    world.apply({ type: 'PlayerAssign', unitId: 1, charClass: 1, name: 'Sor', x: 100, y: 100 })
     const a = { unitType: 'monster', id: 101, x: 110, y: 100, dead: false, mode: 1, states: new Set(), lifePct: 100, overlays: [] as any[] }
     const b = { unitType: 'monster', id: 102, x: 118, y: 100, dead: false, mode: 1, states: new Set(), lifePct: 100, overlays: [] as any[] }
     const far = { unitType: 'monster', id: 103, x: 160, y: 100, dead: false, mode: 1, states: new Set(), lifePct: 100, overlays: [] as any[] }
@@ -50,6 +52,8 @@ describe('MissCltHitFunc[16] chain lightning bounce (0x6fb667d0, #1498)', () => 
       pierce: false,
     })
     cl.cltCountdown = 5
+    cl.x = a.x
+    cl.y = a.y
     world.triggerMissileImpact(cl, a.x, a.y, false, a)
     const children = Array.from(world.units.values()).filter((u: any) => u.missileKey === 'chainlightning' && u !== cl) as any[]
     expect(children).toHaveLength(1)
@@ -63,6 +67,7 @@ describe('MissCltHitFunc[16] chain lightning bounce (0x6fb667d0, #1498)', () => 
 
   it('count <= 1 ends the chain', () => {
     const world = new ClientWorld() as any
+    world.apply({ type: 'PlayerAssign', unitId: 1, charClass: 1, name: 'Sor', x: 100, y: 100 })
     const a = { unitType: 'monster', id: 101, x: 110, y: 100, dead: false, mode: 1, states: new Set(), lifePct: 100, overlays: [] as any[] }
     const b = { unitType: 'monster', id: 102, x: 118, y: 100, dead: false, mode: 1, states: new Set(), lifePct: 100, overlays: [] as any[] }
     world._monsters.set(101, a)

@@ -2,8 +2,8 @@
  * Client-side Skill Missiles, Overlays, Cast Spawners, and Audio Dispatchers (`src/client/world/world-skill-missiles.ts`).
  */
 
-import { stepTraj3dZ } from './quest-fx-horadric-113c.ts'
-import { lobFrames, lobTraj3d } from './missile-lob-113c.ts'
+import { createZeroTraj3d113c, setTraj3dPosition113c, stepTraj3dZ } from './quest-fx-horadric-113c.ts'
+import { LOB_DEFAULT_AZ, lobFrames, lobTraj3d } from './missile-lob-113c.ts'
 import {
   convertMonsterSoundMode113c,
   isUnshippedMonsterSoundId113c,
@@ -16,20 +16,53 @@ import {
   normalizePlayerClassCode113c,
 } from '../../common/audio/skill-sounds-113c.ts'
 import { ISO_GROUND_ASPECT_RATIO } from '../../common/data/blizzard-table.js'
+import { computeDiminishingReturns } from '../../common/data/calc-ast.ts'
 import { SKILLS_BY_ID } from '../../common/data/skills-catalog.ts'
-import { isMonsterSubmergedMode113c } from '../../common/units/monai-113c.ts'
+import { CANONICAL_CHARSTATS, CHARACTER_CLASS_CODES } from '../../common/units/classes.ts'
+import { resolveEffectiveUnitGfx113c } from '../../common/units/unit-transform-mode-113c.ts'
+import { getMonsterSpawnInfo113c } from '../../common/units/mon-spawn-info-113c.ts'
+import {
+  getMonsterInfernoAnim0x6FB06DA0,
+  getMonsterMountOffsetS70x6FB1A6B0,
+} from '../../common/units/mon-skill-client-data-113c.ts'
+import { collisionGetFreeCoordinates, isBlockedWithUnitSize } from '../../common/world/act-spawn-location.ts'
+import {
+  D2COMMON_10170_PathSetTargetPos,
+  D2COMMON_10190_PATH_SetDistance,
+  PATH_GetVelocity,
+  PATH_RecacheRoomIfNeeded,
+  PATH_SetFootprintCollisionMask,
+  PATH_SetMoveTestCollisionMask,
+  PATH_SetPrecisionX,
+  PATH_SetPrecisionY,
+  PATH_SetStepNum,
+  PATH_SetUnitDeadCollision,
+  PATH_SetVelocity,
+  PATH_UpdateClientCoords,
+} from '../../common/path/path.ts'
+import type { PathUnit } from '../../common/path/types.ts'
 import {
   D2COMMON_10160_PathUpdateDirection,
   D2COMMON_10212_PATH_SetMoveFlags,
+  D2Common_10142,
   D2Common_10153,
+  D2Common_10231,
+  PATH_ComputePathBlessedHammer_6FDB6920,
   PATH_ComputePathChargedBolt_6FDB6AA0,
-   getMonsterModeBaseAnimSpeed256,
+  PATH_GetNumberOfPathPoints,
+  PATH_SetNewDistance,
+  PATH_SetTargetUnit,
+  PATH_SetType,
+  getMonsterModeBaseAnimSpeed256,
   getMonsterModeBaseFrameCount113c,
+  getMonsterSequenceSteps113c,
+  resolveMonsterSequenceFrame113c,
   resolveMonsterSkillAnimMode113c,
 } from '../../common/path/index.ts'
 import { doesNpcModeMove113c } from '../motion/npc-motion.ts'
 import {
   SEED_InitLowSeed,
+  SEED_InitSeed,
   SEED_RollLimitedRandomNumber,
   SEED_RollRandomNumber,
   type D2SeedStrc,
@@ -50,12 +83,24 @@ import {
   getCltDo25Skill113c,
   missileTxtVelocity113c,
 } from '../../common/skills/cltdo25-ring-113c.ts'
-import { getSkillAnimModes, resolveSkillSequenceFrame } from '../../common/skills/skill-anim-modes.ts'
+import {
+  PLAYER_SEQUENCES_113C,
+  getSkillAnimModes,
+  resolveSkillSequenceFrame,
+} from '../../common/skills/skill-anim-modes.ts'
 import {
   getAttackWeaponInfo,
   isInMeleeRange113c,
-  resolveThrowMissileForItemCode,
+  resolveMissileNameById113c,
 } from '../../common/skills/weapon-combat-meta.ts'
+import {
+  isItemTypeThrowable0x6FD74C30,
+  isThrowingPotionType0x6FD730F0,
+  itemIsType0x6FD74430,
+  readItemStat113c,
+  resolveItemMissileTypeId0x6FD72F50,
+} from '../../common/items/active-weapon-113c.ts'
+import { isSkillAllowedInTown } from '../../common/skills/skills-meta.ts'
 import {
   computeActionFrameTicks,
   computeOneShotDurationMs,
@@ -64,7 +109,7 @@ import {
   resolveEquippedWeaponClass,
 } from '../../common/units/char-anim-speed.ts'
 import { dir64FromPoints } from '../../common/units/direction.ts'
-import { unitTypeToId } from '../../netproto/index.ts'
+import { unitTypeFromId, unitTypeToId } from '../../netproto/index.ts'
 import { isTownNpcHcIdx } from '../../common/units/npc-table.ts'
 import {
   MONSTATS2_FLAGINDEX,
@@ -72,9 +117,12 @@ import {
   computeOverlayYOffset113c,
   hasMonStats2Flag,
 } from '../../common/units/monstats2-flags.ts'
+import { MONSTATS2_OVERLAY_HEIGHT_BY_HCIDX } from '../../common/units/monstats2-flags-data.ts'
+import { getMonsterKindByClassId } from '../../common/units/monsters-data.ts'
 import { getMonsterSizeXByHcIdx } from '../../common/units/monster-mapping.ts'
 import {
   PLAYER_SOUND_TABLE_0x6FBA7694,
+  resolve0x2CPlaySound113c,
   resolveBlockSoundId113c,
   resolveHitClassSoundIds113c,
   type WorldSoundRequest,
@@ -94,19 +142,26 @@ import {
 import { OVERLAY_TXT_ROWS } from '../render/overlay-txt-rows.ts'
 import { STATE_OVERLAYS } from '../render/overlays-meta.ts'
 import { reportMissingArt } from '../../client/scene/missing-art.ts'
-import { syncBoneArmorOverlays113c } from './bone-armor-overlays-113c.ts'
+import { removeUnitOverlay113c, syncBoneArmorOverlays113c } from './bone-armor-overlays-113c.ts'
 import { applyClientMonsterInitOverlays113c } from './monster-overlays-113c.ts'
 import {
   catapultBallTraj3d,
   getMonsterChainDirection0x6FD6A330,
 } from './boss-death-cltdo-113c.ts'
-import { ClientUnit, type ClientUnitOverlay, type UnitCastState } from './client-unit.ts'
+import {
+  ClientUnit,
+  UNITFLAG_TARGET_MASK_0x0E,
+  isUnitTargetableCleared113c,
+  type ClientUnitOverlay,
+  type UnitCastState,
+} from './client-unit.ts'
 import { isAlliedCombatMonster113c } from './world-missile-stepper.ts'
 import { TRAJ_FIXED_SHIFT } from './quest-fx-horadric-113c.ts'
 import {
   CURSECENTER_RANGE_113C,
   MINDBLAST_CENTER_RANGE_113C,
   MINDBLAST_VISUAL_RADIUS_113C,
+  createCurseCenterLight0x6FB78C49,
   curseVisualRadius113c,
   tickCurseCenter113c,
 } from './curse-center-113c.ts'
@@ -137,6 +192,39 @@ import {
   ringMissileSpeedSubTilesPerTick113c,
 } from './nec-poison-bone-113c.ts'
 import { chainLightningHits113c, lightningStrikeHits113c } from './chain-lightning-clthit16-113c.ts'
+import { fogCos, fogSin } from '../weather/fog-sin-table.ts'
+import { areClientUnitsHostile0x6FB562A0, isUnitDead0x6FB55440, spawnBloodParticles0x6FAFC500 } from './state-funcs-113c.ts'
+import { d2OctagonalDistance0x6FDCF5E0 } from './skill-active-states-113c.ts'
+import {
+  MARTIAL_RING64_DX_113C,
+  MARTIAL_RING64_DY_113C,
+  checkMissileSpawnCollision0x6FB51410,
+  checkPlayerAmmo0x6FB50A30,
+  checkPlayerAttackWeapon0x6FB50EA0,
+  checkPlayerThrowStart0x6FB50E70,
+  checkSkillLineOfSight0x6FB51D2E,
+  checkStationarySpawnRange0x6FB51540,
+  computeCltDo09DiskScatter0x6FAF1100,
+  computeDiskScatterPoints0x6FAF1100,
+  computeSinuousPath0x6FAF0200,
+  computeStrafeRollbackIntervalTicks113c,
+  facingFallbackCoordinates0x6FB50B30,
+  findNextTargetByGuid0x6FB51A50,
+  initMultiSwingStart113c,
+  initStrafeStart0x6FAC5500,
+  isUnitInMeleeRange0x6FD826C0,
+  isValidIronGolemItem0x6FB782A0,
+  matchesUnitFilter0x6FB51620,
+  resolveActivePlayerWeapon0x6FD81B90,
+  resolveBowArrowModifier0x6FDA0D40,
+  resolveExplicitTargetUnit0x6FB55F70,
+  resolveOwnerBaseSkillLevel113c,
+  resolveSkillTargetCoordinates0x6FB51340,
+  skillTargetOrFacing0x6FB51340,
+  resolveWeaponSwingSoundId0x6FAD2280,
+  runMultiSwingDoStep113c,
+  spawnScatteredDiagonalMissiles0x6FB52380,
+} from './skill-targeting-113c.ts'
 import {
   ALL_CURSE_TARGET_OVERLAY_SET,
   ALL_PALADIN_AURA_STATES,
@@ -161,6 +249,74 @@ const CLT_ST19_MISSILE_C_113C: Readonly<Record<number, string>> = Object.freeze(
   67: 'bonecast', // Teeth
   84: 'bonecast', // Bone Spear
 })
+
+/**
+ * `D2Client.dll 0x6FB785C0` (`SkillCltStFunc[18]`, all 13 curses):
+ * Reads `Skills.txt cltmissilec` (`+0xEE`, `cursecast` #147) and calls `0x6FB515C0` -> `0x6FB60450`
+ * (`dwFlags = 0x20`) aiming from caster toward the target `(tx, ty)` resolved by `0x6FB51340` when
+ * both integer coordinates are non-zero (`0x6FB515E0..0x6FB515EA`). Always returns `true` for a valid skill row.
+ */
+function spawnCurseCastCltSt18_0x6FB785C0(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  skillId: number,
+  targetX: number,
+  targetY: number,
+  skillLevel: number,
+): boolean {
+  const row = getSkillClientRow113c(skillId)
+  if (!row) return false
+  if (row.cltMissileC === '') return true
+  const aim = resolveSkillTargetCoordinates0x6FB51340(world, caster, targetX, targetY)
+  if (Math.floor(aim.x) === 0 || Math.floor(aim.y) === 0) return true
+  world.spawnMissileByKey(row.cltMissileC, caster.x, caster.y, aim.x, aim.y, {
+    ownerType: caster.unitType,
+    ownerId: caster.id,
+    sourceSkillId: skillId,
+    skillLevel: Math.max(0, skillLevel),
+    missileCreateFlags: 0x20,
+  })
+  return true
+}
+
+/**
+ * `D2Client.dll 0x6FB78F50` -> `0x6FB78980` (`SkillCltStFunc[19]`, `#67 Teeth` & `#84 Bone Spear`):
+ * Resolves target `(tx, ty)` via `0x6FB51340`, computes `d = max(1, #10080(caster, tx, ty))`,
+ * spawns `Skills.txt cltmissilec` (`bonecast` #218) at `(cx + trunc(2*dx/d), cy + trunc(2*dy/d))`
+ * with `dwFlags = 3` and relative target vector `(5*dx, 5*dy)` (`0x6FB78AED..0x6FB78AFB`), then
+ * writes missile direction via `#10192` + `#10425` (`0x6FB78B1F..0x6FB78B29`).
+ */
+function spawnBoneCastOffset0x6FB78980(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  skillId: number,
+  targetX: number,
+  targetY: number,
+  skillLevel: number,
+): boolean {
+  const row = getSkillClientRow113c(skillId)
+  if (!row || row.cltMissileC === '') return false
+  const aim = resolveSkillTargetCoordinates0x6FB51340(world, caster, targetX, targetY)
+  const cx = Math.floor(caster.x)
+  const cy = Math.floor(caster.y)
+  const tx = Math.floor(aim.x)
+  const ty = Math.floor(aim.y)
+  const dx = (tx - cx) | 0
+  const dy = (ty - cy) | 0
+  const d = Math.max(1, d2OctagonalDistance0x6FDCF5E0(cx, cy, tx, ty))
+  const spawnX = (cx + Math.trunc((2 * dx) / d)) | 0
+  const spawnY = (cy + Math.trunc((2 * dy) / d)) | 0
+  const dir = dir64FromPoints(cx, cy, tx, ty, caster.direction ?? 0) & 0x3f
+  const m = world.spawnMissileByKey(row.cltMissileC, spawnX, spawnY, spawnX + 5 * dx, spawnY + 5 * dy, {
+    ownerType: caster.unitType,
+    ownerId: caster.id,
+    sourceSkillId: skillId,
+    skillLevel: Math.max(0, skillLevel),
+    missileCreateFlags: 3,
+    direction: dir,
+  })
+  return !m.aborted
+}
 
 /** 1.13c Skills.txt rows with cltdofunc=32 (SKILLS_CltDo32 0x6FB78FB0 -> 0x6FB78CE0): Corpse Explosion & NihlathakCorpseExplosion. */
 const CLT_DO32_CORPSE_EXPLOSION_113C: Readonly<
@@ -351,19 +507,23 @@ export interface LeapTrajectoryParams113c {
 }
 
 /**
- * Computes 1.13c Leap / Leap Attack trajectory parameters from jump distance in sub-tiles
- * (`D2Client.dll` `0x6FB75F20` + `0x6FB765B0` / `0x6FB76AA0` + `UNIT_SetTrajectoryTargetZ` `0x6FB77C80`).
+ * Computes 1.13c Leap / Leap Attack trajectory parameters from integer jump distance in sub-tiles
+ * and velocity magnitude (`MonStats.Run` for monsters, `CharStats.RunVelocity = 9` for players)
+ * (`D2Client.dll` `0x6FB75F20` + `0x6FB765B0` + `UNIT_SetTrajectoryTargetZ` `0x6FB77C80`).
  */
-export function computeLeapTrajectoryParams113c(distSubtiles: number): LeapTrajectoryParams113c {
+export function computeLeapTrajectoryParams113c(
+  distSubtiles: number,
+  velMagInput = 9,
+): LeapTrajectoryParams113c {
   const safeDist = Number.isFinite(distSubtiles) && distSubtiles > 0 ? distSubtiles : 1
-  const intDist = Math.max(1, Math.round(safeDist))
-  const velMag = 9 // 1.13c CharStatsTxt.nRunSpeed (0x6FB75F20 / 0x6FB765B0)
-  const stepSpeed = velMag / 16 // 9 / 16 = 0.5625 sub-tiles/tick
-  // 1.13c SKILLS_InitLeapTrajectory 0x6FB76608..0x6FB7661D:
-  // rawTicks = (intDist << 16) / (velMag << 12) = (intDist * 16) / 9
-  // flightTicks = rawTicks > 1 ? rawTicks - 1 : 1
-  const rawTicks = Math.max(1, Math.trunc((intDist * 16) / velMag))
-  const flightTicks = rawTicks > 1 ? rawTicks - 1 : 1
+  const intDist = Math.max(1, Math.trunc(safeDist))
+  const velMag =
+    Number.isFinite(velMagInput) && Math.trunc(velMagInput) > 0 ? Math.trunc(velMagInput) : 1
+  const stepSpeed = velMag / 16 // velMag / 16 sub-tiles/tick (0.5625 for player Run=9, 0.625 for Run=10)
+  // 1.13c SKILLS_InitLeapTrajectory 0x6FB76608..0x6FB7661D + UNIT_SetTrajectoryTargetZ 0x6FB77CA7:
+  // rawTicks = (intDist << 16) / (velMag << 12); flightTicks = max(1, rawTicks > 1 ? rawTicks - 1 : rawTicks)
+  const rawTicks = Math.trunc((intDist << 16) / (velMag << 12))
+  const flightTicks = Math.max(1, rawTicks > 1 ? rawTicks - 1 : rawTicks)
 
   // 1.13c D2Client.dll 0x6FB76625..0x6FB7665E (.rdata 0x6FB85F54):
   const rawGravity = intDist < 27 ? -270 * intDist + 8462 : -72 * intDist + 1224
@@ -372,7 +532,7 @@ export function computeLeapTrajectoryParams113c(distSubtiles: number): LeapTraje
 
   // 1.13c UNIT_SetTrajectoryTargetZ (0x6FB77C80):
   const initialVelZ = Math.trunc(-Math.trunc((flightTicks * flightTicks * accelZ) / 2) / flightTicks)
-  // Apex altitude in pixels: (posZ >> 11 at flight midpoint k = flightTicks / 2):
+  // Continuous midpoint estimate retained on the struct; runtime stepping uses pure 21.11 fixed-point z >> 11.
   const peakZ = Math.max(1, Math.round((flightTicks * flightTicks * gravity) / 16384))
   const sizeIdx = Math.min(3, Math.max(0, (intDist - 1) >> 3))
 
@@ -462,7 +622,7 @@ export function emitSkillCastSoundImpl(this: ClientWorldInternal, opts: {
   const unitRef =
     numUnitId !== undefined && Number.isFinite(numUnitId)
       ? {
-          unitType: 'player' as const,
+          unitType: opts.unitType !== undefined ? unitTypeFromId(opts.unitType) : ('player' as const),
           id: numUnitId,
           ...(opts.x !== undefined ? { x: Number(opts.x) } : {}),
           ...(opts.y !== undefined ? { y: Number(opts.y) } : {}),
@@ -532,24 +692,87 @@ export function resolveWeaponClassSwingSoundId113c(wclass?: string, skillId?: nu
   }
 }
 
-export function resolveUnitWeaponSwingSoundId113c(
+export function resolvePlayerWeaponClassForUnit113c(
   world: ClientWorldInternal,
-  unitId?: number,
-  skillId?: number,
-): number {
-  const resolvedId = unitId !== undefined && unitId > 0 ? unitId : world.selfId
+  unit: ClientUnit | undefined,
+): string {
+  const resolvedId = unit && unit.id > 0 ? unit.id : world.selfId
   const isSelf = resolvedId === world.selfId || world.selfId === 0
-  const unit = resolvedId !== 0 ? world.getUnit('player', resolvedId) : undefined
   const unitAny = unit as { readonly weaponClass?: string; readonly wclass?: string } | undefined
   const explicitWclass = unitAny?.weaponClass ?? unitAny?.wclass
-  const wclass =
+  const raw =
     explicitWclass ??
     (isSelf
       ? resolveEquippedWeaponClass(Array.from(world._containers.equipment.values()))
       : resolveEquippedWeaponClass(
           Array.from(world.resolvePlayerActiveEquipment(resolvedId, false) ?? []),
         ))
+  return (raw || 'hth').trim().toLowerCase() || 'hth'
+}
+
+export function resolveUnitWeaponSwingSoundId113c(
+  world: ClientWorldInternal,
+  unitId?: number,
+  skillId?: number,
+): number {
+  const resolvedId = unitId !== undefined && unitId > 0 ? unitId : world.selfId
+  const unit = resolvedId !== 0 ? world.getUnit('player', resolvedId) : undefined
+  const wclass = resolvePlayerWeaponClassForUnit113c(world, unit)
   return resolveWeaponClassSwingSoundId113c(wclass, skillId)
+}
+
+/**
+ * `D2Client.dll 0x6FAC4F40` (`SkillCltDoFunc[16]`, `#10 Jab`) per-sequence-frame event dispatcher:
+ * walks newly entered sequence frames (`PLAYER_SEQUENCES_113C[seqNum][wclass]` for player `SQ` mode 18,
+ * or `getMonsterSequenceSteps113c` for monster `SQ` mode 14) and emits `emitSkillKeyframeSound` for each
+ * frame with `event` in `{1, 2, 3}` (per `0x6FACC22F..0x6FACC258` / `0x6FAFF36B..0x6FAFF3A3`).
+ * `emitSkillKeyframeSoundImpl` gates `CltDo[16]` strictly on `flag === 3` (`cmp byte [esi+0x4e], 3`).
+ */
+export function advanceCltDo16JabSeqEvents0x6FAC4F40(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  elapsedMs: number,
+): void {
+  const cs = unit.castState
+  if (!cs || cs.cltStFailed === true || unit.dead) return
+  if (getSkillClientRow113c(cs.skillId)?.cltDoFunc !== 16) return
+  let steps: readonly { readonly event: number }[] | undefined
+  if (unit.unitType === 'player' && cs.mode === 18) {
+    const animModes = getSkillAnimModes(cs.skillId)
+    const seqByWc = animModes.seqNum > 0 ? PLAYER_SEQUENCES_113C[animModes.seqNum] : undefined
+    if (seqByWc) {
+      const wclass = resolvePlayerWeaponClassForUnit113c(world, unit)
+      steps = seqByWc[wclass] && seqByWc[wclass]!.length > 0 ? seqByWc[wclass] : seqByWc['hth']
+    }
+  } else if (unit.unitType === 'monster' && cs.mode === 14) {
+    steps = getMonsterSequenceSteps113c(unit.classId, cs.skillId)
+  }
+  if (!steps || steps.length === 0) return
+  const stepSpeed =
+    cs.stepSpeed256 !== undefined && Number.isFinite(cs.stepSpeed256) && cs.stepSpeed256 > 0
+      ? Math.trunc(cs.stepSpeed256)
+      : 256
+  const safeElapsed = Math.max(0, Number.isFinite(elapsedMs) ? elapsedMs : 0)
+  const rawFrame = Math.floor(((safeElapsed / 40) * stepSpeed) / 256)
+  const endFrame = Math.min(steps.length - 1, rawFrame)
+  const prevFrame = cs.lastSeqEventFrame ?? -1
+  if (endFrame <= prevFrame) return
+  const isSelf = unit.unitType === 'player' && (unit.id === world.selfId || world.selfId === 0)
+  for (let f = prevFrame + 1; f <= endFrame; f += 1) {
+    const ev = steps[f]!.event
+    if (ev === 1 || ev === 2 || ev === 3) {
+      world.emitSkillKeyframeSound({
+        skillId: cs.skillId,
+        flag: ev,
+        x: unit.x,
+        y: unit.y,
+        unitId: unit.id,
+        unitType: unit.unitType,
+        local: isSelf,
+      })
+    }
+  }
+  cs.lastSeqEventFrame = endFrame
 }
 
 export function emitSkillKeyframeSoundImpl(this: ClientWorldInternal, opts: {
@@ -567,8 +790,13 @@ export function emitSkillKeyframeSoundImpl(this: ClientWorldInternal, opts: {
   const entry = getSkillSoundEntry113c(skillId)
   if (!entry) return
   const flag = opts.flag ?? 1
-  // 1.13c client Do tail 0x6FB52E5F: only Skills.txt dosound (+0x100). dosound a / b are read by CltDo16 Jab alone
-  // (0x6FAC4F76..0x6FAC4FB2): player caster -> dosound a, monster caster -> dosound b.
+  // 1.13c SkillCltDoFunc[16] Jab (D2Client 0x6FAC4F43..0x6FAC4FB2):
+  // returns 1 silently on any `bActionFlag (+0x4E) !== 3`; on `flag === 3` plays `dosound a` (+0x102)
+  // for players ([esi] == 0) or `dosound b` (+0x104) for monsters ([esi] == 1). `dosound` (+0x100) and
+  // `weaponsnd` are 0 for Jab, and `PLRMODE_SEQUENCE` (18) emits no 0x6FAD42B0 swing sound (0x6FAD461C[18]=6).
+  // All other skills read only `dosound` (+0x100) in the client Do tail 0x6FB52E5F.
+  const isCltDo16 = getSkillClientRow113c(skillId)?.cltDoFunc === 16
+  if (isCltDo16 && flag !== 3) return
   const caster =
     opts.unitId !== undefined
       ? ((opts.unitType !== undefined ? this.getUnit(opts.unitType, opts.unitId) : undefined) ??
@@ -576,27 +804,26 @@ export function emitSkillKeyframeSoundImpl(this: ClientWorldInternal, opts: {
         this._monsters.get(opts.unitId))
       : undefined
   const casterType = opts.unitType ?? caster?.unitType
-  const soundId =
-    getSkillClientRow113c(skillId)?.cltDoFunc === 16
-      ? casterType === 'player'
-        ? entry.dosoundA
-        : casterType === 'monster'
-          ? entry.dosoundB
-          : 0
-      : entry.dosound
+  const soundId = isCltDo16
+    ? casterType === 'player'
+      ? entry.dosoundA
+      : casterType === 'monster'
+        ? entry.dosoundB
+        : 0
+    : entry.dosound
   const needsWeaponSound =
-    entry.weaponsnd > 0 ||
-    skillId === 0 ||
-    skillId === 1 ||
-    skillId === 2 ||
-    skillId === 4 ||
-    skillId === 5 ||
-    skillId === 6 ||
-    skillId === 7 ||
-    skillId === 10 ||
-    skillId === 11 ||
-    skillId === 12 ||
-    skillId === 22
+    !isCltDo16 &&
+    (entry.weaponsnd > 0 ||
+      skillId === 0 ||
+      skillId === 1 ||
+      skillId === 2 ||
+      skillId === 4 ||
+      skillId === 5 ||
+      skillId === 6 ||
+      skillId === 7 ||
+      skillId === 11 ||
+      skillId === 12 ||
+      skillId === 22)
   const resolvedWeaponSoundId =
     opts.weaponSoundId ??
     (needsWeaponSound ? resolveUnitWeaponSwingSoundId113c(this, opts.unitId, skillId) : undefined)
@@ -1205,14 +1432,23 @@ export function tryEmitMonsterNeutralSound113cImpl(
   })
 }
 
-const OVERLAY_TXT_ROW_BY_NAME: ReadonlyMap<string, (typeof OVERLAY_TXT_ROWS)[number]> = new Map(
-  OVERLAY_TXT_ROWS.map(row => [row.name.trim().toLowerCase(), row]),
+const OVERLAY_TXT_ROW_BY_NAME: ReadonlyMap<string, { readonly index: number; readonly row: (typeof OVERLAY_TXT_ROWS)[number] }> = new Map(
+  OVERLAY_TXT_ROWS.map((row, index) => [row.name.trim().toLowerCase(), { index, row }]),
 )
 
-export function attachUnitOverlayImpl(this: ClientWorldInternal, unit: ClientUnit, overlayToken: string, loop = false): ClientUnitOverlay {
+export function attachUnitOverlayImpl(
+  this: ClientWorldInternal,
+  unit: ClientUnit,
+  overlayToken: string,
+  loop = false,
+  opts?: {
+    readonly startFrameJitter?: number | undefined
+    readonly animRateJitter?: number | undefined
+  },
+): ClientUnitOverlay {
   const cleanToken = overlayToken.trim().toLowerCase()
-  const row = OVERLAY_TXT_ROW_BY_NAME.get(cleanToken)
-  if (row === undefined) {
+  const matched = OVERLAY_TXT_ROW_BY_NAME.get(cleanToken)
+  if (matched === undefined) {
     reportMissingArt(
       'overlay',
       cleanToken || overlayToken,
@@ -1220,8 +1456,23 @@ export function attachUnitOverlayImpl(this: ClientWorldInternal, unit: ClientUni
     )
     return undefined as unknown as ClientUnitOverlay
   }
+  const { index: overlayIndex, row } = matched
+  // D2Client.dll 0x6FB1B33C..0x6FB1B34A: skip expansion overlays (version >= 100) in Classic mode.
+  const isExpansion = this.clientExpansion !== false && this.expansion !== false
+  if (!isExpansion && (row.version ?? 0) >= 100) {
+    return undefined as unknown as ClientUnitOverlay
+  }
   const totalFrames = Math.max(1, row.frames)
-  const animRate = Math.max(1, row.animRate)
+  // D2Client.dll 0x6FB1B53E..0x6FB1B578: exclusive rand bounds [0, jitter - 1].
+  const rateJitter =
+    opts?.animRateJitter !== undefined && opts.animRateJitter > 0
+      ? Math.floor(Math.random() * opts.animRateJitter)
+      : 0
+  const startFrame =
+    opts?.startFrameJitter !== undefined && opts.startFrameJitter > 0
+      ? Math.floor(Math.random() * Math.min(totalFrames, opts.startFrameJitter))
+      : 0
+  const animRate = Math.max(1, row.animRate + rateJitter)
   const maxTicks = Math.max(1, Math.ceil((totalFrames * 16) / animRate))
   // Overlay.txt `Trans` draw level passed through unclamped (0 none .. 5 modulate);
   // the drawable layer maps it via `overlayTransToBlendMode`.
@@ -1229,7 +1480,7 @@ export function attachUnitOverlayImpl(this: ClientWorldInternal, unit: ClientUni
   const entry: ClientUnitOverlay = {
     overlayId: this._nextOverlayId++,
     token: cleanToken,
-    frame: 0,
+    frame: startFrame,
     totalFrames,
     animRate,
     loop,
@@ -1244,49 +1495,63 @@ export function attachUnitOverlayImpl(this: ClientWorldInternal, unit: ClientUni
     lightColor: [row.red, row.green, row.blue] as const,
     ...(row.loopWaitTime > 0 ? { loopWaitTime: row.loopWaitTime } : {}),
   }
+  // D2Client.dll 0x6FB1B363..0x6FB1B38D: reject clientNoDraw (unit+0xc8 bit 18) and ALL MonStats2.NOOVLY monsters.
   if (
     unit.clientNoDraw !== true &&
-    (cleanToken === 'death_sentry' ||
-      !(unit.unitType === 'monster' && hasMonStats2Flag(unit.classId, MONSTATS2_FLAGINDEX.NOOVLY)))
+    !(unit.unitType === 'monster' && hasMonStats2Flag(unit.classId, MONSTATS2_FLAGINDEX.NOOVLY))
   ) {
-    unit.overlays = unit.overlays.filter(o => o.token !== cleanToken || o.loop !== loop)
+    // D2Client.dll 0x6FB1B3AB..0x6FB1B3C5: remove first prior same-ID overlay except 0x8C..0x8E & 0x9E.
+    if (!OVERLAY_INDICES_NOT_REPLACED.has(overlayIndex)) {
+      removeUnitOverlay113c(unit, overlayIndex)
+    }
     unit.overlays.push(entry)
   }
   return entry
 }
 
-export function attachServerOverlayImpl(this: ClientWorldInternal, unit: ClientUnit, overlayIndex: number): ClientUnitOverlay | undefined {
+export function attachServerOverlayImpl(
+  this: ClientWorldInternal,
+  unit: ClientUnit,
+  overlayIndex: number,
+  opts?: {
+    readonly startFrameJitter?: number | undefined
+    readonly animRateJitter?: number | undefined
+  },
+): ClientUnitOverlay | undefined {
   const row = Number.isInteger(overlayIndex) ? OVERLAY_TXT_ROWS[overlayIndex] : undefined
   if (row === undefined) return undefined
+  // D2Client.dll 0x6FB1B33C..0x6FB1B34A: skip expansion overlays (version >= 100) in Classic mode.
+  const isExpansion = this.clientExpansion !== false && this.expansion !== false
+  if (!isExpansion && (row.version ?? 0) >= 100) return undefined
   const token = row.name.trim().toLowerCase()
   if (unit.clientNoDraw === true) return undefined
+  // D2Client.dll 0x6FB1B379..0x6FB1B38D: block ALL overlays on monsters with MonStats2.NOOVLY (bit 2).
   if (
-    token !== 'death_sentry' &&
     unit.unitType === 'monster' &&
     hasMonStats2Flag(unit.classId, MONSTATS2_FLAGINDEX.NOOVLY)
   ) {
     return undefined
   }
+  // D2Client.dll 0x6FB1B3AB..0x6FB1B3C5: remove first prior same-ID overlay except 0x8C..0x8E & 0x9E (which stack!).
   if (!OVERLAY_INDICES_NOT_REPLACED.has(overlayIndex)) {
-    const existing = unit.overlays.findIndex(o => o.token === token)
-    if (existing >= 0) {
-      unit.overlays = unit.overlays.filter((_, i) => i !== existing)
-    }
-  } else if (overlayIndex === 0x9e) {
-    // #121 Fist of the Heavens ('handofgod' #158 = 0x9E, Issue #1281):
-    // If client-side optimistic cast already attached 'handofgod' within the last 10 ticks,
-    // reuse/refresh it instead of stacking a duplicate overlay when S2C 0x11 arrives.
-    const recent = unit.overlays.find(o => o.token === token && (o.ageTicks ?? 0) <= 10)
-    if (recent) {
-      return recent
-    }
+    removeUnitOverlay113c(unit, overlayIndex)
   }
+  // D2Client.dll 0x6FB1B53E..0x6FB1B578: exclusive rand bounds [0, jitter - 1].
+  const rateJitter =
+    opts?.animRateJitter !== undefined && opts.animRateJitter > 0
+      ? Math.floor(Math.random() * opts.animRateJitter)
+      : 0
+  const startFrame =
+    opts?.startFrameJitter !== undefined && opts.startFrameJitter > 0
+      ? Math.floor(Math.random() * Math.min(Math.max(1, row.frames), opts.startFrameJitter))
+      : 0
+  const animRate = row.animRate + rateJitter
   const entry: ClientUnitOverlay = {
     overlayId: this._nextOverlayId++,
     token,
-    frame: 0,
+    frame: startFrame,
     totalFrames: row.frames,
-    animRate: row.animRate,
+    animRate,
     loop: false,
     blendMode: row.trans,
     xOffset: row.xOffset,
@@ -1294,7 +1559,7 @@ export function attachServerOverlayImpl(this: ClientWorldInternal, unit: ClientU
     preDraw: row.preDraw !== 0,
     startedAtMs: Date.now(),
     ageTicks: 0,
-    maxTicks: row.animRate > 0 ? Math.ceil((row.frames * 16) / row.animRate) : Number.POSITIVE_INFINITY,
+    maxTicks: animRate > 0 ? Math.ceil((row.frames * 16) / animRate) : Number.POSITIVE_INFINITY,
     lightRadius: row.radius,
     lightColor: [row.red, row.green, row.blue] as const,
     ...(row.loopWaitTime > 0 ? { loopWaitTime: row.loopWaitTime } : {}),
@@ -1460,7 +1725,12 @@ export function spawnMissileByKeyImpl(
     computedRange = opts.maxTicks
   } else {
     computedRange = data.range + level * (data.levRange ?? 0)
-    if (opts?.subLoopCount !== undefined && opts.subLoopCount !== 0 && rawRow?.subLoop) {
+    if (
+      opts?.subLoopCount !== undefined &&
+      opts.subLoopCount !== 0 &&
+      rawRow?.subLoop &&
+      (opts.missileCreateFlags === undefined || (opts.missileCreateFlags & 0x08) !== 0)
+    ) {
       const subSpan = (rawRow.subStop ?? 0) - (rawRow.subStart ?? 0)
       computedRange += subSpan * opts.subLoopCount
     }
@@ -1553,6 +1823,9 @@ export function spawnMissileByKeyImpl(
   unit.piercedTargets = unit.hitUnitIds
   unit.altitude = opts?.altitude
   unit.verticalDescentPerTick = opts?.verticalDescentPerTick
+  if (opts?.trajectoryFlags !== undefined) {
+    unit.trajectoryFlags = opts.trajectoryFlags
+  }
   unit.missileSeed = opts?.missileSeed ? { lo: opts.missileSeed.lo >>> 0, hi: opts.missileSeed.hi >>> 0 } : undefined
   const defaultLowSeed = (Math.imul(id, 0x9e3779b9) ^ Math.imul(this.frameCount + 1, 0x85ebca6b)) >>> 0
   SEED_InitLowSeed(unit.seed, opts?.missileSeed ? opts.missileSeed.lo >>> 0 : defaultLowSeed)
@@ -1566,7 +1839,10 @@ export function spawnMissileByKeyImpl(
   // 1.13c lobbed missiles (0x6FB6359C flags & 0x400 distance-clamped range, 0x6FB635DC flags & 0x100 ballistic Z lob + dir lock):
   const isLobbedMissile113c =
     opts?.lob === true ||
+    cleanKey === 'bomb in air' ||
+    cleanKey === 'shock field in air' ||
     cleanKey === 'baal spawn monsters' ||
+    opts?.sourceSkillId === 251 ||
     opts?.sourceSkillId === 286 ||
     cleanKey === 'pantherpotorange' ||
     cleanKey === 'pantherpotgreen' ||
@@ -1577,21 +1853,22 @@ export function spawnMissileByKeyImpl(
     cleanKey === 'chokinggaspoition' ||
     cleanKey === 'stranglinggaspotion'
   const shouldClampLobRange =
+    opts?.lobClampRange !== false &&
     (opts?.lobClampRange === true || isLobbedMissile113c) &&
     opts?.maxTicks === undefined &&
-    dist > 0.01 &&
     dwVelocity > 0
   if (shouldClampLobRange) {
+    // 0x6FB6359C (flags & 0x400): clamps distance 0 -> 1 inside lobFrames so zero-distance lobs never skip clamping.
     const frames = lobFrames(dist, dwVelocity)
     unit.maxTicks = frames
     unit.vx = (aimX - startX) / frames
     unit.vy = (aimY - startY) / frames
   }
-  if (isLobbedMissile113c && dwVelocity > 0 && (dist > 0.01 || opts?.lob === true)) {
+  if (isLobbedMissile113c && dwVelocity > 0) {
     const frames = unit.maxTicks
     const lobHeight = opts?.lobHeight !== undefined ? Math.max(0, opts.lobHeight) : 0x1e
     unit.alwaysExplode = true
-    unit.traj3d = lobTraj3d(frames, lobHeight)
+    unit.traj3d = lobTraj3d(frames, lobHeight, opts?.lobAz ?? LOB_DEFAULT_AZ)
     // 0x6fb635f5: the create steps the new trajectory once (0x6fb77fb0).
     unit.altitude = stepTraj3dZ(unit.traj3d)
     // 0x6fb635fa..0x6fb63615: flag 0x100 sets direction = (tx + ty) & 0x3f and locks direction (#10520(path, 0)).
@@ -1694,8 +1971,6 @@ export function spawnMissileByKeyImpl(
   }
   unit.originX = opts?.originX ?? startX
   unit.originY = opts?.originY ?? startY
-  unit.spiralAngle = opts?.spiralAngle
-  unit.spiralRadius = opts?.spiralRadius
   unit.jitterIndex = opts?.jitterIndex
   unit.emitterKind = opts?.emitterKind ?? (cleanKey === 'frozenorb' ? 'frozenorb' : undefined)
   unit.startedAtMs = Date.now()
@@ -1704,42 +1979,19 @@ export function spawnMissileByKeyImpl(
   unit.skillLevel = level
   if (opts?.noLight === true) unit.missileNoLight = true
 
-  if (
-    cleanKey === 'chargedbolt' ||
-    cleanKey === 'chargedstrikebolt' ||
-    cleanKey === 'sentrychargedbolt' ||
-    cleanKey === 'imp charged bolt' ||
-    cleanKey === 'lightunique' ||
-    cleanKey === 'buglightning' ||
-    cleanKey === 'diabwallmaker' ||
-    cleanKey === 'catapultchargedballbolt' ||
-    cleanKey === 'radamentholybolt' ||
-    ((cleanKey === 'lightjavalinexplosion' || cleanKey === 'advlightjavexplode') &&
-      (opts?.jitterIndex !== undefined || opts?.chargedBoltSeed !== undefined))
-  ) {
-    // 1.13c SKILLS_InitChargedBolt (0x6FC61F50), SKILLS_CltInitChargedBolt (0x6FB23B60, 0x4D cap),
-    // CltHit46 init callback (0x6FB60290, 0xFF cap), & SKILLS_CltInitDiabWallMaker (0x6FB06D00):
-    // compute PATHTYPE_CHARGEDBOLT (0x6FDB6AA0) random-walk path.
-    const maxCbSteps =
-      opts?.chargedBoltMaxSteps ?? (cleanKey === 'catapultchargedballbolt' ? 0xff : 0x4d)
-    if (opts?.maxTicks === undefined && unit.maxTicks > maxCbSteps) {
-      unit.maxTicks = maxCbSteps
+  if (opts?.sinuousSeed !== undefined) {
+    // 1.13c D2Client.dll 0x6FAF0200 (`#280 Royal Strike` tier 2 `royalstrikechainlightning`):
+    // clamps range >= 78 to 77 and populates sinuous zigzag waypoints (`0x6FB86500`/`0x6FB864E0`, flip every 15 steps).
+    if (unit.maxTicks > 0x4d) {
+      unit.maxTicks = 0x4d
     }
-    const boltIdx = opts?.jitterIndex ?? unit.id
-    const lowSeed =
-      opts?.chargedBoltSeed !== undefined
-        ? opts.chargedBoltSeed >>> 0
-        : (Math.imul(this.frameCount + 1, 0x6ac690c5) +
-            Math.imul(opts?.ownerId ?? 1, 0x19660d) +
-            Math.imul(boltIdx, 0x5f95)) >>>
-          0
-    const waypoints = PATH_ComputePathChargedBolt_6FDB6AA0(
+    const waypoints = computeSinuousPath0x6FAF0200(
       startX,
       startY,
-      targetX,
-      targetY,
-      Math.min(unit.maxTicks, maxCbSteps),
-      lowSeed,
+      aimX,
+      aimY,
+      unit.maxTicks,
+      opts.sinuousSeed,
     )
     unit.pathWaypoints = waypoints
     unit.pathWaypointIndex = 0
@@ -1752,6 +2004,105 @@ export function spawnMissileByKeyImpl(
         unit.vx = (wpDx / wpDist) * speedSubTilesPerTick
         unit.vy = (wpDy / wpDist) * speedSubTilesPerTick
         unit.direction = dir64FromPoints(startX, startY, wp0.x, wp0.y, unit.direction)
+      }
+    }
+  } else if (opts?.blessedHammerPath === true) {
+    // 1.13c D2Common.#10647(pPath, 0x0E) + #10334 -> PATH_ComputePathBlessedHammer (0x6FDB6920):
+    // 77-waypoint cursor-independent outward spiral using exact Fog.dll #10083/#10084 LUT.
+    unit.pathType = 0x0e
+    const waypoints = PATH_ComputePathBlessedHammer_6FDB6920(startX, startY, fogCos, fogSin)
+    unit.pathWaypoints = waypoints
+    unit.pathWaypointIndex = 0
+    if (waypoints.length > 0 && speedSubTilesPerTick > 0) {
+      const wp0 = waypoints[0]!
+      const wpDx = wp0.x - startX
+      const wpDy = wp0.y - startY
+      const wpDist = Math.hypot(wpDx, wpDy)
+      if (wpDist > 1e-5) {
+        unit.vx = (wpDx / wpDist) * speedSubTilesPerTick
+        unit.vy = (wpDy / wpDist) * speedSubTilesPerTick
+        if (!unit.fixedDirection) {
+          unit.direction = dir64FromPoints(startX, startY, wp0.x, wp0.y, unit.direction)
+        }
+      }
+    }
+  } else if (
+    opts?.skipChargedBoltPath !== true &&
+    (cleanKey === 'chargedbolt' ||
+      cleanKey === 'chargedstrikebolt' ||
+      cleanKey === 'clawsofthunderbolt' ||
+      cleanKey === 'sentrychargedbolt' ||
+      cleanKey === 'imp charged bolt' ||
+      cleanKey === 'lightunique' ||
+      cleanKey === 'buglightning' ||
+      cleanKey === 'diabwallmaker' ||
+      cleanKey === 'catapultchargedballbolt' ||
+      cleanKey === 'radamentholybolt' ||
+      cleanKey === 'vines' ||
+      ((cleanKey === 'lightjavalinexplosion' ||
+        cleanKey === 'advlightjavexplode' ||
+        cleanKey === 'firestormmaker' ||
+        cleanKey === 'twister' ||
+        cleanKey === 'tornado') &&
+        (opts?.jitterIndex !== undefined || opts?.chargedBoltSeed !== undefined)))
+  ) {
+    // 1.13c SKILLS_InitChargedBolt (0x6FC61F50), SKILLS_CltInitChargedBolt (0x6FB23B60, 0x4D cap),
+    // CltHit46 init callback (0x6FB60290, 0xFF cap), & SKILLS_CltInitDiabWallMaker (0x6FB06D00):
+    // 0x6FB23B74..0x6FB23B87 clamps BOTH remaining and total frames unconditionally to 0x4D (77) when >= 0x4E (78);
+    // 0x6FB23B90..0x6FB23B9C seeds lowSeed = D2Common.#10983(pPath) (uint16 targetX after 0x6FB50B30) + nInitArg, hiSeed = 0x29A.
+    const maxCbSteps =
+      opts?.chargedBoltMaxSteps ?? (cleanKey === 'catapultchargedballbolt' ? 0xff : 0x4d)
+    if (unit.maxTicks > maxCbSteps) {
+      unit.maxTicks = maxCbSteps
+    }
+    const nInitArg = opts?.jitterIndex ?? 0
+    const lowSeed =
+      opts?.chargedBoltSeed !== undefined
+        ? opts.chargedBoltSeed >>> 0
+        : (((Math.floor(aimX) & 0xffff) + nInitArg) >>> 0)
+    let useChargedBoltPath = true
+    let pathLowSeed = lowSeed
+    let pathHighSeed = 0x29a
+    if (cleanKey === 'diabwallmaker') {
+      // 1.13c SKILLS_CltInitDiabWallMaker (0x6FB06D00):
+      // Seeds missile RNG from targetX + jitterIndex (hi = 666), then rolls RAND(100):
+      // < 20 (20%): SKIPS PATHTYPE_CHARGEDBOLT (straight-line missile);
+      // >= 20 (80%): uses PATHTYPE_CHARGEDBOLT with post-roll RNG state.
+      const wallSeed: D2SeedStrc = { lo: 0, hi: 666 }
+      SEED_InitLowSeed(wallSeed, lowSeed)
+      const roll = SEED_RollLimitedRandomNumber(wallSeed, 100)
+      if (roll < 20) {
+        useChargedBoltPath = false
+      } else {
+        pathLowSeed = wallSeed.lo
+        pathHighSeed = wallSeed.hi
+      }
+    }
+    if (useChargedBoltPath) {
+      unit.pathType = 0x0a
+      const waypoints = PATH_ComputePathChargedBolt_6FDB6AA0(
+        startX,
+        startY,
+        aimX,
+        aimY,
+        Math.min(unit.maxTicks, maxCbSteps),
+        pathLowSeed,
+        pathHighSeed,
+      )
+      unit.pathWaypoints = waypoints
+      unit.pathWaypointIndex = 0
+      if (waypoints.length > 0 && speedSubTilesPerTick > 0) {
+        const wp0 = waypoints[0]!
+        const wpDx = wp0.x - startX
+        const wpDy = wp0.y - startY
+        const wpDist = Math.hypot(wpDx, wpDy)
+        if (wpDist > 1e-5) {
+          unit.vx = (wpDx / wpDist) * speedSubTilesPerTick
+          unit.vy = (wpDy / wpDist) * speedSubTilesPerTick
+          if (!unit.fixedDirection) {
+            unit.direction = dir64FromPoints(startX, startY, wp0.x, wp0.y, unit.direction)
+          }
+        }
       }
     }
   }
@@ -1841,104 +2192,159 @@ export function resolveRangedAttackMissileKey113c(
   world: ClientWorldInternal,
   caster: ClientUnit,
   _mode = caster.mode,
-): 'arrow' | 'bolt' | undefined {
-  if (caster.unitType === 'player') {
-    const isSelf = caster.id === world.selfId || world.selfId === 0
-    if (isSelf) {
-      const eqWeapon =
-        world._containers.equipmentBySlot.get(4) ?? world._containers.equipmentBySlot.get(5)
-      if (eqWeapon) {
-        const info = getAttackWeaponInfo(eqWeapon)
-        if (info.ammoType) return info.ammoType
-      }
-      for (const item of world._containers.equipment.values()) {
-        const info = getAttackWeaponInfo(item)
-        if (info.ammoType) return info.ammoType
-      }
-    }
-    const activeEq = world.resolvePlayerActiveEquipment?.(caster.id, isSelf)
-    if (activeEq) {
-      for (const item of activeEq) {
-        const info = getAttackWeaponInfo(item)
-        if (info.ammoType) return info.ammoType
-      }
-    }
-    const casterAny = caster as unknown as Record<string, unknown>
-    if (casterAny.isCrossbow === true) return 'bolt'
-    if (casterAny.isBow === true) return 'arrow'
-    const weaponCode =
-      casterAny.weaponCode ??
-      casterAny.equippedWeaponCode ??
-      caster.itemCode ??
-      caster.itemData?.code
-    const weaponType = casterAny.equippedWeaponType ?? casterAny.weaponItemType
-    const weaponWclass = casterAny.wclass ?? casterAny.weaponClass
-    if (typeof weaponCode === 'string' && weaponCode.trim() !== '') {
-      const info = getAttackWeaponInfo({
-        code: weaponCode,
-        type: typeof weaponType === 'string' ? weaponType : undefined,
-        wclass: typeof weaponWclass === 'string' ? weaponWclass : undefined,
-      })
-      if (info.ammoType) return info.ammoType
-    }
-    if (typeof weaponType === 'string') {
-      const wt = weaponType.trim().toLowerCase()
-      if (wt === 'crossbow' || wt === 'xbow') return 'bolt'
-      if (wt === 'bow' || wt === 'abow') return 'arrow'
-    }
-    if (typeof weaponWclass === 'string') {
-      const wc = weaponWclass.trim().toLowerCase()
-      if (wc === 'xbw') return 'bolt'
-      if (wc === 'bow') return 'arrow'
-    }
-    return undefined
-  }
+): 'magicarrow' | 'explodingarrow' | 'arrow' | 'bolt' | undefined {
+  return resolveBowArrowModifier0x6FDA0D40(world, caster)?.missileKey
+}
 
-  if (caster.unitType === 'monster') {
-    const casterAny = caster as unknown as Record<string, unknown>
-    if (casterAny.isCrossbow === true) return 'bolt'
-    if (casterAny.isBow === true) return 'arrow'
-    const weaponCode =
-      casterAny.weaponCode ??
-      casterAny.equippedWeaponCode ??
-      caster.itemCode ??
-      caster.itemData?.code
-    const weaponType = casterAny.equippedWeaponType ?? casterAny.weaponItemType
-    const weaponWclass = casterAny.wclass ?? casterAny.weaponClass
-    if (typeof weaponCode === 'string' && weaponCode.trim() !== '') {
-      const info = getAttackWeaponInfo({
-        code: weaponCode,
-        type: typeof weaponType === 'string' ? weaponType : undefined,
-        wclass: typeof weaponWclass === 'string' ? weaponWclass : undefined,
-      })
-      if (info.ammoType) return info.ammoType
-    }
-    if (typeof weaponType === 'string') {
-      const wt = weaponType.trim().toLowerCase()
-      if (wt === 'crossbow' || wt === 'xbow') return 'bolt'
-      if (wt === 'bow' || wt === 'abow') return 'arrow'
-    }
-    if (typeof weaponWclass === 'string') {
-      const wc = weaponWclass.trim().toLowerCase()
-      if (wc === 'xbw') return 'bolt'
-      if (wc === 'bow') return 'arrow'
-    }
-    if ((world._merc && caster.id === world._merc.mercId) || caster.classId === 271) {
-      const mercWeapon =
-        world._containers.mercBySlot.get(4) ?? world._containers.mercBySlot.get(5)
-      if (mercWeapon) {
-        const info = getAttackWeaponInfo(mercWeapon)
-        if (info.ammoType) return info.ammoType
+/**
+ * 1.13c `SkillCltDoFunc[24]` (`0x6FB24D50` -> `0x6FB24930`, `#41 Inferno` & `#230 Arctic Blast`):
+ * Spawns 1 flame/cold stream missile immediately on every Do/channel tick (NO priming skip, NO `+0.5` offset),
+ * choosing `cltmissilea` vs `cltmissileb` via `SEED_RollLimitedRandomNumber(caster.seed, 2)`,
+ * evaluating `calc1 = ln12 / 2`, and scaling `animSpeed = (AnimLen << 8) / calc1` (`animSpeed` in 1/16ths)
+ * for BOTH `#41` and `#230`.
+ */
+export function spawnCltDo24InfernoTick0x6FB24930(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  skillId: 41 | 230,
+  targetX: number,
+  targetY: number,
+  skillLevel: number,
+): ClientUnit {
+  const sLvl = Math.max(1, skillLevel)
+  const maxTicks =
+    skillId === 230 ? arcticBlastRangeFrames113c(sLvl) : infernoFlameRangeFrames113c(sLvl)
+  const variant = SEED_RollLimitedRandomNumber(caster.seed, 2)
+  const mKey =
+    skillId === 230
+      ? variant === 0
+        ? 'arcticblast1'
+        : 'arcticblast2'
+      : variant === 0
+        ? 'infernoflame1'
+        : 'infernoflame2'
+  const rawDx = targetX - caster.x
+  const rawDy = targetY - caster.y
+  const rawDist = Math.hypot(rawDx, rawDy)
+  const angle =
+    rawDist > 0.05
+      ? Math.atan2(rawDy, rawDx)
+      : (((caster.direction ?? 0) & 63) / 64) * Math.PI * 2
+  const aimX = caster.x + Math.cos(angle) * 16
+  const aimY = caster.y + Math.sin(angle) * 16
+  const m = world.spawnMissileByKey(mKey, caster.x, caster.y, aimX, aimY, {
+    ownerType: caster.unitType,
+    ownerId: caster.id,
+    sourceSkillId: skillId,
+    skillLevel: sLvl,
+    maxTicks,
+    pierce: true,
+  })
+  const animLen = getMissileTxtData(mKey).animLen || 16
+  // 0x6FB23BC0: (AnimLen << 8) / calc1 in 1/256ths -> animSpeed in 1/16ths = Math.max(1, Math.floor((animLen * 16) / maxTicks))
+  m.animSpeed = Math.max(1, Math.floor((animLen * 16) / Math.max(1, maxTicks)))
+  return m
+}
+
+/** Exact 13 v1.13c `States.txt` rows with `udead = 1` (`D2Common.#11157` `[sgptDataTables+0x150]`). */
+export const STATE_UDEAD_113C: ReadonlySet<number> = new Set([
+  1, // freeze
+  63, // dopplezon
+  96, // revive
+  99, // redeemed
+  104, // corpse_nodraw
+  107, // shatter
+  118, // corpse_noselect
+  119, // shadowwarrior
+  143, // attached
+  154, // recycled
+  172, // restinpeace
+  173, // corpseexp
+  184, // uberminion
+])
+
+export function hasUdeadState113c(unit: ClientUnit): boolean {
+  for (const s of STATE_UDEAD_113C) {
+    if (unit.states.has(s)) return true
+  }
+  return false
+}
+
+/**
+ * 1.13c `D2Client.dll 0x6FB784A0` (`Revive` corpse validator for `SkillCltStFunc[24]` `0x6FB78620`):
+ * Dead monster, no `States.txt udead=1` state (`STATE_UDEAD_113C`), not unique/champion/superunique/boss/primeevil,
+ * `MonStats2.REVIVE` (bit 8) + `CORPSESEL` (bit 7), and `MonStats.Velocity !== 0` (`D2Common.#10444`).
+ */
+export function isValidReviveCorpse0x6FB784A0(corpse: ClientUnit | undefined): corpse is ClientUnit {
+  if (!corpse || corpse.unitType !== 'monster') return false
+  if (!isUnitDead0x6FB55440(corpse) && corpse.lifePct > 0) return false
+  if (hasUdeadState113c(corpse)) {
+    return false
+  }
+  if (
+    corpse.isUnique ||
+    corpse.isChampion ||
+    corpse.isSuperUnique ||
+    (corpse as any).revivable === false
+  ) {
+    return false
+  }
+  const cid = corpse.classId
+  if (!Number.isInteger(cid) || cid < 0 || cid >= MONSTATS_113C_ROWS.length) return false
+  const kind = getMonsterKindByClassId(cid)
+  if (kind?.isBoss || kind?.isPrimeEvil) return false
+  if (!hasMonStats2Flag(cid, MONSTATS2_FLAGINDEX.REVIVE)) return false
+  if (!hasMonStats2Flag(cid, MONSTATS2_FLAGINDEX.CORPSESEL)) return false
+  if ((MONSTATS_113C_ROWS[cid]?.velocity ?? 0) === 0) return false
+  return true
+}
+
+/**
+ * 1.13c `SkillCltStFunc[24]` (`0x6FB78620`, `#95 Revive`):
+ * Switches strictly on `MonStats2.nOverlayHeight` (`+0x0C`): `1 -> 'revivesmall'`, `3 -> 'revivelarge'`,
+ * else `'revivemedium'`, spawning it at CAST START anchored to the validated corpse.
+ */
+export function spawnReviveMissile0x6FB78620(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  corpse: ClientUnit,
+  skillLevel: number,
+): ClientUnit {
+  const ovHeight = MONSTATS2_OVERLAY_HEIGHT_BY_HCIDX[corpse.classId] ?? 2
+  const reviveMissileKey =
+    ovHeight === 1 ? 'revivesmall' : ovHeight === 3 ? 'revivelarge' : 'revivemedium'
+  const m = world.spawnMissileByKey(reviveMissileKey, corpse.x, corpse.y, corpse.x, corpse.y, {
+    ownerType: caster.unitType,
+    ownerId: caster.id,
+    sourceSkillId: 95,
+    skillLevel: Math.max(1, skillLevel),
+  })
+  m.vx = 0
+  m.vy = 0
+  return m
+}
+
+function findFreePlacementCell113c(
+  world: ClientWorldInternal,
+  originX: number,
+  originY: number,
+): { readonly x: number; readonly y: number } {
+  const bx = Math.floor(originX)
+  const by = Math.floor(originY)
+  if (!world.isSubTileBlocked(bx, by)) {
+    return { x: originX, y: originY }
+  }
+  for (let r = 1; r <= 4; r++) {
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue
+        if (!world.isSubTileBlocked(bx + dx, by + dy)) {
+          return { x: bx + dx, y: by + dy }
+        }
       }
     }
-    // 1.13c Hireling.txt / MonStats.txt: Act 1 Rogue Scout ('roguehire', hcIdx=271) has empty MissA1/MissA2
-    // in MonStats.txt and equiv1='bow' in Hireling.txt; her normal bow attack (SkillCltDoFunc[1] @ 0x6FB52230 /
-    // D2Common#10709 ITEMS_GetMissileType @ 0x6FDA0D40) spawns 'arrow' (Missiles.txt id 0, Issue #1223).
-    if (caster.classId === 271) {
-      return 'arrow'
-    }
   }
-  return undefined
+  return { x: originX, y: originY }
 }
 
 export function isCrossbowEquippedImpl(this: ClientWorldInternal, caster: ClientUnit): boolean {
@@ -1980,16 +2386,26 @@ export function isCrossbowEquippedImpl(this: ClientWorldInternal, caster: Client
   return false
 }
 
-export function resolveThrowMissileKeyForCasterImpl(this: ClientWorldInternal, caster: ClientUnit, skillId: number): string {
-  if (caster.unitType === 'player' && (caster.id === this.selfId || this.selfId === 0)) {
-    const primarySlot = skillId === 4 ? 5 : 4
-    const item =
-      this._containers.equipmentBySlot.get(primarySlot) ??
-      this._containers.equipmentBySlot.get(primarySlot === 4 ? 5 : 4)
-    const key = resolveThrowMissileForItemCode(item?.code)
-    if (key) return key
-  }
-  return 'javelin'
+/**
+ * Sequence frames of the two Double Throw (`#140`) throw events (`BASQ` sequence 8 = {TH, TH}): the first lies
+ * at or before frame 5, the second after it — the threshold `D2Common.#10641` (`0x6FD81C84` `cmp eax, 5`) uses
+ * to switch from the composit weapon to the other hand.
+ */
+const DOUBLE_THROW_EVENT_FRAMES_113C: readonly [number, number] = [3, 8]
+
+export function resolveThrowMissileKeyForCasterImpl(
+  this: ClientWorldInternal,
+  caster: ClientUnit,
+  skillId: number,
+  checkSkill = false,
+  seqFrame = 0,
+): string | null {
+  // D2Common.#10641 (0x6FD81B90) active weapon -> D2Common.#10321 (0x6FD72F50) Items.txt `missiletype`.
+  const weapon = resolveActivePlayerWeapon0x6FD81B90(this, caster, skillId, checkSkill, seqFrame)
+  if (!weapon) return null
+  const missileId = resolveItemMissileTypeId0x6FD72F50(weapon)
+  if (missileId <= 0) return null
+  return resolveMissileNameById113c(missileId)
 }
 
 export function resolveCastActionFrameDelayMsImpl(
@@ -2032,9 +2448,7 @@ export function resolveCastActionFrameDelayMsImpl(
   }
   const step = stepSpeed256 > 0 ? stepSpeed256 : 256
   const isSelf = unit.id === this.selfId || this.selfId === 0
-  const wclass = isSelf
-    ? resolveEquippedWeaponClass(Array.from(this._containers.equipment.values()))
-    : 'hth'
+  const wclass = resolvePlayerWeaponClassForUnit113c(this, unit)
   if (mode === 18) {
     // SQ sequence clips (mode 18): walk the canonical SequenceTbls.cpp player sequence
     // with the unit's equipped weapon class and fire on the first event frame.
@@ -2045,27 +2459,13 @@ export function resolveCastActionFrameDelayMsImpl(
     }
     return 0
   }
-  const hasWolf = Boolean(unit.states.has(139)) || (isSelf && this._self.states.has(139))
-  const hasBear =
-    !hasWolf && (Boolean(unit.states.has(140)) || (isSelf && this._self.states.has(140)))
-  const hasVamp =
-    !hasWolf &&
-    !hasBear &&
-    (Boolean(unit.states.has(176)) || (isSelf && this._self.states.has(176)))
-  const hasDelirium =
-    !hasWolf &&
-    !hasBear &&
-    !hasVamp &&
-    (Boolean(unit.states.has(177)) || (isSelf && this._self.states.has(177)))
-  const morphMonsterClassId = hasWolf
-    ? 430
-    : hasBear
-      ? 431
-      : hasVamp
-        ? 135
-        : hasDelirium
-          ? 212
-          : undefined
+  const eff = resolveEffectiveUnitGfx113c({
+    unitType: 'player',
+    classId: unit.classId,
+    mode,
+    hasState: (st) => unit.states.has(st) || (isSelf && this._self.states.has(st)),
+  })
+  const morphMonsterClassId = eff.transformed && eff.unitType === 'monster' ? eff.classId : undefined
   const clip = getCharAnimClip113c(unit.classId, mode, {
     weaponClass: wclass,
     morphMonsterClassId,
@@ -2135,9 +2535,1325 @@ export const CLT_DO54_INFERNO_113C: Readonly<Record<number, CltDo54InfernoSpec11
 const CLT_DO54_VEL_DELTA_TABLE_113C = [-2, -1, 0, 1, 2] as const
 
 /**
+ * `D2Common.#10739` (`0x6FD852F0`, `bSetDirImmediately = 0`): smooth turn toward `(targetX, targetY)`,
+ * syncing `NpcMotionUnit.pDynamicPath` via `D2COMMON_10160_PathUpdateDirection` for monsters.
+ */
+function faceUnitToward0x6FD852F0(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  targetX: number,
+  targetY: number,
+): void {
+  unit.faceToward(targetX, targetY, false)
+  if (unit.unitType === 'monster') {
+    const npcUnit = world.npcMotion?.getUnit(unit.id)
+    if (npcUnit?.pDynamicPath) {
+      D2COMMON_10160_PathUpdateDirection(npcUnit.pDynamicPath, unit.targetDirection)
+    }
+  }
+}
+
+/**
+ * `D2Common.#10286` (`0x6FD849D0` ≡ `D2COMMON_10170_PathSetTargetPos`): writes `(x, y)` into the unit's
+ * path target coordinates and clears `pTargetUnit` (`[pPath+0x58] = NULL`).
+ */
+function setUnitPathTargetPos0x6FD849D0(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  x: number,
+  y: number,
+): void {
+  const ix = x | 0
+  const iy = y | 0
+  unit.targetX = ix
+  unit.targetY = iy
+  unit.targetUnit = undefined
+  if (unit.unitType === 'monster') {
+    const npcUnit = world.npcMotion?.getUnit(unit.id)
+    if (npcUnit?.pDynamicPath) {
+      D2COMMON_10170_PathSetTargetPos(npcUnit.pDynamicPath, ix, iy)
+    }
+  }
+}
+
+function readSkillParam1_113c(caster: ClientUnit, skillId: number): number {
+  if (caster.castState?.skillId === skillId && caster.castState.skillParam1 !== undefined) {
+    return caster.castState.skillParam1
+  }
+  return caster.usedSkillParams?.skillId === skillId ? caster.usedSkillParams.param1 : 0
+}
+
+function writeSkillParam1_113c(caster: ClientUnit, skillId: number, val: number): void {
+  const cs = caster.castState?.skillId === skillId ? caster.castState : undefined
+  if (cs) cs.skillParam1 = val
+  const used = caster.usedSkillParams?.skillId === skillId ? caster.usedSkillParams : undefined
+  caster.usedSkillParams = used
+    ? {
+        skillId,
+        param1: val,
+        param2: used.param2,
+        ...(used.param3 !== undefined ? { param3: used.param3 } : {}),
+        ...(used.param4 !== undefined ? { param4: used.param4 } : {}),
+      }
+    : { skillId, param1: val, param2: 0 }
+}
+
+function readSkillParams12_113c(
+  caster: ClientUnit,
+  skillId: number,
+): { readonly param1: number; readonly param2: number } {
+  const cs = caster.castState?.skillId === skillId ? caster.castState : undefined
+  const used = caster.usedSkillParams?.skillId === skillId ? caster.usedSkillParams : undefined
+  return {
+    param1: cs?.skillParam1 ?? used?.param1 ?? 0,
+    param2: cs?.skillParam2 ?? used?.param2 ?? 0,
+  }
+}
+
+interface SkillParams1234_113c {
+  readonly param1: number
+  readonly param2: number
+  readonly param3?: number | undefined
+  readonly param4?: number | undefined
+}
+
+function writeSkillParams1234_113c(
+  caster: ClientUnit,
+  skillId: number,
+  params: SkillParams1234_113c,
+): void {
+  const prev = caster.usedSkillParams?.skillId === skillId ? caster.usedSkillParams : undefined
+  const param3 = params.param3 !== undefined ? params.param3 : prev?.param3
+  const param4 = params.param4 !== undefined ? params.param4 : prev?.param4
+  caster.usedSkillParams = {
+    skillId,
+    param1: params.param1 | 0,
+    param2: params.param2 | 0,
+    ...(param3 !== undefined ? { param3: param3 | 0 } : {}),
+    ...(param4 !== undefined ? { param4: param4 | 0 } : {}),
+  }
+  const cs = caster.castState?.skillId === skillId ? caster.castState : undefined
+  if (cs) {
+    cs.skillParam1 = params.param1 | 0
+    cs.skillParam2 = params.param2 | 0
+    if (param3 !== undefined) cs.skillParam3 = param3 | 0
+    if (param4 !== undefined) cs.skillParam4 = param4 | 0
+  }
+}
+
+function readSkillParams1234_113c(caster: ClientUnit, skillId: number): SkillParams1234_113c {
+  const cs = caster.castState?.skillId === skillId ? caster.castState : undefined
+  const used = caster.usedSkillParams?.skillId === skillId ? caster.usedSkillParams : undefined
+  return {
+    param1: cs?.skillParam1 ?? used?.param1 ?? 0,
+    param2: cs?.skillParam2 ?? used?.param2 ?? 0,
+    param3: cs?.skillParam3 ?? used?.param3,
+    param4: cs?.skillParam4 ?? used?.param4,
+  }
+}
+
+const LEAP_PLAYER_FOOTPRINT_113C = 0x80
+const LEAP_MONSTER_FOOTPRINT_113C = 0x100
+const LEAP_PLAYER_COLMASK_113C = 0x1c09
+const LEAP_MONSTER_COLMASK_113C = 0x3c01
+const LEAP_CORPSE_FOOTPRINT_113C = 0x8000
+const WW_LOOP_SOUND_ID_113C = 0x9e3 // 2531 (barbarian_whirlwind)
+const LEAP_LAND_SOUND_ID_113C = 0x9d5 // 2517 (barbarian_leap_land)
+const SPEECH_CODE_IMPOSSIBLE_113C = 0x13 // 19 ("I can't do that")
+
+let monStatsIdToHcIdxCache: Map<string, number> | undefined
+
+/** `D2Client.dll 0x6FB76B02..0x6FB76B3D`: resolves `MonStats.wBaseId` (`+0x02`) hcIdx (`-1` if invalid). */
+function resolveMonsterBaseId0x6FB76B02(classId: number): number {
+  if (!Number.isInteger(classId) || classId < 0 || classId >= MONSTATS_113C_ROWS.length) {
+    return -1
+  }
+  const row = MONSTATS_113C_ROWS[classId]
+  if (!row) return -1
+  if (!row.baseId || row.baseId === row.id) return row.hcIdx
+  if (!monStatsIdToHcIdxCache) {
+    monStatsIdToHcIdxCache = new Map<string, number>()
+    for (const r of MONSTATS_113C_ROWS) {
+      if (r && r.id) monStatsIdToHcIdxCache.set(r.id, r.hcIdx)
+    }
+  }
+  return monStatsIdToHcIdxCache.get(row.baseId) ?? -1
+}
+
+function resolveUnitPathUnit113c(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  createPlayerPath = true,
+): PathUnit | null {
+  if (unit.unitType === 'monster') {
+    return world.npcMotion?.getUnit(unit.id) ?? null
+  }
+  if (unit.unitType === 'player') {
+    if (!createPlayerPath) {
+      return (
+        (world as unknown as { _playerPathUnits?: Map<number, PathUnit> })._playerPathUnits?.get(
+          unit.id,
+        ) ?? null
+      )
+    }
+    return world.resolvePathUnitForNpcMotion?.(0, unit.id) ?? null
+  }
+  return null
+}
+
+/** Syncs `unit.x`/`unit.y` to `npcMotion`, existing player `pDynamicPath`, and `_self` (if local). */
+export function syncUnitPosToPath113c(world: ClientWorldInternal, unit: ClientUnit): void {
+  const isSelf = unit.unitType === 'player' && (unit.id === world.selfId || world.selfId === 0)
+  if (isSelf) {
+    world._self.x = unit.x
+    world._self.y = unit.y
+  }
+  if (unit.unitType === 'monster') {
+    world.npcMotion?.syncSkillDisplacement(unit.id, unit.x, unit.y, unit.direction)
+  } else if (unit.unitType === 'player') {
+    const pathUnit = resolveUnitPathUnit113c(world, unit, false)
+    const pPath = pathUnit?.pDynamicPath
+    if (pPath) {
+      const room = world.npcMotion?.findOrCreateRoomAt(Math.floor(unit.x), Math.floor(unit.y), pPath.pRoom) ?? null
+      if (room) pPath.pRoom = room
+      PATH_SetPrecisionX(pPath, Math.round(unit.x * 65536) + 0x8000)
+      PATH_SetPrecisionY(pPath, Math.round(unit.y * 65536) + 0x8000)
+      PATH_UpdateClientCoords(pPath)
+    }
+  }
+}
+
+/** `D2Common.#10589` (`0x6FD80F80`): unit collision size X (`1..3`). */
+function resolveUnitCollisionSize0x6FD80F80(unit: ClientUnit): number {
+  if (unit.unitType === 'monster') return getMonsterSizeXByHcIdx(unit.classId)
+  if (unit.unitType === 'player') return 2
+  if (unit.unitType === 'object') return unit.objectMeta?.sizeX ?? 1
+  return 1
+}
+
+/** `D2Common.#10123` (`0x6FD845D0`): reads `pPath->dwCollisionPattern` (`+0x48`), defaulting from unit size. */
+function resolveUnitCollisionPattern0x6FD845D0(world: ClientWorldInternal, unit: ClientUnit): number {
+  const pathUnit = resolveUnitPathUnit113c(world, unit, false)
+  if (pathUnit?.pDynamicPath) {
+    return pathUnit.pDynamicPath.dwCollisionPattern | 0
+  }
+  if (unit.collisionPattern !== undefined) {
+    return unit.collisionPattern | 0
+  }
+  const size = resolveUnitCollisionSize0x6FD80F80(unit)
+  return size >= 3 ? 2 : 1
+}
+
+/** `D2Client.dll 0x6FB75F82..0x6FB75FAA`: `MonStats.Run` (`+0x34`) for monsters or `CharStats.RunVelocity` (`+0x41`) for players. */
+function resolveLeapRunVelocity0x6FB75F82(unit: ClientUnit): number | null {
+  if (unit.unitType === 'monster') {
+    const monRow =
+      Number.isInteger(unit.classId) && unit.classId >= 0 && unit.classId < MONSTATS_113C_ROWS.length
+        ? MONSTATS_113C_ROWS[unit.classId]
+        : undefined
+    if (!monRow) return null
+    return monRow.run | 0
+  }
+  const code = CHARACTER_CLASS_CODES[unit.classId]
+  const stats = code !== undefined ? CANONICAL_CHARSTATS[code] : undefined
+  return (stats?.runVelocity ?? 9) | 0
+}
+
+function alignUnitFrameRemain0x100(world: ClientWorldInternal, unit: ClientUnit): void {
+  const npcUnit = unit.unitType === 'monster' ? world.npcMotion?.getUnit(unit.id) : undefined
+  const cs = unit.castState
+  if (npcUnit) {
+    const nextRemain = ((npcUnit.wFrameCount & ~0xff) + 0x100) | 0
+    npcUnit.wFrameCount = nextRemain
+    if (cs) cs.dwFrameRemain = nextRemain
+  } else if (cs) {
+    cs.dwFrameRemain = (((cs.dwFrameRemain ?? 0) & ~0xff) + 0x100) | 0
+  }
+}
+
+function emitWhirlwindStopSound0x6FB7655D(world: ClientWorldInternal, unit: ClientUnit): void {
+  const isSelf = unit.unitType === 'player' && (unit.id === world.selfId || world.selfId === 0)
+  world.pushSoundRequest({
+    kind: 'unit-sound-stop',
+    soundId: WW_LOOP_SOUND_ID_113C,
+    skillId: 151,
+    unitId: unit.id,
+    unit: {
+      unitType: unit.unitType,
+      id: unit.id,
+      x: unit.x,
+      y: unit.y,
+      ...(isSelf ? { isLocalPlayer: true } : {}),
+    },
+    x: unit.x,
+    y: unit.y,
+    local: isSelf,
+  })
+}
+
+/** `D2Client.dll 0x6FAD3200`: emits player voice line (e.g. `0x13` = `impossible1`) with active-speech & 75-tick dedup. */
+function emitPlayerSpeech0x6FAD3200(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  code: number,
+): void {
+  if (unit.unitType !== 'player') return
+  const isLocal = world.selfId !== 0 && unit.id === world.selfId
+  if (isLocal && (unit.mode === 0x11 || world.isSelfDead)) return
+  if (code >= 19 && code <= 24) {
+    if (world.isSpeechPlaying?.()) return
+    const wState = world as unknown as {
+      _last0x2CVoiceCode?: number
+      _last0x2CVoiceTick?: number
+    }
+    if (
+      wState._last0x2CVoiceCode === code &&
+      world.frameCount - (wState._last0x2CVoiceTick ?? -100) < 75
+    ) {
+      return
+    }
+    wState._last0x2CVoiceCode = code
+    wState._last0x2CVoiceTick = world.frameCount
+  }
+  const resolved = resolve0x2CPlaySound113c(
+    code,
+    {
+      unitType: 'player',
+      id: unit.id,
+      classId: unit.classId,
+      x: unit.x,
+      y: unit.y,
+      mode: unit.mode,
+      isLocalPlayer: isLocal,
+    },
+    {
+      localPlayerId: world.selfId,
+      localPlayerX: world._self.x,
+      localPlayerY: world._self.y,
+    },
+  )
+  if (resolved !== null) {
+    world.pushSoundRequest(resolved)
+  }
+}
+
+/** `D2Client.dll 0x6FAD2FB0(pUnit, bRun)`: terrain-adjusted footstep sound ID (`0` when none). */
+function resolveUnitFootstepSound0x6FAD2FB0(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  running: boolean,
+): number {
+  const sndId = resolveSndUnitIdentity113c(unit)
+  const tileMat = queryUnitTileFootstepMaterial113c(world, unit)
+  if (sndId.unitType === 'player') {
+    return resolvePlayerFootstepSoundId113c(sndId.classId, running ? 3 : 2, world.areaId, tileMat)
+  }
+  if (sndId.unitType === 'monster') {
+    const row = resolveUnitMonSoundRow113c({ classId: sndId.classId })
+    if (!row || row.footstep <= 0) return 0
+    return resolveFootstepSoundId113c(row.footstep, world.areaId, running, tileMat)
+  }
+  return 0
+}
+
+/** `D2Common.#10851` (`0x6FD9CE90`): pattern-based collision test against `mask`. */
+function isBlockedWithPattern0x6FD9CE90(
+  world: ClientWorldInternal,
+  x: number,
+  y: number,
+  pattern: number,
+  mask: number,
+  fromX?: number,
+  fromY?: number,
+): boolean {
+  const size =
+    pattern === 0 ? 1 : pattern === 2 || pattern === 4 ? 3 : pattern === 1 || pattern === 3 || pattern === 5 ? 2 : -1
+  if (size < 0) return true
+  return isBlockedWithUnitSize(
+    (cx, cy) => world.isSubTileBlockedByMask113c(cx, cy, mask, fromX, fromY),
+    x,
+    y,
+    size,
+  )
+}
+
+/** `D2Common.#10864` (`0x6FD9E750` -> `0x6FD9AD20`): returns `true` when Bresenham ray `[start, end]` is clear of `mask`. */
+function isRayClear0x6FD9E750(
+  world: ClientWorldInternal,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  mask: number,
+): boolean {
+  let x = Math.floor(x0)
+  let y = Math.floor(y0)
+  const ex = Math.floor(x1)
+  const ey = Math.floor(y1)
+  const dx = Math.abs(ex - x)
+  const dy = Math.abs(ey - y)
+  const sx = ex < x ? -1 : 1
+  const sy = ey < y ? -1 : 1
+  const xMajor = dx >= dy
+  const major = xMajor ? dx : dy
+  const minor = xMajor ? dy : dx
+  let acc = 0
+  for (let step = 0; step <= major; step += 1) {
+    if ((mask & 0x0804) !== 0 && world.isSubTileMissileBlocked(x, y, 3)) return false
+    if (world.isSubTileBlockedByMask113c(x, y, mask, x0, y0)) return false
+    acc += minor
+    if (xMajor) {
+      x += sx
+      if (acc >= major) {
+        acc -= major
+        y += sy
+      }
+    } else {
+      y += sy
+      if (acc >= major) {
+        acc -= major
+        x += sx
+      }
+    }
+  }
+  return true
+}
+
+/** `D2Client.dll 0x6FB75FE0`: verifies `(x, y)` is in a reachable near room and (unless `InTown`) not a town room. */
+function checkSkillTargetRoom0x6FB75FE0(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  skillId: number,
+  x: number,
+  y: number,
+): boolean {
+  let targetArea: number
+  if (world._revealedRooms.size > 0) {
+    const rooms = world.resolveNearRoom0x6FAB1400(caster.x, caster.y, x, y) as {
+      readonly fromArea: number
+      readonly targetArea: number
+    }
+    if (rooms.fromArea <= 0 || rooms.targetArea <= 0) return false
+    targetArea = rooms.targetArea
+  } else {
+    targetArea = world.areaId
+  }
+  if (!isSkillAllowedInTown(skillId) && isTownLevel(targetArea)) return false
+  return true
+}
+
+/**
+ * `D2Client.dll 0x6FB766A0`: clamps player Leap (`#132`) target to `aurarangecalc` (`dm12(Param1, Param2, slvl)`),
+ * then tries `(x, y)` and two perpendicular `[-2, 2]` offsets with `#10509` (radius 50, mask `0x1c09`),
+ * `#10851` (mask `0x1c09`), `#10864` ray (mask `0x804`), and `#10080 <= maxRange`. Emits speech `0x13` for
+ * players when all 3 attempts fail.
+ */
+function findLeapLandingPos0x6FB766A0(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  skillId: number,
+  skillLevel: number,
+  inX: number,
+  inY: number,
+): { readonly x: number; readonly y: number } | null {
+  const row = getSkillClientRow113c(skillId)
+  if (!row) return null
+  const ux = Math.floor(caster.x)
+  const uy = Math.floor(caster.y)
+  const maxRange = computeDiminishingReturns(row.params[0] ?? 4, row.params[1] ?? 30, skillLevel)
+  let x = Math.floor(inX)
+  let y = Math.floor(inY)
+  const dist = Math.max(1, d2OctagonalDistance0x6FDCF5E0(ux, uy, x, y))
+  if (dist > maxRange) {
+    x = ux + Math.trunc(((x - ux) * maxRange) / dist)
+    y = uy + Math.trunc(((y - uy) * maxRange) / dist)
+  }
+  const clamp2 = (v: number): number => (v <= -2 ? -2 : v >= 2 ? 2 : v)
+  const stepX = clamp2(y - uy)
+  const stepY = clamp2(ux - x)
+  const unitSize = resolveUnitCollisionSize0x6FD80F80(caster)
+  const pattern = resolveUnitCollisionPattern0x6FD845D0(world, caster)
+  const isCellBlocked = (cx: number, cy: number): boolean =>
+    world.isSubTileBlockedByMask113c(cx, cy, LEAP_PLAYER_COLMASK_113C, ux, uy)
+
+  const candidates: readonly (readonly [number, number])[] = [
+    [x, y],
+    [x + stepX, y + stepY],
+    [x - stepX, y - stepY],
+  ]
+  for (const [candX, candY] of candidates) {
+    if (world._revealedRooms.size > 0) {
+      const rooms = world.resolveNearRoom0x6FAB1400(ux, uy, candX, candY) as {
+        readonly fromArea: number
+        readonly targetArea: number
+      }
+      if (rooms.fromArea <= 0 || rooms.targetArea <= 0) continue
+    }
+    const free = collisionGetFreeCoordinates(
+      (cx, cy) => !isBlockedWithUnitSize(isCellBlocked, cx, cy, unitSize),
+      candX,
+      candY,
+      50,
+      1,
+    )
+    if (!free) continue
+    if (isBlockedWithPattern0x6FD9CE90(world, free.x, free.y, pattern, LEAP_PLAYER_COLMASK_113C, ux, uy)) {
+      continue
+    }
+    if (!isRayClear0x6FD9E750(world, ux, uy, free.x, free.y, 0x0804)) continue
+    if (d2OctagonalDistance0x6FDCF5E0(ux, uy, free.x, free.y) <= maxRange) {
+      return free
+    }
+  }
+  if (caster.unitType === 'player') {
+    emitPlayerSpeech0x6FAD3200(world, caster, SPEECH_CODE_IMPOSSIBLE_113C)
+  }
+  return null
+}
+
+/**
+ * `D2Common.#10566` (`0x6FDA1870`, `SKILLS_FindMeleeTargetPosition`):
+ * - Fails if explicit `target` is already in melee range (`#11138`) or `#10080` distance is `0`.
+ * - Overshoots 2 sub-tiles past target: `out = tgt + trunc(((tgt - unit) << 1) / dist)`.
+ * - If `#10851(out, pattern, 0x1c09)` is blocked, searches via `#10509` (radius 50, `unitSize`, mask `0x1c09`) around `tgt`.
+ * - Verifies `#10864` ray clear of `0x804` and destination room reachable & non-town (`0x6FD9F120`).
+ */
+function findMeleeTargetPosition0x6FDA1870(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  target: ClientUnit | undefined,
+  targetX?: number,
+  targetY?: number,
+): { readonly x: number; readonly y: number } | null {
+  if (target && isUnitInMeleeRange0x6FD826C0(world, unit, target, 0)) {
+    return null
+  }
+  const ux = Math.floor(unit.x)
+  const uy = Math.floor(unit.y)
+  const tx = target ? Math.floor(target.x) : Math.floor(targetX ?? unit.targetX ?? 0)
+  const ty = target ? Math.floor(target.y) : Math.floor(targetY ?? unit.targetY ?? 0)
+  const dist = d2OctagonalDistance0x6FDCF5E0(ux, uy, tx, ty)
+  if (dist === 0) return null
+  if (world._revealedRooms.size > 0 && world.resolveAreaFromRevealedRooms(ux, uy) <= 0) {
+    return null
+  }
+  let outX = tx + Math.trunc(((tx - ux) << 1) / dist)
+  let outY = ty + Math.trunc(((ty - uy) << 1) / dist)
+  const pattern = resolveUnitCollisionPattern0x6FD845D0(world, unit)
+  if (isBlockedWithPattern0x6FD9CE90(world, outX, outY, pattern, LEAP_PLAYER_COLMASK_113C, ux, uy)) {
+    const unitSize = resolveUnitCollisionSize0x6FD80F80(unit)
+    const isCellBlocked = (cx: number, cy: number): boolean =>
+      world.isSubTileBlockedByMask113c(cx, cy, LEAP_PLAYER_COLMASK_113C, ux, uy)
+    const free = collisionGetFreeCoordinates(
+      (cx, cy) => !isBlockedWithUnitSize(isCellBlocked, cx, cy, unitSize),
+      tx,
+      ty,
+      50,
+      1,
+    )
+    if (!free) return null
+    outX = free.x
+    outY = free.y
+  }
+  if (!isRayClear0x6FD9E750(world, ux, uy, outX, outY, 0x0804)) return null
+  const destArea =
+    world._revealedRooms.size > 0
+      ? (
+          world.resolveNearRoom0x6FAB1400(ux, uy, outX, outY) as {
+            readonly fromArea: number
+            readonly targetArea: number
+          }
+        ).targetArea
+      : world.areaId
+  if (world._revealedRooms.size > 0 && destArea <= 0) return null
+  if (isTownLevel(destArea)) return null
+  return { x: outX, y: outY }
+}
+
+/**
+ * `D2Client.dll 0x6FB53040` (`QueueMeleeAttackFallback`, called by Charge `0x6FADBFEA`,
+ * Whirlwind `CltSt[31]` `0x6FB77423`, and Leap Attack `CltSt[30]` `0x6FB7760B`):
+ * Builds command `0x16` with `skillId = 0` (Attack), `owner = -1`, `targetType/targetId` (or `6/-1` when NULL),
+ * `flag = 1`, transitioning `unit` into an in-place Attack1 (`mode 7` player / `mode 4` monster) without entering
+ * movement state (`18`) or Whirlwind (`174`), and returns `true` (`mov eax, 1`).
+ */
+export function queueMeleeAttackFallback0x6FB53040(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  target: ClientUnit | undefined,
+  nowMs?: number,
+): boolean {
+  const isSelf = unit.unitType === 'player' && (unit.id === world.selfId || world.selfId === 0)
+  const isMon = unit.unitType === 'monster'
+  const attackMode = isMon ? 4 : 7
+  const targetType = target ? unitTypeToId(target.unitType) : 6
+  const targetId = target ? target.id : -1
+  const tx = target ? target.x : unit.x
+  const ty = target ? target.y : unit.y
+  const now = world.resolveEventNowMs(nowMs)
+
+  unit.lastSkillId = 0
+  unit.usedSkillFlags = 0
+  unit.moveMode = 'stop'
+  unit.mode = attackMode
+  unit.activeSeqMode = undefined
+  unit.states.remove(18)
+  unit.states.remove(174)
+  if (isSelf) {
+    world._self.states.delete(18)
+    world._self.states.delete(174)
+    world._self.mode = attackMode
+  }
+  if (target) {
+    unit.faceToward(target.x, target.y, true)
+  }
+
+  let frames = 12
+  let baseSpeed = 256
+  let effRate = 0
+  let stepSpeed256 = 256
+  let durationMs = computeOneShotDurationMs(frames, stepSpeed256)
+  if (unit.unitType === 'player') {
+    const animParams = world.resolvePlayerAnimSpeed(attackMode, unit.id, 0)
+    frames = animParams.frames
+    baseSpeed = animParams.baseSpeed
+    effRate = animParams.effRate
+    stepSpeed256 = animParams.stepSpeed256
+    durationMs = animParams.durationMs
+  } else if (isMon) {
+    const npcUnit = world.npcMotion?.getUnit(unit.id)
+    if (npcUnit) {
+      npcUnit.lastSkillId = 0
+      D2COMMON_10212_PATH_SetMoveFlags(npcUnit, 0)
+      if (npcUnit.pDynamicPath) {
+        D2Common_10153(npcUnit.pDynamicPath)
+        unit.moving = false
+      }
+      world.npcMotion.changeAnimMode0x6FADA6C0(npcUnit, attackMode, true)
+      if (npcUnit.wAnimSpeed > 0) stepSpeed256 = npcUnit.wAnimSpeed
+      unit.animStepSpeed256 = npcUnit.wAnimSpeed
+    }
+    frames = getMonsterModeBaseFrameCount113c(unit.classId, attackMode, 0)
+    baseSpeed = getMonsterModeBaseAnimSpeed256(unit.classId, attackMode)
+    durationMs = computeOneShotDurationMs(frames, stepSpeed256)
+  }
+
+  const castState: UnitCastState = {
+    skillId: 0,
+    skillLevel: 1,
+    targetX: tx,
+    targetY: ty,
+    ...(target ? { targetUnit: { unitType: target.unitType, id: target.id } } : {}),
+    mode: attackMode,
+    startedAtMs: now,
+    untilMs: now + durationMs,
+    castOverlayToken: undefined,
+    durationMs,
+    elapsedMs: 0,
+    stepSpeed256,
+    frames,
+    baseSpeed,
+    effRate,
+    chargeInPlaceAttack: true,
+    chargeTargetType: targetType,
+    chargeTargetId: targetId,
+  }
+  unit.castState = castState
+  unit.modeUntilMs = now + durationMs
+  unit.modeDurationMs = durationMs
+  unit.modeElapsedMs = 0
+  unit.animStepSpeed256 = stepSpeed256
+  unit.animEffRate = effRate
+  if (isSelf) {
+    world._self.castState = castState
+  }
+  return true
+}
+
+/**
+ * `D2Client.dll 0x6FB76060` (`RestoreLeapCollision`):
+ * Clears reserved pattern collision at `(x, y)` via `#11073` when `x !== 0 && y !== 0`
+ * (`0x100` monster / `0x80` player), restores footprint (`#11056`), move-test mask (`#11164`:
+ * `0x3c01` monster / `0x1c09` player), and `pathType` (`#10647`: `2` monster / `7` player),
+ * and calls `D2Common.#10084(unit, 0)` when the unit is dead.
+ */
+export function restoreLeapCollision0x6FB76060(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  x: number,
+  y: number,
+): void {
+  const isMon = unit.unitType === 'monster'
+  const footprint = isMon ? LEAP_MONSTER_FOOTPRINT_113C : LEAP_PLAYER_FOOTPRINT_113C
+  const colMask = isMon ? LEAP_MONSTER_COLMASK_113C : LEAP_PLAYER_COLMASK_113C
+  const pathType = isMon ? 2 : 7
+  const ix = x | 0
+  const iy = y | 0
+  const pattern = resolveUnitCollisionPattern0x6FD845D0(world, unit)
+  if (ix !== 0 && iy !== 0) {
+    world.clearSubTileCollisionPattern113c(ix, iy, pattern, footprint, unit.x, unit.y)
+  }
+  const isDeadUnit =
+    unit.dead || (isMon ? unit.mode === 0 || unit.mode === 12 : unit.mode === 0 || unit.mode === 17)
+  unit.footprintCollisionMask = isDeadUnit && isMon ? LEAP_CORPSE_FOOTPRINT_113C : footprint
+  unit.collisionMask = colMask
+  unit.pathType = pathType
+  const pathUnit = resolveUnitPathUnit113c(world, unit, false)
+  const pPath = pathUnit?.pDynamicPath
+  if (pathUnit && pPath) {
+    PATH_SetFootprintCollisionMask(pPath, footprint)
+    PATH_SetMoveTestCollisionMask(pPath, colMask)
+    PATH_SetType(pPath, pathType)
+    if (isDeadUnit) {
+      PATH_SetUnitDeadCollision(pathUnit, 0)
+    }
+  }
+}
+
+/**
+ * `D2Client.dll 0x6FB77290` (Leap / Leap Attack force-stop, called by S2C `0xA5` `0x6FB5F86F` and
+ * 50-tick failsafe `0x6FB531E7` for `srvdofunc` `0x4D`/`0x4E`):
+ * - No-op if current footprint (`#10259`) already equals default (`0x80` player / `0x100` monster).
+ * - Reads saved `(Param1, Param2)` from used skill (or current unit pos when absent), clears reserved
+ *   collision via `#11073`, repositions living unit to `(p1, p2)` (`0x6FB57E20`), and calls `0x6FB76060`.
+ * - Does NOT attach any `'dust'` overlay.
+ */
+export function forceStopLeap0x6FB77290(world: ClientWorldInternal, unit: ClientUnit): boolean {
+  const isMon = unit.unitType === 'monster'
+  const defaultFootprint = isMon ? LEAP_MONSTER_FOOTPRINT_113C : LEAP_PLAYER_FOOTPRINT_113C
+  const pathUnit = resolveUnitPathUnit113c(world, unit, false)
+  const curFootprint =
+    unit.footprintCollisionMask !== undefined
+      ? unit.footprintCollisionMask
+      : pathUnit?.pDynamicPath
+        ? pathUnit.pDynamicPath.nFootprintCollisionMask
+        : unit.unitType === 'player'
+          ? LEAP_PLAYER_FOOTPRINT_113C
+          : undefined
+  if (curFootprint === defaultFootprint) return false
+
+  const activeSkillId =
+    unit.castState && (unit.castState.skillId === 132 || unit.castState.skillId === 143)
+      ? unit.castState.skillId
+      : unit.usedSkillParams &&
+          (unit.usedSkillParams.skillId === 132 || unit.usedSkillParams.skillId === 143)
+        ? unit.usedSkillParams.skillId
+        : undefined
+  let p1 = Math.floor(unit.x)
+  let p2 = Math.floor(unit.y)
+  if (activeSkillId !== undefined) {
+    const saved = readSkillParams12_113c(unit, activeSkillId)
+    if (saved.param1 !== 0 || saved.param2 !== 0) {
+      p1 = saved.param1 | 0
+      p2 = saved.param2 | 0
+    }
+  }
+  const pattern = resolveUnitCollisionPattern0x6FD845D0(world, unit)
+  world.clearSubTileCollisionPattern113c(p1, p2, pattern, defaultFootprint, unit.x, unit.y)
+  const isDeadUnit =
+    unit.dead || (isMon ? unit.mode === 0 || unit.mode === 12 : unit.mode === 0 || unit.mode === 17)
+  if (!isDeadUnit) {
+    // 0x6FB57E20(unit, p1, p2, 0): skips dead units (0x6FB57E80..0x6FB57EBF).
+    unit.x = p1
+    unit.y = p2
+    unit.targetX = p1
+    unit.targetY = p2
+    syncUnitPosToPath113c(world, unit)
+  }
+  restoreLeapCollision0x6FB76060(world, unit, p1, p2)
+  return true
+}
+
+/**
+ * `D2Client.dll 0x6FB75F20` (`InitLeapPath`):
+ * Reads `(Param1, Param2)` (`0` -> return `false`), sets `usedSkillFlags = 0x1101` (`#10137`),
+ * clears move-test (`#11164`) and footprint (`#11056`) collision masks to `0`, sets path target
+ * `(Param1, Param2)` (`#10286`), sets `pathType = 9` (`#10647`), sets velocity to `MonStats.Run << 8`
+ * (monsters) or `CharStats.RunVelocity << 8` (players) (`#10488`), and runs `#10334`.
+ */
+export function initLeapPath0x6FB75F20(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  skillId: number,
+): boolean {
+  const pathUnit = resolveUnitPathUnit113c(world, unit, true)
+  const pPath = pathUnit?.pDynamicPath
+  if (!pathUnit || !pPath) return false
+  const { param1: p1, param2: p2 } = readSkillParams12_113c(unit, skillId)
+  if (p1 === 0 || p2 === 0) return false
+  const runVel = resolveLeapRunVelocity0x6FB75F82(unit)
+  if (runVel === null) return false
+
+  unit.usedSkillFlags = 0x1101
+  if (unit.castState && unit.castState.skillId === skillId) {
+    unit.castState.leapPhaseFlags = 0x100
+  }
+  unit.collisionMask = 0
+  unit.footprintCollisionMask = 0
+  unit.pathType = 9
+  const dwVelocity = (runVel << 8) | 0
+  unit.dwVelocity = dwVelocity
+
+  PATH_SetMoveTestCollisionMask(pPath, 0)
+  PATH_SetFootprintCollisionMask(pPath, 0)
+  D2COMMON_10170_PathSetTargetPos(pPath, p1, p2)
+  unit.targetX = p1
+  unit.targetY = p2
+  unit.targetUnit = undefined
+  PATH_SetType(pPath, 9)
+  PATH_SetVelocity(pPath, dwVelocity, '..\\Source\\D2Client\\SKILLS\\SkillsBar.cpp', 0x237)
+  D2Common_10142(pPath, pathUnit, 0)
+  return true
+}
+
+/**
+ * `D2Client.dll 0x6FB765B0` (`InitLeapTrajectory`):
+ * Reads `vel = #10777(pPath) >> 8` (`0` -> return `undefined`), `dist = max(1, #10080(unit, p1, p2))`,
+ * `rawTicks = (dist << 16) / (vel << 12)`, `flightTicks = max(1, rawTicks > 1 ? rawTicks - 1 : rawTicks)`,
+ * gravity from `.rdata 0x6FB85F54`, and initializes `unit.traj3d` via `0x6FB77C80` (`lobTraj3d`).
+ */
+export function initLeapTrajectory0x6FB765B0(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  skillId: number,
+): LeapTrajectoryParams113c | undefined {
+  const pathUnit = resolveUnitPathUnit113c(world, unit, false)
+  const pPath = pathUnit?.pDynamicPath
+  if (!pPath && unit.dwVelocity === undefined) return undefined
+  const { param1: p1, param2: p2 } = readSkillParams12_113c(unit, skillId)
+  const rawVel = pPath ? PATH_GetVelocity(pPath) : (unit.dwVelocity ?? 0)
+  const velMag = rawVel >> 8
+  if (velMag === 0) return undefined
+  const dist = Math.max(1, d2OctagonalDistance0x6FDCF5E0(unit.x, unit.y, p1, p2))
+  const params = computeLeapTrajectoryParams113c(dist, velMag)
+  unit.traj3d = {
+    ...lobTraj3d(params.totalTicks, 0, params.accelZ),
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    ax: 0,
+    ay: 0,
+  }
+  unit.altitude = 0
+  const cs = unit.castState?.skillId === skillId ? unit.castState : undefined
+  if (cs) {
+    cs.leapVelMag = params.velMag
+    cs.leapPeakZ = params.peakZ
+    cs.leapTotalTicks = params.totalTicks
+    cs.leapSizeIdx = params.sizeIdx
+    cs.leapPosZ = 0
+    cs.leapVelZ = params.initialVelZ
+    cs.leapAccelZ = params.accelZ
+    cs.leapTick = 0
+  }
+  return params
+}
+
+/**
+ * `D2Client.dll 0x6FB76150`: `sandleaper1` (`BaseId === 78`) post-leap bounce/retreat.
+ * Looks up `(Param3, Param4)` target unit; if found, sets `usedSkillFlags = 1`, rewinds `dwSeqFrame`
+ * to `12`, aligns `+0x48`, clears move flags/target unit, computes `(3*landX - 2*tx, 3*landY - 2*ty)`,
+ * skips town destinations, and initializes `PATHTYPE_KNOCKBACK_CLIENT` (`11`, `nDist = 5`).
+ */
+function runSandLeaperLanding0x6FB76150(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  skillId: number,
+  landX: number,
+  landY: number,
+): void {
+  const pathUnit = resolveUnitPathUnit113c(world, unit, false)
+  const pPath = pathUnit?.pDynamicPath
+  if (!pathUnit || !pPath) return
+  const params = readSkillParams1234_113c(unit, skillId)
+  if (params.param3 === undefined || params.param4 === undefined) return
+  if (params.param3 < 0 || params.param3 > 5) return
+  const target = world.getUnit(unitTypeFromId(params.param3 as 0 | 1 | 2 | 3 | 4 | 5), params.param4)
+  if (!target) return
+
+  unit.usedSkillFlags = 1
+  setUnitSeqFrame0x6FD7F0C0(unit, 12)
+  alignUnitFrameRemain0x100(world, unit)
+  D2COMMON_10212_PATH_SetMoveFlags(pathUnit, 0)
+  PATH_RecacheRoomIfNeeded(pPath)
+  PATH_SetNewDistance(pPath, 5)
+  PATH_SetStepNum(pPath, 1)
+  PATH_SetTargetUnit(pPath, null)
+
+  const runX = (3 * (landX | 0) - 2 * Math.floor(target.x)) | 0
+  const runY = (3 * (landY | 0) - 2 * Math.floor(target.y)) | 0
+  if (world._revealedRooms.size > 0) {
+    const rooms = world.resolveNearRoom0x6FAB1400(unit.x, unit.y, runX, runY) as {
+      readonly fromArea: number
+      readonly targetArea: number
+    }
+    if (rooms.targetArea > 0 && isTownLevel(rooms.targetArea)) return
+  } else if (isTownLevel(world.areaId)) {
+    return
+  }
+  D2COMMON_10170_PathSetTargetPos(pPath, runX, runY)
+  PATH_SetType(pPath, 11)
+  D2COMMON_10190_PATH_SetDistance(pPath, 5)
+  D2Common_10142(pPath, pathUnit, 0)
+  unit.pathType = 11
+  unit.targetX = runX
+  unit.targetY = runY
+  unit.targetUnit = undefined
+}
+
+/**
+ * `D2Client.dll 0x6FB76AA0` (`StepAndLandLeap`, returns `false` while airborne, `true` on landing):
+ * - Airborne (`(z >> 11) !== 0 && (unitTileX !== p1 || unitTileY !== p2)`): holds `dwSeqFrame` via `#10542`
+ *   (`10` player, `8` `MonStats.BaseId === 0x4E` `sandleaper1`, `12` if `#10080 < 2` else `10` for
+ *   `MonStats.BaseId === 0x21C` `ancientbarb1`, `0` other monsters) and aligns `+0x48` (`(r & ~0xff) + 0x100`).
+ * - Landing: calls `0x6FB76060`, zeroes 3D trajectory pos, attaches overlay `0x50` (`'dust'`) iff `bLandingDust`,
+ *   plays terrain footstep `0x6FAD2FB0(unit, 1)`, plays `0x9D5` (`2517`) for players only, and calls
+ *   `0x6FB76150` for `sandleaper1` (`BaseId === 0x4E`).
+ */
+export function stepAndLandLeap0x6FB76AA0(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  skillId: number,
+  bLandingDust: boolean,
+): boolean {
+  const { param1: p1, param2: p2 } = readSkillParams12_113c(unit, skillId)
+  const zPx = unit.traj3d !== undefined ? unit.traj3d.z >> TRAJ_FIXED_SHIFT : 0
+  const isMon = unit.unitType === 'monster'
+  const baseId = isMon ? resolveMonsterBaseId0x6FB76B02(unit.classId) : -1
+
+  if (zPx !== 0 && (Math.floor(unit.x) !== p1 || Math.floor(unit.y) !== p2)) {
+    let holdFrame = 10
+    if (isMon) {
+      if (baseId === 0x4e) {
+        holdFrame = 8
+      } else if (baseId === 0x21c) {
+        holdFrame = d2OctagonalDistance0x6FDCF5E0(unit.x, unit.y, p1, p2) < 2 ? 12 : 10
+      } else {
+        holdFrame = 0
+      }
+    }
+    setUnitSeqFrame0x6FD7F0C0(unit, holdFrame)
+    alignUnitFrameRemain0x100(world, unit)
+    return false
+  }
+
+  restoreLeapCollision0x6FB76060(world, unit, p1, p2)
+  if (unit.traj3d !== undefined) {
+    unit.traj3d.x = 0
+    unit.traj3d.y = 0
+    unit.traj3d.z = 0
+  }
+  unit.altitude = 0
+  if (bLandingDust) {
+    world.attachUnitOverlay(unit, 'dust', false)
+  }
+  const isSelf = unit.unitType === 'player' && (unit.id === world.selfId || world.selfId === 0)
+  const unitRef = {
+    unitType: unit.unitType,
+    id: unit.id,
+    x: unit.x,
+    y: unit.y,
+    ...(isSelf ? { isLocalPlayer: true } : {}),
+  }
+  const fsId = resolveUnitFootstepSound0x6FAD2FB0(world, unit, true)
+  if (fsId > 0) {
+    world.pushSoundRequest({
+      soundId: fsId,
+      unitId: unit.id,
+      unit: unitRef,
+      x: unit.x,
+      y: unit.y,
+      local: isSelf,
+    })
+  }
+  if (isMon) {
+    if (baseId === 0x4e) {
+      runSandLeaperLanding0x6FB76150(world, unit, skillId, p1, p2)
+    }
+  } else {
+    world.pushSoundRequest({
+      kind: 'sound',
+      soundId: LEAP_LAND_SOUND_ID_113C,
+      unitId: unit.id,
+      unit: unitRef,
+      x: unit.x,
+      y: unit.y,
+      local: isSelf,
+    })
+  }
+  return true
+}
+
+/**
+ * `SkillCltDoFunc[43]` (`D2Client.dll 0x6FB76ED0`, `Skills.txt` `#132 Leap`):
+ * 3-phase flag machine (`0x100` -> `stepAndLandLeap0x6FB76AA0(true)`, `0x02` -> `restoreLeapCollision0x6FB76060(curX, curY)`
+ * + flags `0`, `0x80` -> `initLeapPath0x6FB75F20` + `initLeapTrajectory0x6FB765B0`, else sets flags `0x1000`
+ * for non-monsters only so `sandleaper1`'s `usedSkillFlags = 1` from `0x6FB76150` is preserved).
+ */
+export function runCltDo43Leap0x6FB76ED0(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  skillId = 132,
+): boolean {
+  const flags = caster.usedSkillFlags ?? 0
+  if ((flags & 0x100) !== 0) {
+    const landed = stepAndLandLeap0x6FB76AA0(world, caster, skillId, true)
+    if (!landed && (flags & 0x02) === 0) {
+      return false
+    }
+  }
+  if ((flags & 0x02) !== 0) {
+    restoreLeapCollision0x6FB76060(world, caster, Math.floor(caster.x), Math.floor(caster.y))
+    caster.usedSkillFlags = 0
+    return true
+  }
+  if ((flags & 0x80) !== 0) {
+    initLeapPath0x6FB75F20(world, caster, skillId)
+    initLeapTrajectory0x6FB765B0(world, caster, skillId)
+    return true
+  }
+  if (caster.unitType !== 'monster') {
+    caster.usedSkillFlags = 0x1000
+  }
+  if (caster.castState && caster.castState.skillId === skillId) {
+    caster.castState.leapPhaseFlags = 0x1000
+  }
+  return true
+}
+
+/**
+ * `SkillCltDoFunc[44]` (`D2Client.dll 0x6FB76D00`, `Skills.txt` `#143 Leap Attack`):
+ * Shares the 3-phase `0x100`/`0x02`/`0x80` machine with `CltDo[43]`; on touchdown, resolves saved
+ * `(Param3, Param4)` target or falls back to radius-3 GUID search (`0xA783`), faces target and plays
+ * weapon swing sound (`0x6FAD2280`) on hit, or sets fast-finish `0x400` on miss, then sets flags `0x1000`.
+ */
+export function runCltDo44LeapAttack0x6FB76D00(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  skillId = 143,
+): { readonly landed: boolean; readonly hitTarget: boolean; readonly forceStopped: boolean; readonly ok: boolean } {
+  const flags = caster.usedSkillFlags ?? 0
+  let landed = false
+  let hitTarget = false
+  if ((flags & 0x100) !== 0) {
+    landed = stepAndLandLeap0x6FB76AA0(world, caster, skillId, true)
+    if (!landed && (flags & 0x02) === 0) {
+      return { landed: false, hitTarget: false, forceStopped: false, ok: false }
+    }
+    if (landed) {
+      const params = readSkillParams1234_113c(caster, skillId)
+      const savedType = params.param3 ?? caster.castState?.chargeTargetType
+      const savedId = params.param4 ?? caster.castState?.chargeTargetId
+      let landTarget: ClientUnit | undefined
+      if (savedType !== undefined && savedType !== 6 && savedType >= 0 && savedType <= 5 && savedId !== undefined) {
+        landTarget = world.getUnit(unitTypeFromId(savedType as 0 | 1 | 2 | 3 | 4 | 5), savedId)
+      }
+      if (!landTarget) {
+        landTarget = findNextTargetByGuid0x6FB51A50(
+          world,
+          caster,
+          caster.x,
+          caster.y,
+          3,
+          0x0503,
+          -1,
+        ).target
+      }
+      if (landTarget) {
+        caster.faceToward(landTarget.x, landTarget.y, true)
+        const isSelf = caster.unitType === 'player' && (caster.id === world.selfId || world.selfId === 0)
+        const swingSnd = resolveWeaponSwingSoundId0x6FAD2280(world, caster)
+        if (swingSnd > 0) {
+          world.pushSoundRequest({
+            kind: 'skill-keyframe',
+            soundId: swingSnd,
+            skillId,
+            unitId: caster.id,
+            unit: {
+              unitType: caster.unitType,
+              id: caster.id,
+              x: caster.x,
+              y: caster.y,
+              ...(isSelf ? { isLocalPlayer: true } : {}),
+            },
+            x: caster.x,
+            y: caster.y,
+            local: isSelf,
+          })
+        }
+        hitTarget = true
+      } else {
+        caster.animStepSpeed256 = 0x400
+      }
+    }
+  }
+  if ((flags & 0x02) !== 0) {
+    restoreLeapCollision0x6FB76060(world, caster, Math.floor(caster.x), Math.floor(caster.y))
+    caster.usedSkillFlags = 0
+    return { landed, hitTarget, forceStopped: true, ok: true }
+  }
+  if ((flags & 0x80) !== 0) {
+    initLeapPath0x6FB75F20(world, caster, skillId)
+    initLeapTrajectory0x6FB765B0(world, caster, skillId)
+    return { landed: false, hitTarget: false, forceStopped: false, ok: true }
+  }
+  caster.usedSkillFlags = 0x1000
+  if (caster.castState && caster.castState.skillId === skillId) {
+    caster.castState.leapPhaseFlags = 0x1000
+  }
+  return { landed, hitTarget, forceStopped: false, ok: hitTarget }
+}
+
+/**
+ * `SkillCltDoFunc[45]` (`D2Client.dll 0x6FB764B0`, `Skills.txt` `#151 Whirlwind`):
+ * - `(flags & 3) === 3`: clears reserved destination collision at `(Param1, Param2)` (`#11073`),
+ *   restores footprint (`0x80` player / `0x100` monster, `#11056`) & move-test mask (`0x1c09` / `0x3c01`, `#11164`),
+ *   clears `usedSkillFlags = 0` (`#10137`), and stops loop sound `0x9E3` (`2531`).
+ * - Else `(flags & 1) !== 0`: rewinds `dwSeqFrame` to `3` (`#10542`) and sets `[unit+0x48] = 0x500`
+ *   (`dwFrameRemain` / `npcUnit.wFrameCount`).
+ * - Never attaches `'whirlwind'` overlay or mutates state `174` (driven solely by server `aurastate`).
+ */
+export function runCltDo45Whirlwind0x6FB764B0(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  skillId = 151,
+  emitStopSound = true,
+): boolean {
+  const isPlayer = caster.unitType === 'player'
+  const footprint = isPlayer ? LEAP_PLAYER_FOOTPRINT_113C : LEAP_MONSTER_FOOTPRINT_113C
+  const moveMask = isPlayer ? LEAP_PLAYER_COLMASK_113C : LEAP_MONSTER_COLMASK_113C
+  const { param1: p1, param2: p2 } = readSkillParams12_113c(caster, skillId)
+  const flags = caster.usedSkillFlags ?? 0
+  if ((flags & 0x03) === 0x03) {
+    if (p1 !== 0 || p2 !== 0) {
+      const pattern = resolveUnitCollisionPattern0x6FD845D0(world, caster)
+      world.clearSubTileCollisionPattern113c(p1, p2, pattern, footprint, caster.x, caster.y)
+    }
+    caster.footprintCollisionMask = footprint
+    caster.collisionMask = moveMask
+    const pathUnit = resolveUnitPathUnit113c(world, caster, false)
+    if (pathUnit?.pDynamicPath) {
+      PATH_SetFootprintCollisionMask(pathUnit.pDynamicPath, footprint)
+      PATH_SetMoveTestCollisionMask(pathUnit.pDynamicPath, moveMask)
+    }
+    caster.usedSkillFlags = 0
+    if (emitStopSound) {
+      emitWhirlwindStopSound0x6FB7655D(world, caster)
+    }
+    return true
+  }
+  if ((flags & 0x01) !== 0) {
+    setUnitSeqFrame0x6FD7F0C0(caster, 3)
+    const npcUnit = caster.unitType === 'monster' ? world.npcMotion?.getUnit(caster.id) : undefined
+    if (npcUnit) {
+      npcUnit.wFrameCount = 0x500
+    }
+    if (caster.castState) {
+      caster.castState.dwFrameRemain = 0x500
+    }
+  }
+  return true
+}
+
+type MovementCltStResult113c =
+  | { readonly ok: false }
+  | { readonly ok: true; readonly fallbackAttack: true; readonly target: ClientUnit | undefined }
+  | {
+      readonly ok: true
+      readonly fallbackAttack: false
+      readonly destX: number
+      readonly destY: number
+      readonly params: SkillParams1234_113c
+    }
+
+/**
+ * Shared implementation of `CltSt[29]` (`0x6FB776C0`, `#132 Leap`), `CltSt[30]` (`0x6FB77550`,
+ * `#143 Leap Attack`), and `CltSt[31]` (`0x6FB77370`, `#151 Whirlwind`).
+ */
+function runMovementSkillCltSt113c(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  cltStFunc: 29 | 30 | 31,
+  skillId: number,
+  targetX: number | undefined,
+  targetY: number | undefined,
+  skillLevel: number,
+  prevCastSkillId: number | undefined,
+  prevUsedSkillFlags: number,
+): MovementCltStResult113c {
+  const isSelf = caster.unitType === 'player' && (caster.id === world.selfId || world.selfId === 0)
+  if (isSelf) {
+    if (caster.states.has(54)) return { ok: false }
+    if (prevCastSkillId === skillId && (prevUsedSkillFlags & 0x01) !== 0) return { ok: false }
+  }
+  const ux = Math.floor(caster.x)
+  const uy = Math.floor(caster.y)
+
+  if (cltStFunc === 31) {
+    // D2Client.dll 0x6FB77370 (CltSt[31], #151 Whirlwind):
+    // 0x6FB7737D: player (0) or monster (1) only; 0x6FB77408..23: in-melee Attack1 fallback (0x6FB53040).
+    if (caster.unitType !== 'player' && caster.unitType !== 'monster') return { ok: false }
+    const coords = resolveSkillTargetCoordinates0x6FB51340(world, caster, targetX, targetY)
+    const target = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+    if (target && isUnitInMeleeRange0x6FD826C0(world, caster, target, 0)) {
+      return { ok: true, fallbackAttack: true, target }
+    }
+    const destX = Math.floor(coords.x)
+    const destY = Math.floor(coords.y)
+    const isPlayer = caster.unitType === 'player'
+    const footprint = isPlayer ? LEAP_PLAYER_FOOTPRINT_113C : LEAP_MONSTER_FOOTPRINT_113C
+    const pattern = resolveUnitCollisionPattern0x6FD845D0(world, caster)
+    // 0x6FB774C3: moveTestMask = 0x401 during WW; 0x6FB774FE..0x6FB7750F: reserve destination cell.
+    caster.collisionMask = 0x0401
+    const pathUnit = resolveUnitPathUnit113c(world, caster, false)
+    if (pathUnit?.pDynamicPath) {
+      PATH_SetMoveTestCollisionMask(pathUnit.pDynamicPath, 0x0401)
+      PATH_SetType(pathUnit.pDynamicPath, 7)
+    }
+    caster.pathType = 7
+    world.setSubTileCollisionPattern113c(destX, destY, pattern, footprint, ux, uy)
+    const params: SkillParams1234_113c = { param1: destX, param2: destY }
+    writeSkillParams1234_113c(caster, skillId, params)
+    caster.usedSkillFlags = 1
+    return { ok: true, fallbackAttack: false, destX, destY, params }
+  }
+
+  if (cltStFunc === 30) {
+    // D2Client.dll 0x6FB77550 (CltSt[30], #143 Leap Attack):
+    // #10566 landing resolution -> in-melee 0x6FB53040 fallback -> player speech 0x13 on failure.
+    const target = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+    const pos = findMeleeTargetPosition0x6FDA1870(world, caster, target, targetX, targetY)
+    if (!pos) {
+      if (target && isUnitInMeleeRange0x6FD826C0(world, caster, target, 0)) {
+        return { ok: true, fallbackAttack: true, target }
+      }
+      if (caster.unitType !== 'monster') {
+        emitPlayerSpeech0x6FAD3200(world, caster, SPEECH_CODE_IMPOSSIBLE_113C)
+      }
+      return { ok: false }
+    }
+    if (world._revealedRooms.size > 0 && world.resolveAreaFromRevealedRooms(ux, uy) <= 0) {
+      return { ok: false }
+    }
+    const pattern = resolveUnitCollisionPattern0x6FD845D0(world, caster)
+    // 0x6FB77649: v1.13c pushes hardcoded mask 0x80 for both players and monsters.
+    world.setSubTileCollisionPattern113c(pos.x, pos.y, pattern, LEAP_PLAYER_FOOTPRINT_113C, ux, uy)
+    const params: SkillParams1234_113c = target
+      ? { param1: pos.x, param2: pos.y, param3: unitTypeToId(target.unitType), param4: target.id }
+      : { param1: pos.x, param2: pos.y, param3: 6 }
+    writeSkillParams1234_113c(caster, skillId, params)
+    caster.usedSkillFlags = 0x1080
+    return { ok: true, fallbackAttack: false, destX: pos.x, destY: pos.y, params }
+  }
+
+  // D2Client.dll 0x6FB776C0 (CltSt[29], #132 Leap):
+  const isMon = caster.unitType === 'monster'
+  let destX = 0
+  let destY = 0
+  let noTargetMonsterParam4: number | undefined
+  if (isMon) {
+    const target = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+    let rawX: number
+    let rawY: number
+    if (target) {
+      // 0x6FB77776..0x6FB777A5: monster overshoot dest = (2*tx - cx, 2*ty - cy).
+      rawX = (2 * Math.floor(target.x) - ux) | 0
+      rawY = (2 * Math.floor(target.y) - uy) | 0
+    } else {
+      const coords = resolveSkillTargetCoordinates0x6FB51340(world, caster, targetX, targetY)
+      rawX = Math.floor(coords.x)
+      rawY = Math.floor(coords.y)
+      noTargetMonsterParam4 = -1
+    }
+    const unitSize = resolveUnitCollisionSize0x6FD80F80(caster)
+    const isCellBlocked = (cx: number, cy: number): boolean =>
+      world.isSubTileBlockedByMask113c(cx, cy, LEAP_MONSTER_COLMASK_113C, ux, uy)
+    const free = collisionGetFreeCoordinates(
+      (cx, cy) => !isBlockedWithUnitSize(isCellBlocked, cx, cy, unitSize),
+      rawX,
+      rawY,
+      50,
+      1,
+    )
+    if (!free) return { ok: false }
+    destX = free.x
+    destY = free.y
+  } else {
+    const coords = resolveSkillTargetCoordinates0x6FB51340(world, caster, targetX, targetY)
+    if (!checkSkillTargetRoom0x6FB75FE0(world, caster, skillId, coords.x, coords.y)) {
+      return { ok: false }
+    }
+    const landed = findLeapLandingPos0x6FB766A0(world, caster, skillId, skillLevel, coords.x, coords.y)
+    if (!landed) return { ok: false }
+    destX = landed.x
+    destY = landed.y
+  }
+  const pattern = resolveUnitCollisionPattern0x6FD845D0(world, caster)
+  // 0x6FB77841: v1.13c pushes hardcoded mask 0x80 for both players and monsters.
+  world.setSubTileCollisionPattern113c(destX, destY, pattern, LEAP_PLAYER_FOOTPRINT_113C, ux, uy)
+  let param3: number | undefined
+  let param4: number | undefined = noTargetMonsterParam4
+  if (isMon) {
+    const recheckTarget = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+    if (recheckTarget) {
+      param3 = unitTypeToId(recheckTarget.unitType)
+      param4 = recheckTarget.id
+    }
+  }
+  const params: SkillParams1234_113c = {
+    param1: destX,
+    param2: destY,
+    ...(param3 !== undefined ? { param3 } : {}),
+    ...(param4 !== undefined ? { param4 } : {}),
+  }
+  writeSkillParams1234_113c(caster, skillId, params)
+  // 0x6FB77891: push 0x1080; call D2Common.#10137.
+  caster.usedSkillFlags = 0x1080
+  return { ok: true, fallbackAttack: false, destX, destY, params }
+}
+
+/**
+ * `D2Client.dll 0x6FB06DA0` (called by `SkillCltDoFunc[56]` `0x6FB08B80` at `0x6FB08C6C`):
+ * Holds/rewinds the channeling unit's cast animation frame using `MonStats2.InfernoAnim` (`+0x109`).
+ * - Monster (`unitType === 1`): looks up `MonStats2` (`0x6FAB1260`). If `Skills.txt monanim` (`+0x11`)
+ *   is `0x0e` (`MONMODE_SEQUENCE`), calls `D2Common.#10542(unit, infernoAnim - 1)` and sets
+ *   `[unit+0x48] = (infernoAnim + 1) << 8`. Otherwise (including `#193 DiabLight`, `monanim = 7` `SC`),
+ *   sets `[unit+0x44] = (infernoAnim << 8) - 0x100` (`0x800` for Diablo/DClone/UberDiablo).
+ * - Non-monster: calls `D2Common.#10542(unit, 8)` and sets `[unit+0x48] = 0x500`.
+ */
+function holdDiabLightAnimFrame0x6FB06DA0(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  monAnim: number,
+): void {
+  const cs = caster.castState
+  if (caster.unitType === 'monster') {
+    const infernoAnim = getMonsterInfernoAnim0x6FB06DA0(caster.classId)
+    if (infernoAnim === undefined) return
+    const npcUnit = world.npcMotion?.getUnit(caster.id)
+    if (monAnim === 0x0e) {
+      setUnitSeqFrame0x6FD7F0C0(caster, infernoAnim - 1)
+      const remain = ((infernoAnim + 1) << 8) | 0
+      if (npcUnit) npcUnit.wFrameCount = remain
+      if (cs) cs.dwFrameRemain = remain
+    } else {
+      const holdFrame = ((infernoAnim << 8) - 0x100) | 0
+      if (npcUnit) npcUnit.wFrame = holdFrame
+      if (cs) cs.dwFrame = holdFrame
+    }
+    return
+  }
+  setUnitSeqFrame0x6FD7F0C0(caster, 8)
+  if (cs) cs.dwFrameRemain = 0x500
+}
+
+/**
  * 1.13c `SkillCltDoFunc[54]` (`0x6FB08C90` -> `0x6FB08370` -> `0x6FB06E10`, Issue #1173):
- * Computes `rangeFrames = clamp(Param2 + slvl - 1, 1, 255)` and spawns 2 flame puffs per tick
- * toward `(targetX, targetY)` with `velocity = Vel + [-2,-1,0,1,2][rand % 5]` and
+ * Re-resolves live target coordinates via `0x6FB51340` (which always returns 1, substituting
+ * `0x6FB50B30` facing offset when either coordinate is 0), rotates the caster toward `(tx, ty)`
+ * via `D2Common.#10739` (`bInstant = 0`, `0x6FB08D24`), computes `rangeFrames = clamp(Param2 + slvl - 1, 1, 255)`,
+ * and spawns 2 flame puffs per tick with `velocity = Vel + [-2,-1,0,1,2][rand % 5]` and
  * `animSpeed = max(1, floor((AnimLen * 16) / rangeFrames))`.
  */
 export function spawnCltDo54InfernoTick113c(
@@ -2152,14 +3868,13 @@ export function spawnCltDo54InfernoTick113c(
   if (!spec) return []
   const slvl = Math.max(1, skillLevel)
   const rangeFrames = Math.max(1, Math.min(255, spec.param2 + slvl - 1))
-  const dx = targetX - caster.x
-  const dy = targetY - caster.y
-  const angle =
-    Math.hypot(dx, dy) > 1e-5
-      ? Math.atan2(dy, dx)
-      : (((caster.direction ?? 0) & 63) / 64) * Math.PI * 2
-  const destX = Math.hypot(dx, dy) > 1e-5 ? targetX : caster.x + Math.cos(angle) * 16
-  const destY = Math.hypot(dx, dy) > 1e-5 ? targetY : caster.y + Math.sin(angle) * 16
+  const aim = resolveSkillTargetCoordinates0x6FB51340(world, caster, targetX, targetY)
+  faceUnitToward0x6FD852F0(world, caster, aim.x, aim.y)
+  const coincident =
+    Math.floor(aim.x) === Math.floor(caster.x) && Math.floor(aim.y) === Math.floor(caster.y)
+  const dest = coincident ? facingFallbackCoordinates0x6FB50B30(caster) : aim
+  const destX = dest.x
+  const destY = dest.y
 
   const out: ClientUnit[] = []
   for (let i = 0; i < 2; i++) {
@@ -2167,6 +3882,10 @@ export function spawnCltDo54InfernoTick113c(
       spec.cltMissileB !== '' && (SEED_RollRandomNumber(caster.seed) & 1) !== 0
     const mKey = pickB ? spec.cltMissileB : spec.cltMissileA
     const row = getMissileTxtData(mKey)
+    // 1.13c 0x6FB08370 (0x6FB0838C..0x6FB083BF): roll caster.seed BEFORE velocity-delta table;
+    // when (r & 3) !== 0 (75% of puffs), tag MISSILEFLAG_NOLIGHT (0x4025 -> noLight: true).
+    const lightRoll = SEED_RollRandomNumber(caster.seed)
+    const noLight = (lightRoll & 3) !== 0
     const velDelta =
       CLT_DO54_VEL_DELTA_TABLE_113C[(SEED_RollRandomNumber(caster.seed) >>> 0) % 5] ?? 0
     const velocity = Math.max(1, row.vel + velDelta)
@@ -2179,6 +3898,8 @@ export function spawnCltDo54InfernoTick113c(
       maxTicks: rangeFrames,
       velocity,
       pierce: true,
+      noLight,
+      missileCreateFlags: noLight ? 0x4025 : 0x25,
     })
     m.animSpeed = animSpeed
     out.push(m)
@@ -2189,11 +3910,11 @@ export function spawnCltDo54InfernoTick113c(
 const CLT_DO56_VEL_DELTA_TABLE_113C = [-1, -3, -2, -1, 0] as const
 
 /**
- * 1.13c `SkillCltDoFunc[56]` (`0x6FB08B80` -> `0x6FB08370` -> `0x6FB06E10`, `Skills.txt` #193 `DiabLight`, Issue #1174):
- * Computes `rangeFrames = clamp(Param2 + slvl - 1, 1, 255)` (`Missiles.txt` #172 `diablight` `Param2 = 30`),
- * `animSpeed = max(1, floor((AnimLen * 16) / rangeFrames))` (`AnimLen = 15`), and spawns 1 `'diablight'`
- * missile per tick toward `(targetX, targetY)` with `velocity = Vel + [-1,-3,-2,-1,0][rand % 5]` (`Vel = 20`)
- * and `pierce: true`.
+ * 1.13c `SkillCltDoFunc[56]` (`0x6FB08B80` -> `0x6FB08370` -> `0x6FB06E10` + `0x6FB06DA0`, `Skills.txt` #193 `DiabLight`, Issue #1174):
+ * - Checks the `cltcalc1` cadence gate (`Param1 + 1 < cltcalc1` -> stores `Param1 + 1` and returns `undefined`, else zeroes `Param1`).
+ * - Re-resolves live target coordinates via `0x6FB51340` and rotates caster via `D2Common.#10739` (`bInstant = 0`, `0x6FB08C4A`).
+ * - Rolls `caster.seed` (`(r & 3) !== 0` -> 75% `MISSILEFLAG_NOLIGHT 0x4025`) BEFORE the 5-entry velocity delta roll.
+ * - Rewinds/holds caster cast frame via `0x6FB06DA0` (`MonStats2.InfernoAnim` `+0x109`, `skills.bin #193 monanim = 7`).
  */
 export function spawnCltDo56DiabLightTick113c(
   world: ClientWorldInternal,
@@ -2201,18 +3922,29 @@ export function spawnCltDo56DiabLightTick113c(
   targetX: number,
   targetY: number,
   skillLevel = 1,
-): ClientUnit {
+): ClientUnit | undefined {
+  const skillRow = getSkillClientRow113c(193)
+  const rawCalc1 = skillRow?.cltCalc[0] ?? ''
+  const cadence = rawCalc1 !== '' && Number.isFinite(Number(rawCalc1)) ? Math.trunc(Number(rawCalc1)) : 0
+  const nextCount = (readSkillParam1_113c(caster, 193) | 0) + 1
+  if (nextCount < cadence) {
+    writeSkillParam1_113c(caster, 193, nextCount)
+    return undefined
+  }
+  writeSkillParam1_113c(caster, 193, 0)
   const slvl = Math.max(1, skillLevel)
   const row = getMissileTxtData('diablight')
   const rangeFrames = Math.max(1, Math.min(255, 30 + slvl - 1))
-  const dx = targetX - caster.x
-  const dy = targetY - caster.y
-  const angle =
-    Math.hypot(dx, dy) > 1e-5
-      ? Math.atan2(dy, dx)
-      : (((caster.direction ?? 0) & 63) / 64) * Math.PI * 2
-  const destX = Math.hypot(dx, dy) > 1e-5 ? targetX : caster.x + Math.cos(angle) * 16
-  const destY = Math.hypot(dx, dy) > 1e-5 ? targetY : caster.y + Math.sin(angle) * 16
+  const aim = resolveSkillTargetCoordinates0x6FB51340(world, caster, targetX, targetY)
+  faceUnitToward0x6FD852F0(world, caster, aim.x, aim.y)
+  const coincident =
+    Math.floor(aim.x) === Math.floor(caster.x) && Math.floor(aim.y) === Math.floor(caster.y)
+  const dest = coincident ? facingFallbackCoordinates0x6FB50B30(caster) : aim
+  const destX = dest.x
+  const destY = dest.y
+  // 1.13c 0x6FB08370: roll caster.seed BEFORE velocity-delta table; 75% get MISSILEFLAG_NOLIGHT (0x4025).
+  const lightRoll = SEED_RollRandomNumber(caster.seed)
+  const noLight = (lightRoll & 3) !== 0
   const velDelta =
     CLT_DO56_VEL_DELTA_TABLE_113C[(SEED_RollRandomNumber(caster.seed) >>> 0) % 5] ?? 0
   const velocity = Math.max(1, row.vel + velDelta)
@@ -2225,20 +3957,23 @@ export function spawnCltDo56DiabLightTick113c(
     maxTicks: rangeFrames,
     velocity,
     pierce: true,
+    noLight,
+    missileCreateFlags: noLight ? 0x4025 : 0x25,
   })
   m.animSpeed = animSpeed
+  // 0x6FB08C6C: skills.bin row 193 +0x11 monanim = 7 (SC, MONMODE_CAST != 0x0e SQ).
+  holdDiabLightAnimFrame0x6FB06DA0(world, caster, 7)
   return m
 }
 
 const CLT_DO71_VEL_DELTA_TABLE_113C = [-2, -1, 0, 1, 2] as const
 
 /**
- * 1.13c `SkillCltDoFunc[71]` (`0x6FB757D0`, `Skills.txt` #282 `Imp Inferno`, Issue #1186):
- * - `cltmissilea = 'impinfernoflame1'` (#398, `Vel=20`, `Range=80`, `Param1=8`, `Param2=16`, `AnimLen=15`, `CelFile='Flamethrower'`)
- * - `cltmissileb = 'impinfernoflame2'` (#399, `Vel=20`, `Range=80`, `Param1=8`, `Param2=16`, `AnimLen=15`, `CelFile='Flamethrower2'`)
- * - `cltcalc1 = 8` (`zOffset = 8`), `cltcalc2 = 'lvl-1'` (`rangeFrames = Param2 + cltcalc2 = 16 + slvl - 1 = 15 + slvl`)
- * - Spawns dual-layer `'impinfernoflame1'` and `'impinfernoflame2'` with `animSpeed = max(1, floor((15 * 16) / rangeFrames))`,
- *   `velocity = 20 + [-2,-1,0,1,2][rand % 5]`, `altitude = 8`, and `verticalDescentPerTick = 16 / rangeFrames`.
+ * 1.13c `SkillCltDoFunc[71]` (`0x6FB757D0`, `Skills.txt` #282 `Imp Inferno`):
+ * - Spawns ONLY 1 flame per tick chosen via `SEED_RollLimitedRandomNumber(caster.seed, 2)` (`impinfernoflame1`/`2`).
+ * - Refreshes target coordinates from live `caster.targetUnit` if present.
+ * - `posZ = 8 + trunc(caster.altitude)` (`cltcalc1 = 8 + 0x6FB77EC0(pCaster)`).
+ * - Integer `velZ = trunc((-2 * posZ) / rangeFrames)` (0 px/tick for unmounted imp at slvl >= 2!).
  */
 export function spawnCltDo71ImpInfernoTick113c(
   world: ClientWorldInternal,
@@ -2249,39 +3984,561 @@ export function spawnCltDo71ImpInfernoTick113c(
 ): ClientUnit[] {
   const slvl = Math.max(1, skillLevel)
   const rangeFrames = Math.max(1, Math.min(255, 16 + slvl - 1))
-  const zOffset = 8
-  const verticalDescentPerTick = (zOffset * 2) / rangeFrames
+  const posZ = 8 + Math.trunc(caster.altitude ?? 0)
+  // 0x6FB7596D..0x6FB75989: integer idiv trunc((-2 * posZ) / rangeFrames)
+  const velZ = Math.trunc((-2 * posZ) / rangeFrames)
+  const verticalDescentPerTick = velZ === 0 ? 0 : -velZ
+
+  let tx = targetX
+  let ty = targetY
+  const liveTarget = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+  if (liveTarget && (liveTarget.x !== 0 || liveTarget.y !== 0)) {
+    tx = liveTarget.x
+    ty = liveTarget.y
+  }
+  const dx = tx - caster.x
+  const dy = ty - caster.y
+  const angle =
+    Math.hypot(dx, dy) > 1e-5
+      ? Math.atan2(dy, dx)
+      : (((caster.direction ?? 0) & 63) / 64) * Math.PI * 2
+  const destX = Math.hypot(dx, dy) > 1e-5 ? tx : caster.x + Math.cos(angle) * 16
+  const destY = Math.hypot(dx, dy) > 1e-5 ? ty : caster.y + Math.sin(angle) * 16
+
+  const pick = SEED_RollLimitedRandomNumber(caster.seed, 2)
+  const mKey = pick === 0 ? 'impinfernoflame1' : 'impinfernoflame2'
+  const row = getMissileTxtData(mKey)
+  const velDelta =
+    CLT_DO71_VEL_DELTA_TABLE_113C[(SEED_RollRandomNumber(caster.seed) >>> 0) % 5] ?? 0
+  const velocity = Math.max(1, row.vel + velDelta)
+  const animSpeed = Math.max(1, Math.floor((Math.max(1, row.animLen) * 16) / rangeFrames))
+  const m = world.spawnMissileByKey(mKey, caster.x, caster.y, destX, destY, {
+    ownerType: caster.unitType,
+    ownerId: caster.id,
+    sourceSkillId: 282,
+    skillLevel: slvl,
+    maxTicks: rangeFrames,
+    velocity,
+    pierce: true,
+    altitude: posZ,
+    verticalDescentPerTick,
+  })
+  m.animSpeed = animSpeed
+  return [m]
+}
+
+/**
+ * 1.13c `SkillCltDoFunc[77]` (`0x6FB75BA0`, `Skills.txt` #311 `'mon inferno sentry'`):
+ * - Compares `world.frameCount` against `CltSt[52]` expiry tick (clearing `STATE_INFERNO = 12` on expiry).
+ * - Evaluates `calc1 = ln34/2 + skill('Wake of Fire Sentry' #262).blvl` via `resolveOwnerBaseSkillLevel113c`
+ *   (NEVER `caster.stats.get(262)` which is `item_absorb_slash`!).
+ * - Spawns 1 random flame (`'inferno sentry 1'`/`'inferno sentry 2'`) per tick with `altitude = -37` (`cltcalc1`),
+ *   `trajectoryFlags = 0x20`, `animSpeed = max(1, floor((15 * 16) / range))`, and clears `caster.flags &= ~0x40`.
+ */
+export function spawnCltDo77MonInfernoSentryTick0x6FB75BA0(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  targetX: number,
+  targetY: number,
+  skillLevel = 1,
+): ClientUnit | undefined {
+  const expiryTick = caster.castState?.skillParam1 ?? caster.infernoStateUntilTick
+  if (expiryTick !== undefined && world.frameCount > expiryTick) {
+    caster.states.remove(12)
+    caster.infernoStateUntilTick = undefined
+    return undefined
+  }
+  const wofBlvl = resolveOwnerBaseSkillLevel113c(world, caster, 262)
+  const maxTicks = Math.max(1, 20 + wofBlvl)
   const dx = targetX - caster.x
   const dy = targetY - caster.y
   const angle =
     Math.hypot(dx, dy) > 1e-5
       ? Math.atan2(dy, dx)
       : (((caster.direction ?? 0) & 63) / 64) * Math.PI * 2
-  const destX = Math.hypot(dx, dy) > 1e-5 ? targetX : caster.x + Math.cos(angle) * 16
-  const destY = Math.hypot(dx, dy) > 1e-5 ? targetY : caster.y + Math.sin(angle) * 16
+  const tx = Math.hypot(dx, dy) > 1e-5 ? targetX : caster.x + Math.cos(angle) * 16
+  const ty = Math.hypot(dx, dy) > 1e-5 ? targetY : caster.y + Math.sin(angle) * 16
+  const pick = SEED_RollLimitedRandomNumber(caster.seed, 2)
+  const mKey = pick === 0 ? 'inferno sentry 1' : 'inferno sentry 2'
+  const row = getMissileTxtData(mKey)
+  const m = world.spawnMissileByKey(mKey, caster.x, caster.y, tx, ty, {
+    ownerType: caster.unitType,
+    ownerId: caster.id,
+    sourceSkillId: 311,
+    skillLevel: Math.max(1, skillLevel),
+    maxTicks,
+    pierce: true,
+    altitude: -37,
+    trajectoryFlags: 0x20,
+  })
+  const animLen = row.animLen || 15
+  m.animSpeed = Math.max(1, Math.floor((animLen * 16) / maxTicks))
+  caster.flags = (caster.flags & ~0x40) >>> 0
+  return m
+}
 
-  const out: ClientUnit[] = []
-  for (const mKey of ['impinfernoflame1', 'impinfernoflame2'] as const) {
-    const row = getMissileTxtData(mKey)
-    const velDelta =
-      CLT_DO71_VEL_DELTA_TABLE_113C[(SEED_RollRandomNumber(caster.seed) >>> 0) % 5] ?? 0
-    const velocity = Math.max(1, row.vel + velDelta)
-    const animSpeed = Math.max(1, Math.floor((Math.max(1, row.animLen) * 16) / rangeFrames))
-    const m = world.spawnMissileByKey(mKey, caster.x, caster.y, destX, destY, {
-      ownerType: caster.unitType,
-      ownerId: caster.id,
-      sourceSkillId: 282,
-      skillLevel: slvl,
-      maxTicks: rangeFrames,
-      velocity,
-      pierce: true,
-      altitude: zOffset,
-      verticalDescentPerTick,
-    })
-    m.animSpeed = animSpeed
-    out.push(m)
+/**
+ * 1.13c `D2Client.dll 0x6FB078F0` (`STATE_SPIDERLAY = 22`, `Skills.txt` #173 `SpiderLay`):
+ * Moving monster outside town spawns `'spidergoolay'` (#143, `vel = 3`) behind its rounded 8-way facing
+ * (`[(-2,-2),(0,-2),(2,-2),(2,0),(2,2),(0,2),(-2,2),(-2,0)]`) aimed at `(x + 3*dx, y + 3*dy)` and plays sound `1830` (`spider_web_1`).
+ */
+const SPIDERLAY_REAR_OFFSETS_0x6FB078F0: readonly (readonly [number, number])[] = Object.freeze([
+  [-2, -2],
+  [0, -2],
+  [2, -2],
+  [2, 0],
+  [2, 2],
+  [0, 2],
+  [-2, 2],
+  [-2, 0],
+])
+
+export function tickSpiderLayTrail0x6FB078F0(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  forceSubtileChanged = false,
+  overrideSubX?: number,
+  overrideSubY?: number,
+): ClientUnit | undefined {
+  if (unit.unitType !== 'monster' || isUnitDead0x6FB55440(unit)) return undefined
+  if (!unit.states.has(22)) return undefined
+  const isMoving =
+    forceSubtileChanged ||
+    unit.moving ||
+    unit.mode === 2 ||
+    unit.mode === 15 ||
+    Boolean((unit as any)._wasMovingThisTick)
+  if (!isMoving) return undefined
+  const bx = overrideSubX ?? Math.floor(unit.x)
+  const by = overrideSubY ?? Math.floor(unit.y)
+  const unitAny = unit as unknown as { _spiderLayLastSubX?: number; _spiderLayLastSubY?: number }
+  // D2Client:0x6FB07903 -> D2Common.#10203 (0x6FD5CE90): fire only when crossing into a new subtile.
+  if (!forceSubtileChanged && unitAny._spiderLayLastSubX === bx && unitAny._spiderLayLastSubY === by) {
+    return undefined
   }
-  return out
+  unitAny._spiderLayLastSubX = bx
+  unitAny._spiderLayLastSubY = by
+  const dir8 = (((unit.direction ?? 0) + 4) >> 3) & 7
+  const [dx, dy] = SPIDERLAY_REAR_OFFSETS_0x6FB078F0[dir8]!
+  const rx = bx + dx
+  const ry = by + dy
+  // D2Client:0x6FB079F2: test town status on the rear spawn coordinate's room (falling back to world.areaId).
+  const rearArea =
+    world._revealedRooms.size > 0
+      ? world.resolveAreaFromRevealedRooms(rx, ry) || world.areaId
+      : world.areaId
+  if (isTownLevel(rearArea)) return undefined
+  const slvl = Math.max(1, unit.skills.get(173) ?? unit.skillLevel ?? 1)
+  const m = world.spawnMissileByKey('spidergoolay', rx, ry, bx + 3 * dx, by + 3 * dy, {
+    classId: 143,
+    ownerType: 'monster',
+    ownerId: unit.id,
+    sourceSkillId: 173,
+    skillLevel: slvl,
+    velocity: 3,
+    missileCreateFlags: 0x25,
+  })
+  world.pushSoundRequest({
+    kind: 'sound',
+    soundId: 1830, // spider_web_1
+    skillId: 173,
+    unitId: unit.id,
+    unit: { unitType: 'monster', id: unit.id, x: unit.x, y: unit.y },
+    x: unit.x,
+    y: unit.y,
+    local: false,
+  })
+  return m
+}
+
+/**
+ * Sets or clears `D2Unit.dwFlags` (`+0xC4`) targetability bits `0x0E`
+ * (`UNITFLAG_TARGETABLE | UNITFLAG_CANBEATTACKED | UNITFLAG_ISVALIDTARGET`):
+ * `CltSt[32]` (`0x6FB07200`), `CltSt[33]` (`0x6FB06BB0`), `CltSt[37]` (`0x6FB069C0`), `CltSt[38]` (`0x6FB069A0`).
+ * Never touches `ClientUnit.flags` on monsters (which stores `pMonsterData->fTypeFlag`).
+ */
+export function setUnitTargetFlags0x0E113c(
+  world: ClientWorldInternal,
+  unit: ClientUnit | undefined,
+  enabled: boolean,
+): void {
+  if (!unit) return
+  unit.unitTargetFlags = enabled ? UNITFLAG_TARGET_MASK_0x0E : 0
+  unit.selectableCleared = !enabled
+  if (unit.unitType === 'monster') {
+    const npcUnit = world.npcMotion?.getUnit(unit.id)
+    if (npcUnit) {
+      npcUnit.dwFlags = enabled
+        ? (npcUnit.dwFlags | UNITFLAG_TARGET_MASK_0x0E) >>> 0
+        : (npcUnit.dwFlags & ~UNITFLAG_TARGET_MASK_0x0E) >>> 0
+    }
+  } else if (unit.unitType === 'player') {
+    unit.flags = enabled
+      ? (unit.flags | UNITFLAG_TARGET_MASK_0x0E) >>> 0
+      : (unit.flags & ~UNITFLAG_TARGET_MASK_0x0E) >>> 0
+  } else if (unit.unitType === 'object' && unit.objectUnitFlags !== undefined) {
+    unit.objectUnitFlags = enabled
+      ? (unit.objectUnitFlags | UNITFLAG_TARGET_MASK_0x0E) >>> 0
+      : (unit.objectUnitFlags & ~UNITFLAG_TARGET_MASK_0x0E) >>> 0
+  }
+}
+
+/**
+ * Sets `D2Unit.dwFlags` (`+0xC4`) bit `0x40` (`UNITFLAG_SKSRVDOFUNC`) on `caster`.
+ * On monsters, `ClientUnit.flags` stores `pMonsterData->fTypeFlag` (where `0x40` maps to
+ * `Ghostly` `MonUMod 36` on Champions), so route the write to `NpcMotionUnit.dwFlags`
+ * without touching `caster.flags`. Pre-existing legacy `0x40` sites are tracked in #2215.
+ */
+export function setUnitSkSrvDoFuncFlag0x40_113c(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+): void {
+  if (caster.unitType === 'monster') {
+    const npcUnit = world.npcMotion?.getUnit(caster.id)
+    if (npcUnit) {
+      npcUnit.dwFlags = (npcUnit.dwFlags | 0x40) >>> 0
+    }
+    return
+  }
+  caster.flags = (caster.flags | 0x40) >>> 0
+}
+
+/**
+ * `D2Common.#10542` (`UNITS_SetSeqFrame`, `0x6FD7F0C0`):
+ * `unit->dwSeqFrame = (unit->dwSeqFrame & 0xff) + (frame << 8)` (preserves fractional low byte).
+ */
+function setUnitSeqFrame0x6FD7F0C0(unit: ClientUnit, frame: number): void {
+  if (!unit.castState) return
+  const shifted = (frame | 0) << 8
+  const base = unit.castState.dwSeqFrame ?? 0
+  unit.castState.dwSeqFrame = ((base & 0xff) + shifted) | 0
+}
+
+/**
+ * `SkillCltDoFunc[52]` (`0x6FB06700`, `#176 Submerge`) and `SkillCltDoFunc[47]` (`0x6FB06740`, `#162 MagottDown`):
+ * Byte-for-byte identical in v1.13c. Queries `curFrame = [unit+0x44] >> 8` (`D2Common.#10569`),
+ * unconditionally clears `bActionFrame` (`[unit+0x4e] = 0`), and when `curFrame <= 0` zeroes
+ * `dwSeqSpeed` (`[unit+0x3c] = 0`) to halt sequence progression.
+ */
+function runCltDoSubmergeOrMagottDown0x6FB06700(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+): boolean {
+  const npcUnit = caster.unitType === 'monster' ? world.npcMotion?.getUnit(caster.id) : undefined
+  const curFrame = (npcUnit ? npcUnit.wFrame : (caster.castState?.dwFrame ?? 0)) >> 8
+  if (npcUnit) {
+    npcUnit.wActionFrame = 0
+  }
+  if (curFrame <= 0) {
+    if (npcUnit) npcUnit.wSeqSpeed = 0
+    if (caster.castState) caster.castState.dwSeqSpeed = 0
+  }
+  return true
+}
+
+/**
+ * `SkillCltDoFunc[46]` (`0x6FB06780`, `#159 MaggotEgg`):
+ * Unconditionally clears `dwSeqSpeed` (`[unit+0x3c] = 0`) without touching `bActionFrame` (`+0x4e`).
+ */
+function runCltDo46MaggotEgg0x6FB06780(world: ClientWorldInternal, caster: ClientUnit): boolean {
+  const npcUnit = caster.unitType === 'monster' ? world.npcMotion?.getUnit(caster.id) : undefined
+  if (npcUnit) npcUnit.wSeqSpeed = 0
+  if (caster.castState) caster.castState.dwSeqSpeed = 0
+  return true
+}
+
+/**
+ * `SkillCltDoFunc[49]` (`0x6FB06B20`, `#166 Swarm Move`: `calc1=11`, `calc2=19`):
+ * When `usedSkillFlags & 0x2`, clears flags to `0` (`#10137`) and jumps sequence frame to `calc2` (`19`);
+ * otherwise jumps sequence frame to `calc1` (`11`) via `D2Common.#10542`.
+ */
+function runCltDo49SwarmMove0x6FB06B20(caster: ClientUnit): boolean {
+  const flags = caster.usedSkillFlags ?? 0
+  let targetFrame = 11
+  if ((flags & 0x2) !== 0) {
+    caster.usedSkillFlags = 0
+    targetFrame = 19
+  }
+  setUnitSeqFrame0x6FD7F0C0(caster, targetFrame)
+  return true
+}
+
+/**
+ * `SkillCltDoFunc[50]` (`0x6FB069E0`, `#167 Nest` & `#320 EvilHutSpawner`):
+ * Reads `(x, y)` from `Param2`/`Param3` (`#10649`/`#10179`); if either is `0` returns `false`.
+ * Zeroes both params (`#10554`/`#10748`), resolves the target room via `0x6FAB1400` (`NULL` -> `false`),
+ * and clears pattern `1` collision mask `0x100` (`D2Common.#11073`).
+ */
+function runCltDo50NestClear0x6FB069E0(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  skillId: number,
+): boolean {
+  const cs = caster.castState?.skillId === skillId ? caster.castState : undefined
+  const used = caster.usedSkillParams?.skillId === skillId ? caster.usedSkillParams : undefined
+  const nx = cs?.skillParam2 ?? used?.param2 ?? caster.nestCollisionX ?? 0
+  const ny = cs?.skillParam3 ?? used?.param3 ?? caster.nestCollisionY ?? 0
+  if (nx === 0 || ny === 0) return false
+  if (cs) {
+    cs.skillParam2 = 0
+    cs.skillParam3 = 0
+  }
+  if (used) {
+    caster.usedSkillParams = { skillId, param1: used.param1, param2: 0, param3: 0 }
+  }
+  caster.nestCollisionX = 0
+  caster.nestCollisionY = 0
+  return world.clearSubTileCollisionPattern113c(nx, ny, 1, 0x100, caster.x, caster.y) === true
+}
+
+/**
+ * `SkillCltDoFunc[62]` (`0x6FB06C40`, `#206 Mosquito`: `Skills.txt Param1 = 12`):
+ * Reads `targetId = Param2` (`#10649`) and `targetType = Param3` (`#10179`).
+ * - If target unit is absent: sets `Param1 = 0` (`#10243`) and returns `false`.
+ * - If `D2Common.#11138(caster, target, 0)` is false: returns `false` without clearing `Param1`.
+ * - Decrements `Param1` (`rem = Param1 - 1`); if `rem <= 0` returns `false` without writing `Param1`.
+ * - Otherwise writes `Param1 = rem`, rewinds `dwSeqFrame` to `Skills.txt Param1` (`12`, `#10542`),
+ *   and aligns `[caster+0x48] = ([caster+0x48] & ~0xff) + 0x100`.
+ */
+function runCltDo62Mosquito0x6FB06C40(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  skillId: number,
+): boolean {
+  const row = getSkillClientRow113c(skillId)
+  if (!row) return false
+  const cs = caster.castState?.skillId === skillId ? caster.castState : undefined
+  const used = caster.usedSkillParams?.skillId === skillId ? caster.usedSkillParams : undefined
+  const param1 = cs?.skillParam1 ?? used?.param1 ?? 0
+  const targetId = cs?.skillParam2 ?? used?.param2 ?? 0
+  const targetType = cs?.skillParam3 ?? used?.param3 ?? -1
+  const target =
+    targetType >= 0 && targetType <= 5 ? world.getUnit(unitTypeFromId(targetType as UnitType), targetId) : undefined
+  const writeParam1 = (val: number): void => {
+    if (cs) cs.skillParam1 = val
+    if (used) {
+      caster.usedSkillParams = {
+        skillId,
+        param1: val,
+        param2: used.param2,
+        ...(used.param3 !== undefined ? { param3: used.param3 } : {}),
+      }
+    }
+  }
+  if (!target) {
+    writeParam1(0)
+    return false
+  }
+  if (!isUnitInMeleeRange0x6FD826C0(world, caster, target, 0)) {
+    return false
+  }
+  const rem = (param1 | 0) - 1
+  if (rem <= 0) {
+    return false
+  }
+  writeParam1(rem)
+  const rewindFrame = row.params[0] ?? 12
+  setUnitSeqFrame0x6FD7F0C0(caster, rewindFrame)
+  const npcUnit = caster.unitType === 'monster' ? world.npcMotion?.getUnit(caster.id) : undefined
+  if (npcUnit) {
+    const nextRemain = ((npcUnit.wFrameCount & ~0xff) + 0x100) | 0
+    npcUnit.wFrameCount = nextRemain
+    if (cs) cs.dwFrameRemain = nextRemain
+  } else if (cs) {
+    cs.dwFrameRemain = (((cs.dwFrameRemain ?? 0) & ~0xff) + 0x100) | 0
+  }
+  return true
+}
+
+/**
+ * Spawns `#161 MagottUp` debris (`CltSt[32]` `0x6FB0724C..0x6FB072B8`):
+ * `'sand pile'` (`#76`, `cltmissileb`) when the caster's room is in Act 2 (`areaId 40..74`,
+ * `D2Common.#10331 -> #10826 -> #10459 == 1`), otherwise `'dirt pile'` (`#322`, `cltmissilea`).
+ */
+function spawnMagottUpPile0x6FB0724C(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  x: number,
+  y: number,
+  skillLevel: number,
+): void {
+  const row = getSkillClientRow113c(161)
+  if (!row || row.cltMissileA === '') return
+  const roomArea =
+    world._revealedRooms.size > 0
+      ? world.resolveAreaFromRevealedRooms(Math.floor(x), Math.floor(y))
+      : world.areaId
+  const isAct2 = roomArea >= 40 && roomArea <= 74
+  const pileKey = isAct2 && row.cltMissileB !== '' ? row.cltMissileB : row.cltMissileA
+  const pile = world.spawnMissileByKey(pileKey, x, y, x, y, {
+    ownerType: caster.unitType,
+    ownerId: caster.id,
+    sourceSkillId: 161,
+    skillLevel: Math.max(1, skillLevel),
+  })
+  pile.vx = 0
+  pile.vy = 0
+}
+
+/**
+ * 1.13c `SkillCltDoFunc[59]` (`0x6FB06790`, `Skills.txt` #198 `DiabRun`: `calc1=20`, `Param1..6=[8,14,5,13,16,6]`):
+ * - Frame 5: launches charge pathing (`vel = max(0x100, applyPct(20<<8, stat67, 100))`, `pathType = 1`, `usedSkillFlags = 1`).
+ * - Frame 13: loops sequence back to `dwFrame = 6 << 8`, `dwFrameRemain = 16 << 8`.
+ * - Arrival (`dist <= 1`) or `usedSkillFlags & 2`: clears flags, jumps to `dwFrame = 14 << 8`, `dwFrameRemain = 8 << 8`.
+ */
+export function stepCltDo59DiabRun0x6FB06790(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  targetX: number,
+  targetY: number,
+): boolean {
+  const cs = caster.castState
+  if (!cs || cs.skillId !== 198) return false
+  const curFrame = (cs.dwFrame ?? 0) >> 8
+  const dx = targetX - caster.x
+  const dy = targetY - caster.y
+  const dist = Math.hypot(dx, dy)
+
+  if (cs.diabRunPhase === 1) {
+    if (dist <= 1 || ((caster.usedSkillFlags ?? 0) & 2) !== 0) {
+      caster.usedSkillFlags = 0
+      cs.diabRunPhase = 2
+      cs.dwFrame = 14 << 8
+      cs.dwFrameRemain = 8 << 8
+      return true
+    }
+    const stepSpeed = cs.chargeStepSpeed ?? (20 << 8) / 4096
+    const step = Math.min(dist, stepSpeed)
+    if (dist > 1e-5) {
+      const nx = caster.x + (dx / dist) * step
+      const ny = caster.y + (dy / dist) * step
+      if (world.isSubTileBlocked(nx, ny)) {
+        caster.usedSkillFlags = 0
+        cs.diabRunPhase = 2
+        cs.dwFrame = 14 << 8
+        cs.dwFrameRemain = 8 << 8
+        return true
+      }
+      caster.x = nx
+      caster.y = ny
+      caster.targetX = nx
+      caster.targetY = ny
+      if (caster.unitType === 'monster') {
+        world.npcMotion.syncSkillDisplacement(caster.id, nx, ny, caster.direction)
+      }
+    }
+    if (Math.hypot(targetX - caster.x, targetY - caster.y) <= 1) {
+      caster.usedSkillFlags = 0
+      cs.diabRunPhase = 2
+      cs.dwFrame = 14 << 8
+      cs.dwFrameRemain = 8 << 8
+      return true
+    }
+  }
+
+  if (curFrame >= 5 && (cs.diabRunPhase ?? 0) === 0) {
+    const stat67 = caster.velocityPercent ?? caster.stats.get(67) ?? 0
+    const rawVel = 20 << 8
+    const vel = Math.max(0x100, Math.trunc((rawVel * Math.max(0, 100 + stat67)) / 100))
+    cs.chargeVelocity = vel
+    cs.chargeStepSpeed = vel / 4096
+    cs.diabRunPhase = 1
+    ;(cs as any).pathType = 1
+    caster.usedSkillFlags = 1
+    return true
+  }
+
+  if (curFrame >= 13 && cs.diabRunPhase === 1) {
+    cs.dwFrame = 6 << 8
+    cs.dwFrameRemain = 16 << 8
+    return true
+  }
+  return true
+}
+
+/** Exact v1.13c `MonSeq.txt` `seq_queendeath` (54 rows, indices `0x00..0x35` -> DT sprite frames). */
+export const SEQ_QUEENDEATH_FRAMES_113C: readonly number[] = Object.freeze([
+  // 0x00..0x16: DT 0..22 (event=1 at 0x16 -> curFrame=22)
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+  // 0x17..0x26: DT 21..6 (event=1 at 0x26 -> curFrame=6)
+  21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6,
+  // 0x27..0x35: DT 23,23..29,29,30 (event=1 at 0x35 -> curFrame=30 = 0x1e)
+  23, 23, 24, 24, 25, 25, 26, 26, 27, 27, 28, 28, 29, 29, 30,
+])
+
+/**
+ * Advances `QueenDeath` (`#216`) along `MonSeq.txt` `seq_queendeath` (`dwSeqFrame` `+0x38` separate from
+ * decoded sprite `dwFrame` `+0x44` per `D2Common:0x6FD7F100`/`0x6FD7E6E0`) and triggers `stepCltDo64QueenDeath0x6FB07860`
+ * on the three `event = 1` sequence indices (`0x16`, `0x26`, `0x35`).
+ */
+export function advanceQueenDeathSequenceTick0x6FB07860(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  step256: number,
+): boolean {
+  const cs = caster.castState
+  if (!cs || cs.skillId !== 216) return false
+  const prevSeqFixed = cs.dwSeqFrame ?? cs.dwFrame ?? 0
+  const prevSeq = prevSeqFixed >> 8
+  const nextSeqFixed = prevSeqFixed + step256
+  const nextSeq = Math.min(SEQ_QUEENDEATH_FRAMES_113C.length - 1, nextSeqFixed >> 8)
+  cs.dwSeqFrame = nextSeqFixed
+  cs.dwFrame = SEQ_QUEENDEATH_FRAMES_113C[nextSeq]! << 8
+  for (const evIdx of [0x16, 0x26, 0x35] as const) {
+    if (prevSeq < evIdx && nextSeq >= evIdx) {
+      cs.dwFrame = SEQ_QUEENDEATH_FRAMES_113C[evIdx]! << 8
+      stepCltDo64QueenDeath0x6FB07860(world, caster)
+      break
+    }
+  }
+  return true
+}
+
+/**
+ * 1.13c `SkillCltDoFunc[64]` (`0x6FB07860`, `Skills.txt` #216 `QueenDeath`):
+ * Emits ZERO missiles. 3-frame death animation state machine on decoded sprite `curFrame = dwFrame >> 8`:
+ * - Frame `6` (`seqIdx 0x26`): `D2Common.#10542(unit, 7)` (`dwSeqFrame = 7 << 8`), `dwFrameRemain = 0x3200`.
+ * - Frame `0x16` (22, `seqIdx 0x16`): if `conv < 4`, increments `conv` (lets `MonSeq` play `0x17..0x26` down to 6);
+ *   else `D2Common.#10542(unit, 0x28)` (`dwSeqFrame = 0x28 << 8`, `dwFrameRemain = 0x1100`).
+ * - Frame `0x1e` (30, `seqIdx 0x35`): transitions to `MONMODE_DEAD = 12` and sets `UNITFLAG_DEAD (0x10000)`.
+ */
+export function stepCltDo64QueenDeath0x6FB07860(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+): boolean {
+  const cs = caster.castState
+  if (!cs || cs.skillId !== 216) return false
+  const curFrame = (cs.dwFrame ?? 0) >> 8
+  if (curFrame === 6) {
+    cs.dwSeqFrame = 7 << 8
+    cs.dwFrame = SEQ_QUEENDEATH_FRAMES_113C[7]! << 8
+    cs.dwFrameRemain = 0x3200
+    return true
+  }
+  if (curFrame === 0x16) {
+    const conv = cs.queenDeathConvulsions ?? 0
+    if (conv < 4) {
+      cs.queenDeathConvulsions = conv + 1
+    } else {
+      cs.dwSeqFrame = 0x28 << 8
+      cs.dwFrame = SEQ_QUEENDEATH_FRAMES_113C[0x28]! << 8
+      cs.dwFrameRemain = 0x1100
+    }
+    return true
+  }
+  if (curFrame === 0x1e) {
+    caster.mode = 12
+    caster.dead = true
+    caster.flags = (caster.flags | 0x10000) >>> 0
+    const npcUnit = world.npcMotion.getUnit(caster.id)
+    if (npcUnit) {
+      world.npcMotion.changeAnimMode0x6FADA6C0(npcUnit, 12, true)
+      npcUnit.dwFlags = (npcUnit.dwFlags | 0x10000) >>> 0
+    }
+    world.clearUnitCastState(caster)
+    return true
+  }
+  return true
 }
 
 /**
@@ -2318,130 +4575,86 @@ export const CLT_ST47_CATAPULT_BALL_113C: Readonly<Record<number, string>> = Obj
 })
 
 /**
- * 1.13c `D2Client.dll` `0x6FB87078` 8-octant direction table for `SkillCltStFunc[49]` (`0x6FB75C70`, `Skills.txt` #294 `Vine Attack`, Issue #1200).
+ * Exact `D2Client.dll 0x6FB87078` / `0x6FB87098` 8-entry direction offset table for
+ * `SkillCltStFunc[49]` (`0x6FB75C70` -> `0x6FB75730`, `Skills.txt` #294 `Vine Attack`), indexed by `i & 7`.
  */
 export const CLT_ST49_VINE_OCTANT_OFFSETS_113C: readonly (readonly [number, number])[] =
   Object.freeze([
-    [-6, 6],
-    [0, 8],
-    [6, 6],
-    [8, 0],
-    [6, -6],
-    [0, -8],
-    [-6, -6],
-    [-8, 0],
+    [0, 1],
+    [0, -1],
+    [1, 0],
+    [-1, 0],
+    [1, 1],
+    [-1, -1],
+    [-1, 1],
+    [1, -1],
   ])
 
 /**
- * 1.13c `D2Client.dll` `0x6FB85CD0` & `0x6FB85CD8` tables for `SkillCltDoFunc[48]` (`0x6FB073A0`, `Skills.txt` #164 `AndrialSpray`, Issue #1175):
- * 8-octant spawn origin offsets and 9-step directional fan target offsets.
+ * Exact `D2Client.dll 0x6FB073A0` (`SkillCltDoFunc[48]`, `Skills.txt` #164 `AndrialSpray`):
+ * Composed 8x9 target offset table `D2Common.#10740(0x6FB85CD0[dir8]) + D2Common.#10740(0x6FB85CD8[dir8*9 + step])`.
+ * Missiles spawn AT CASTER `(caster.x, caster.y)` (base offset is added to TARGET point, NOT spawn origin!).
  */
 export const ANDARIAL_SPRAY_SPAWN_OFFSET_113C: readonly (readonly [number, number])[] = Object.freeze([
-  [3, 4],
-  [0, 5],
-  [-3, 4],
-  [-5, 0],
-  [-3, -4],
-  [0, -5],
-  [3, -4],
-  [5, 0],
+  [0, 0],
+  [0, 0],
+  [0, 0],
+  [0, 0],
+  [0, 0],
+  [0, 0],
+  [0, 0],
+  [0, 0],
 ])
 
 export const ANDARIAL_SPRAY_FAN_OFFSETS_113C: readonly (readonly (readonly [number, number])[])[] =
   Object.freeze([
-    [
-      [-2, 14],
-      [0, 14],
-      [2, 13],
-      [4, 13],
-      [6, 12],
-      [9, 9],
-      [12, 6],
-      [13, 2],
-      [14, -2],
-    ],
-    [
-      [-10, 10],
-      [-9, 11],
-      [-7, 12],
-      [-5, 13],
-      [-3, 13],
-      [0, 14],
-      [3, 13],
-      [7, 12],
-      [10, 10],
-    ],
-    [
-      [-14, -2],
-      [-14, 0],
-      [-13, 2],
-      [-13, 4],
-      [-12, 6],
-      [-9, 9],
-      [-6, 12],
-      [-2, 13],
-      [2, 14],
-    ],
-    [
-      [-10, -10],
-      [-11, -9],
-      [-12, -7],
-      [-13, -5],
-      [-13, -3],
-      [-14, 0],
-      [-13, 3],
-      [-12, 7],
-      [-10, 10],
-    ],
-    [
-      [2, -14],
-      [0, -14],
-      [-2, -13],
-      [-4, -13],
-      [-6, -12],
-      [-9, -9],
-      [-12, -6],
-      [-13, -2],
-      [-14, 2],
-    ],
-    [
-      [10, -10],
-      [9, -11],
-      [7, -12],
-      [5, -13],
-      [3, -13],
-      [0, -14],
-      [-3, -13],
-      [-7, -12],
-      [-10, -10],
-    ],
-    [
-      [14, 2],
-      [14, 0],
-      [13, -2],
-      [13, -4],
-      [12, -6],
-      [9, -9],
-      [6, -12],
-      [2, -13],
-      [-2, -14],
-    ],
-    [
-      [10, 10],
-      [11, 9],
-      [12, 7],
-      [13, 5],
-      [13, 3],
-      [14, 0],
-      [13, -3],
-      [12, -7],
-      [10, -10],
-    ],
+    [[0, 6], [1, 5], [2, 5], [2, 4], [3, 3], [4, 2], [5, 2], [5, 1], [6, 0]],
+    [[-3, 3], [-2, 3], [-2, 4], [-1, 3], [0, 3], [1, 3], [2, 4], [2, 3], [3, 3]],
+    [[-6, 0], [-5, 1], [-5, 2], [-4, 2], [-3, 3], [-2, 4], [-2, 5], [-1, 5], [0, 6]],
+    [[-3, -3], [-3, -2], [-4, -2], [-3, -1], [-3, 0], [-3, 1], [-4, 2], [-3, 2], [-3, 3]],
+    [[0, -6], [-1, -5], [-2, -5], [-2, -4], [-3, -3], [-4, -2], [-5, -2], [-5, -1], [-6, 0]],
+    [[3, -3], [2, -3], [1, -4], [1, -3], [0, -3], [-1, -3], [-1, -4], [-2, -3], [-3, -3]],
+    [[6, 0], [5, -1], [5, -2], [4, -2], [3, -3], [2, -4], [2, -5], [1, -5], [0, -6]],
+    [[3, 3], [3, 2], [4, 2], [3, 1], [3, 0], [3, -1], [4, -2], [3, -2], [3, -3]],
   ])
 
 /**
- * 1.13c `SkillCltDoFunc[60]` (`0x6FB07D50`, `Skills.txt` #203 `DesertTurret`, Issue #1177):
- * Computes the `calc1 = 3` parallel lateral shot origins `(sx, sy)` and targets `(tx, ty)` for `'desertfireball'` (#283).
+ * 1.13c `SkillCltDoFunc[48]` (`0x6FB073A0`, `#164 AndrialSpray`):
+ * Emits 1 `'andarielspray'` bolt at CASTER `(caster.x, caster.y)` for sequence step `0..8`
+ * using rounded `dir8 = ((dir64 + 4) >> 3) & 7` (`D2Common.#10266`) and the exact composed
+ * `D2Common.#10740(0x6FB85CD0[dir8]) + D2Common.#10740(0x6FB85CD8[dir8*9 + step])` target offset.
+ */
+export function spawnCltDo48AndrialSprayStep0x6FB073A0(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  targetX: number,
+  targetY: number,
+  skillLevel: number,
+  step: number,
+): ClientUnit {
+  const clampedStep = Math.max(0, Math.min(8, Math.trunc(step)))
+  const lockedTx = (caster.castState as any)?.andarialSprayTargetX ?? targetX
+  const lockedTy = (caster.castState as any)?.andarialSprayTargetY ?? targetY
+  const dir64 =
+    lockedTx !== caster.x || lockedTy !== caster.y
+      ? dir64FromPoints(caster.x, caster.y, lockedTx, lockedTy, caster.direction ?? 0)
+      : (caster.direction ?? 0) & 63
+  const dir8 = ((dir64 + 4) >> 3) & 7
+  const fanRow = ANDARIAL_SPRAY_FAN_OFFSETS_113C[dir8] ?? ANDARIAL_SPRAY_FAN_OFFSETS_113C[0]!
+  const [fx, fy] = fanRow[clampedStep]!
+  return world.spawnMissileByKey('andarielspray', caster.x, caster.y, caster.x + fx, caster.y + fy, {
+    ownerType: caster.unitType,
+    ownerId: caster.id,
+    sourceSkillId: 164,
+    skillLevel: Math.max(1, skillLevel),
+    maxTicks: 40,
+    pierce: true,
+  })
+}
+
+/**
+ * 1.13c `SkillCltDoFunc[60]` (`0x6FB07D50`, `Skills.txt` #203 `DesertTurret`):
+ * Returns `[]` when `dx === 0 && dy === 0`; uses signed truncation by `6` (`Math.trunc(relX / 6)`, `Math.trunc(relY / 6)`).
  */
 export function computeCltDo60DesertTurretShots113c(
   startX: number,
@@ -2452,10 +4665,10 @@ export function computeCltDo60DesertTurretShots113c(
 ): { sx: number; sy: number; tx: number; ty: number }[] {
   const cx = Math.floor(startX)
   const cy = Math.floor(startY)
-  let dx = Math.floor(targetX) - cx
-  let dy = Math.floor(targetY) - cy
+  const dx = Math.floor(targetX) - cx
+  const dy = Math.floor(targetY) - cy
   if (dx === 0 && dy === 0) {
-    dx = 10
+    return []
   }
   let stepX = 0
   let stepY = 0
@@ -2495,8 +4708,9 @@ export function computeCltDo60DesertTurretShots113c(
   let relY = dy - half * stepY
   const out: { sx: number; sy: number; tx: number; ty: number }[] = []
   for (let i = 0; i < count; i++) {
-    const sx = cx + Math.trunc(relX / 3)
-    const sy = cy + Math.trunc(relY / 3)
+    // 0x6FB07EEA..0x6FB07F16: imul 0x2aaaaaab (ceil(2^32 / 6)) -> signed truncation by 6!
+    const sx = cx + Math.trunc(relX / 6)
+    const sy = cy + Math.trunc(relY / 6)
     out.push({
       sx,
       sy,
@@ -2510,16 +4724,12 @@ export function computeCltDo60DesertTurretShots113c(
 }
 
 /**
- * 1.13c `SkillCltStFunc[44]` (`0x6FB07540`, `Skills.txt` #213 `HellMeteor`, Issue #1172):
- * Spawns:
- * 1. At `(targetX, targetY)`:
- *    - `'hellmeteordown'` (#336, `Range=225`, `zOffset=11520000` => `175.78125` px, `zStep=-51200` => `0.78125` px/tick, `alwaysExplode=true`)
- *    - `'hellmeteorball'` (#337, `Range=225`, `zOffset=175.78125` px, `zStep=-0.78125` px/tick)
- * 2. At `(caster.x, caster.y)`:
- *    - `'hellmeteorup'` (#335, `Range=50`, `zOffset=0`, `zStep=+30720/65536` => `verticalDescentPerTick = -0.46875`)
- *    - `'hellmeteorball'` (#337, `Range=50`, `zOffset=0`, `verticalDescentPerTick = -0.46875`)
- *    - `'hellmeteorlaunch2'` (#334, `Range=44 >> 1 = 22`, `AnimSpeed=16 >> 1 = 8`)
- *    - `'hellmeteorlaunch1'` (#333, `Range=44 >> 1 = 22`, `AnimSpeed=16 >> 1 = 8`)
+ * 1.13c `SkillCltStFunc[44]` (`0x6FB07540`, `Skills.txt` #213 `HellMeteor`):
+ * D2Trajectory uses 11-bit fixed-point Z (`TRAJ_FIXED_SHIFT = 11`, scale = 2048):
+ * - `downPosZ = 0xafc800 >> 11 = 5625` px, `downVelZ = -51200 >> 11 = -25` px/tick (`downStep = 25`),
+ * - `upVelZ = +30720 >> 11 = +15` px/tick (`upStep = -15`),
+ * - `upBall` (`hellmeteorball` #337) keeps its Missiles.txt `Range = 225` (NOT 50),
+ * - Descending missiles enforce `checkStationarySpawnRange0x6FB51540` (`dist^2 <= 10000`).
  */
 export function spawnHellMeteorCltSt44_113c(
   world: ClientWorldInternal,
@@ -2531,34 +4741,36 @@ export function spawnHellMeteorCltSt44_113c(
   const slvl = Math.max(1, skillLevel)
   const ownerType = caster.unitType
   const ownerId = caster.id
-  const downAlt = 11520000 / 65536 // 175.78125
-  const downStep = 51200 / 65536 // 0.78125
-  const upStep = -30720 / 65536 // -0.46875 (ascends by 0.46875 px/tick)
+  const downAlt = 0xafc800 >> TRAJ_FIXED_SHIFT // 5625
+  const downStep = 51200 >> TRAJ_FIXED_SHIFT // 25
+  const upStep = -(30720 >> TRAJ_FIXED_SHIFT) // -15 (ascends by 15 px/tick)
 
-  const down = world.spawnMissileByKey('hellmeteordown', targetX, targetY, targetX, targetY, {
-    ownerType,
-    ownerId,
-    sourceSkillId: 213,
-    skillLevel: slvl,
-    maxTicks: 225,
-    altitude: downAlt,
-    verticalDescentPerTick: downStep,
-  })
-  down.vx = 0
-  down.vy = 0
-  down.alwaysExplode = true
+  if (checkStationarySpawnRange0x6FB51540(caster, targetX, targetY)) {
+    const down = world.spawnMissileByKey('hellmeteordown', targetX, targetY, targetX, targetY, {
+      ownerType,
+      ownerId,
+      sourceSkillId: 213,
+      skillLevel: slvl,
+      maxTicks: 225,
+      altitude: downAlt,
+      verticalDescentPerTick: downStep,
+    })
+    down.vx = 0
+    down.vy = 0
+    down.alwaysExplode = true
 
-  const downBall = world.spawnMissileByKey('hellmeteorball', targetX, targetY, targetX, targetY, {
-    ownerType,
-    ownerId,
-    sourceSkillId: 213,
-    skillLevel: slvl,
-    maxTicks: 225,
-    altitude: downAlt,
-    verticalDescentPerTick: downStep,
-  })
-  downBall.vx = 0
-  downBall.vy = 0
+    const downBall = world.spawnMissileByKey('hellmeteorball', targetX, targetY, targetX, targetY, {
+      ownerType,
+      ownerId,
+      sourceSkillId: 213,
+      skillLevel: slvl,
+      maxTicks: 225,
+      altitude: downAlt,
+      verticalDescentPerTick: downStep,
+    })
+    downBall.vx = 0
+    downBall.vy = 0
+  }
 
   const up = world.spawnMissileByKey('hellmeteorup', caster.x, caster.y, caster.x, caster.y, {
     ownerType,
@@ -2572,12 +4784,12 @@ export function spawnHellMeteorCltSt44_113c(
   up.vx = 0
   up.vy = 0
 
+  // 0x6FB07637: upBall ('hellmeteorball' #337) keeps Missiles.txt Range = 225 (no maxTicks override!).
   const upBall = world.spawnMissileByKey('hellmeteorball', caster.x, caster.y, caster.x, caster.y, {
     ownerType,
     ownerId,
     sourceSkillId: 213,
     skillLevel: slvl,
-    maxTicks: 50,
     altitude: 0,
     verticalDescentPerTick: upStep,
   })
@@ -2749,52 +4961,95 @@ export function spawnMonsterModeMissileImpl(
 }
 
 /**
- * 1.13c `SKILLS_CltDo20_Strafe` (`0x6FAC5820`, `Skills.txt` #26 `Strafe`, Issues #1119 & #1120):
- * Emits a single `cltmissilea` (`'multipleshotarrow'`) or `cltmissileb` (`'multipleshotbolt'`) missile
- * for one Strafe sequence event frame toward the indexed hostile target (or spread fan angle).
+ * 1.13c `SKILLS_CltDo20_Strafe` (`0x6FAC5820`, `Skills.txt` #26 `Strafe`):
+ * Fires 1 `cltmissilea` (`'multipleshotarrow'`) or `cltmissileb` (`'multipleshotbolt'`) at the saved target
+ * `(skillParam2, skillParam3)` or next `0xA283` enemy in `aurarangecalc = 35` (or raw cursor coords when none;
+ * NEVER an angular fan), decrements `skillParam1`, and rolls back `dwFrame` by `Param6 = 50%` ONLY when a hostile
+ * exists in range (ascending `dwUnitId` wrap-around via `0x6FB51A50`). With 0 hostiles, fires 1 straight arrow
+ * and returns `rolledBack: false`.
  */
+export function stepStrafeDo0x6FAC5820(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  targetX: number,
+  targetY: number,
+  skillLevel: number,
+): { readonly missile: ClientUnit; readonly rolledBack: boolean; readonly intervalTicks: number; readonly ok: boolean } {
+  const startX = caster.x
+  const startY = caster.y
+  const isXBow = world.isCrossbowEquipped(caster)
+  const cltAb = SKILL_CLT_MISSILE_AB_113C[26]!
+  const missileKey = isXBow ? cltAb.cltMissileB : cltAb.cltMissileA
+  const slvl = Math.max(1, skillLevel)
+  const cs = caster.castState?.skillId === 26 ? caster.castState : undefined
+
+  let curTarget: ClientUnit | undefined
+  let lastGuid = -1
+  if (cs && cs.skillParam2 !== undefined && cs.skillParam3 !== undefined && cs.skillParam3 >= 0) {
+    const saved = world.getUnit(unitTypeFromId(cs.skillParam2 as any), cs.skillParam3)
+    if (
+      saved &&
+      Math.hypot(saved.x - startX, saved.y - startY) <= 35 &&
+      matchesUnitFilter0x6FB51620(world, caster, saved, 0xa283)
+    ) {
+      curTarget = saved
+      lastGuid = saved.id
+    }
+  }
+  if (!curTarget) {
+    const first = findNextTargetByGuid0x6FB51A50(world, caster, startX, startY, 35, 0x0003, lastGuid)
+    curTarget = first.target
+    if (curTarget) lastGuid = curTarget.id
+  }
+
+  const aimX = curTarget ? curTarget.x : targetX
+  const aimY = curTarget ? curTarget.y : targetY
+  caster.faceToward(aimX, aimY, true)
+  const missile = world.spawnMissileByKey(missileKey, startX, startY, aimX, aimY, {
+    ownerType: caster.unitType,
+    ownerId: caster.id,
+    sourceSkillId: 26,
+    skillLevel: slvl,
+  })
+
+  if (cs) {
+    const prevRem = cs.skillParam1 ?? cs.strafeTotalShots ?? 1
+    const rem = Math.max(0, prevRem - 1)
+    cs.skillParam1 = rem
+    if (rem > 0) {
+      // 0x6FAC5A45..0x6FAC5AA1: find next hostile in 35 subtiles via ascending dwUnitId wrap-around.
+      // If NO hostile exists in range (`je 0x6fac5aa1`), return WITHOUT rolling back (only 1 straight arrow).
+      const next = findNextTargetByGuid0x6FB51A50(world, caster, startX, startY, 35, 0x0003, lastGuid).target
+      if (next) {
+        caster.faceToward(next.x, next.y, true)
+        cs.skillParam2 = unitTypeToId(next.unitType)
+        cs.skillParam3 = next.id
+        const { rolledDwFrame, intervalTicks } = computeStrafeRollbackIntervalTicks113c(
+          cs.frames ?? 12,
+          cs.stepSpeed256 ?? caster.animStepSpeed256 ?? 256,
+        )
+        cs.dwFrame = rolledDwFrame
+        cs.strafeIntervalTicks = intervalTicks
+        return { missile, rolledBack: true, intervalTicks, ok: true }
+      }
+      cs.skillParam1 = 0
+      return { missile, rolledBack: false, intervalTicks: 0, ok: false }
+    }
+  }
+
+  return { missile, rolledBack: false, intervalTicks: 0, ok: true }
+}
+
 export function fireSingleStrafeShot113c(
   world: ClientWorldInternal,
   caster: ClientUnit,
   targetX: number,
   targetY: number,
   skillLevel: number,
-  shotIndex: number,
-  totalShots: number,
+  _shotIndex = 0,
+  _totalShots = 1,
 ): ClientUnit {
-  const startX = caster.x
-  const startY = caster.y
-  const dx = targetX - startX
-  const dy = targetY - startY
-  const baseAngle = dx === 0 && dy === 0 ? 0 : Math.atan2(dy, dx)
-  const isXBow = world.isCrossbowEquipped(caster)
-  const cltAb = SKILL_CLT_MISSILE_AB_113C[26]!
-  const missileKey = isXBow ? cltAb.cltMissileB : cltAb.cltMissileA
-  const slvl = Math.max(1, skillLevel)
-  const hostiles = Array.from(world._monsters.values())
-    .filter((m) => !world.isFriendlyOrNonHostileMonster(m) && Math.hypot(m.x - startX, m.y - startY) <= 35)
-    .sort((a, b) => Math.hypot(a.x - startX, a.y - startY) - Math.hypot(b.x - startX, b.y - startY))
-  const count = Math.max(1, totalShots)
-  const totalSpread = Math.min(Math.PI * 0.35, 0.08 * Math.max(1, count - 1))
-  let tx: number
-  let ty: number
-  if (hostiles.length > 0) {
-    const tgt = hostiles[shotIndex % hostiles.length]!
-    tx = tgt.x
-    ty = tgt.y
-  } else {
-    const offset = count === 1 ? 0 : -totalSpread / 2 + (totalSpread * shotIndex) / (count - 1)
-    const angle = baseAngle + offset
-    tx = startX + Math.cos(angle) * 20
-    ty = startY + Math.sin(angle) * 20
-  }
-  caster.faceToward(tx, ty, true)
-  return world.spawnMissileByKey(missileKey, startX, startY, tx, ty, {
-    ownerType: caster.unitType,
-    ownerId: caster.id,
-    sourceSkillId: 26,
-    skillLevel: slvl,
-  })
+  return stepStrafeDo0x6FAC5820(world, caster, targetX, targetY, skillLevel).missile
 }
 
 export function spawnMissilesForSkillImpl(
@@ -2805,27 +5060,33 @@ export function spawnMissilesForSkillImpl(
   targetY: number,
   skillLevel = 1,
   isSecondHand = false,
-): void {
+): boolean | void {
   const ownerType = caster.unitType
   const ownerId = caster.id
   const startX = caster.x
   const startY = caster.y
+  // D2Client.dll 0x6FB51340 (0x6FB513EB..0x6FB513FB): a target with EITHER coordinate 0 is replaced by the
+  // facing point of 0x6FB50B30 (caster position + 8-direction offset), for every CltDo that reads its target.
+  const pathTargetX = targetX
+  const pathTargetY = targetY
+  {
+    const aim = skillTargetOrFacing0x6FB51340(caster, targetX, targetY)
+    targetX = aim.x
+    targetY = aim.y
+  }
   const dx = targetX - startX
   const dy = targetY - startY
   const baseAngle = dx === 0 && dy === 0 ? 0 : Math.atan2(dy, dx)
 
-  if (
-    caster.unitType === 'monster' &&
-    (skillId === 0 || skillId === 183 || skillId === 202 || skillId === 336)
-  ) {
-    // 1.13c D2Common_11050 (0x6FDA54E0) / SkillCltDoFunc[1] (0x6FB52230) / SkillCltDoFunc[66] (#183 Rogue1, #202 Rogue2, #336 HireableMissile, Issues #1162, #1223):
-    // Spawns the monster's MonStats.txt mode missile (MissA1/A2/C/S1..S4/SQ), or for #0 normal ranged weapon attack
-    // (such as Act 1 Rogue Scout 'roguehire' hcIdx=271) spawns 'arrow' / 'bolt' from the equipped ranged weapon.
+  if (caster.unitType === 'monster' && skillId === 0) {
+    // 1.13c D2Common_11050 (0x6FDA54E0) / SkillCltDoFunc[1] (0x6FB52230 -> D2Common.#10709 0x6FDA0D40):
+    const bowMod = resolveBowArrowModifier0x6FDA0D40(this, caster)
     const modeMissileKey =
+      (bowMod?.isModifierOverride ? bowMod.missileKey : undefined) ??
       getMonsterModeMissile113c(caster.classId, caster.mode) ??
       getMonsterModeMissile113c(caster.classId, 4) ??
-      (skillId === 0 ? resolveRangedAttackMissileKey113c(this, caster, caster.mode) : undefined) ??
-      (skillId === 202 || skillId === 336 ? 'arrow' : undefined)
+      bowMod?.missileKey
+    caster.flags = (caster.flags | 0x40) >>> 0
     if (modeMissileKey) {
       const tx = dx === 0 && dy === 0 ? startX + Math.cos(baseAngle) * 10 : targetX
       const ty = dx === 0 && dy === 0 ? startY + Math.sin(baseAngle) * 10 : targetY
@@ -2833,31 +5094,62 @@ export function spawnMissilesForSkillImpl(
       this.spawnMissileByKey(modeMissileKey, startX, startY, tx, ty, {
         ownerType,
         ownerId,
-        sourceSkillId: skillId,
-        skillLevel,
+        sourceSkillId: 0,
+        skillLevel: bowMod?.overrideSkillLevel ?? skillLevel,
       })
     }
-    if (skillId === 0 || skillId === 183 || skillId === 202 || skillId === 336) {
-      return
-    }
+    return true
   }
 
-  if (caster.unitType === 'player' && (skillId === 0 || skillId === 5)) {
-    // 1.13c SkillCltDoFunc[1] (0x6FB52230, D2MOO Skills.cpp:2252-2261, Issue #1223):
-    // Normal Attack (#0) / Left Hand Swing (#5) with an equipped ranged weapon (bow/abow -> 'arrow', xbow -> 'bolt' via D2Common#10709)
-    // spawns the weapon's projectile toward the target.
-    const rangedMissileKey = resolveRangedAttackMissileKey113c(this, caster, caster.mode)
-    if (rangedMissileKey) {
-      const tx = dx === 0 && dy === 0 ? startX + Math.cos(baseAngle) * 10 : targetX
-      const ty = dx === 0 && dy === 0 ? startY + Math.sin(baseAngle) * 10 : targetY
-      this.spawnMissileByKey(rangedMissileKey, startX, startY, tx, ty, {
+  if (skillId === 183 || skillId === 202 || skillId === 336) {
+    // 1.13c SkillCltDoFunc[66] (0x6FB08790, Skills.txt #183 MissileSkill1, #202 HireableMissile, #336 RogueMissile):
+    // 1) Sets caster.flags |= 0x40 (UNITFLAG_SKSRVDOFUNC).
+    // 2) Queries D2Common.#10709 (0x6FDA0D40): if missileId > 0 && missileId !== 31 (Bolt) -> spawns that
+    //    arrow-modifier override (magicarrow #27 / explodingarrow #41) directly with slvl = overrideSkillLevel.
+    // 3) Otherwise spawns Skills.txt cltmissilea (#336 -> 'rogue1' #120; #183 & #202 have empty cltmissilea -> 0 missiles).
+    caster.flags = (caster.flags | 0x40) >>> 0
+    const bowMod = resolveBowArrowModifier0x6FDA0D40(this, caster)
+    const tx = dx === 0 && dy === 0 ? startX + Math.cos(baseAngle) * 10 : targetX
+    const ty = dx === 0 && dy === 0 ? startY + Math.sin(baseAngle) * 10 : targetY
+    if (bowMod && bowMod.isModifierOverride) {
+      this.spawnMissileByKey(bowMod.missileKey, startX, startY, tx, ty, {
         ownerType,
         ownerId,
         sourceSkillId: skillId,
-        skillLevel,
+        skillLevel: bowMod.overrideSkillLevel ?? skillLevel,
+      })
+      return true
+    }
+    const cltMissileA = skillId === 336 ? 'rogue1' : ''
+    if (cltMissileA === '') {
+      return false
+    }
+    this.spawnMissileByKey(cltMissileA, startX, startY, tx, ty, {
+      ownerType,
+      ownerId,
+      sourceSkillId: skillId,
+      skillLevel,
+    })
+    return true
+  }
+
+  if (caster.unitType === 'player' && (skillId === 0 || skillId === 5)) {
+    // 1.13c SkillCltDoFunc[1] (0x6FB52230 -> D2Common.#10709 0x6FDA0D40):
+    // ORs UNITFLAG_SKSRVDOFUNC (0x40), resolves active-slot bow/crossbow projectile including
+    // stat 157 (item_magicarrow -> magicarrow #27, slvl=statVal) and stat 158 (item_explosivearrow -> explodingarrow #41, slvl=statVal).
+    caster.flags = (caster.flags | 0x40) >>> 0
+    const bowMod = resolveBowArrowModifier0x6FDA0D40(this, caster)
+    if (bowMod) {
+      const tx = dx === 0 && dy === 0 ? startX + Math.cos(baseAngle) * 10 : targetX
+      const ty = dx === 0 && dy === 0 ? startY + Math.sin(baseAngle) * 10 : targetY
+      this.spawnMissileByKey(bowMod.missileKey, startX, startY, tx, ty, {
+        ownerType,
+        ownerId,
+        sourceSkillId: skillId,
+        skillLevel: bowMod.overrideSkillLevel ?? skillLevel,
       })
     }
-    return
+    return true
   }
 
   const cltSt19MissileC = CLT_ST19_MISSILE_C_113C[skillId]
@@ -2866,14 +5158,8 @@ export function spawnMissilesForSkillImpl(
     !(caster.castState?.skillId === skillId && (caster.castState as any).cltSt19Spawned)
   ) {
     // 1.13c SkillCltStFunc[19] (0x6FB78F50 -> 0x6FB78980): ensure cltmissilec (#218 bonecast) is spawned at
-    // caster facing the target even when spawnMissilesForSkill is invoked directly without startUnitCastAnim.
-    this.spawnMissileByKey(cltSt19MissileC, startX, startY, targetX, targetY, {
-      ownerType,
-      ownerId,
-      sourceSkillId: skillId,
-      skillLevel: Math.max(1, skillLevel),
-      ...(dx === 0 && dy === 0 ? { direction: caster.direction } : {}),
-    })
+    // the 2-subtile forward offset even when spawnMissilesForSkill is invoked directly without startUnitCastAnim.
+    spawnBoneCastOffset0x6FB78980(this, caster, skillId, targetX, targetY, skillLevel)
   }
 
   if (skillId === 3) {
@@ -2948,9 +5234,29 @@ export function spawnMissilesForSkillImpl(
     return
   }
 
-  if (skillId === 10 || skillId === 19 || skillId === 30) {
-    // #10 Jab / #19 Impale / #30 Fend: pure physical melee skills (cltmissilea = empty, tgtoverlay = empty)
-    return
+  if (skillId === 10 || skillId === 19) {
+    // #10 Jab / #19 Impale: pure physical melee skills (cltmissilea = empty, tgtoverlay = empty)
+    return true
+  }
+
+  if (skillId === 30) {
+    // #30 Fend (SkillCltDoFunc[21] 0x6FAC4FD0): client multi-swing melee rollback (Param2 = 60%).
+    if (!caster.castState || caster.castState.skillId !== 30) {
+      const nowMs = this._clockMs ?? Date.now()
+      caster.castState = {
+        skillId: 30,
+        targetX,
+        targetY,
+        mode: caster.unitType === 'player' ? 7 : 4,
+        startedAtMs: nowMs,
+        untilMs: nowMs + 480,
+        frames: 12,
+        stepSpeed256: caster.animStepSpeed256 ?? 256,
+        missileSpawned: true,
+      }
+      initMultiSwingStart113c(this, caster, 30, skillLevel)
+    }
+    return runMultiSwingDoStep113c(this, caster, 30, skillLevel).ok
   }
 
   if (skillId === 14) {
@@ -2963,74 +5269,81 @@ export function spawnMissilesForSkillImpl(
   }
 
   if (skillId === 24) {
-    // #24 Charged Strike (1.13c Skills.txt row 24: srvdofunc=17 / cltdofunc=23, Param1=3, Param2=5):
-    // cltcalc1 = par1 + lvl/par2 -> 3 + floor(slvl / 5) chargedstrikebolt missiles + tgtoverlay = lightning
-    const targetMon = findHostileMeleeTargetMonster113c(this, caster, targetX, targetY, 4)
-    if (targetMon) {
-      this.attachUnitOverlay(targetMon, 'lightning', false)
+    // #24 Charged Strike (1.13c SkillCltDoFunc[19] 0x6FAC5AB0):
+    // Strictly requires explicit target unit (#10392, returns false if NULL), attaches NO overlay
+    // (Skills.txt #24 tgtoverlay is empty), spawns 3 + floor(slvl/5) 'chargedstrikebolt' (#215)
+    // from (pTarget.x, pTarget.y) aimed at (2*pTarget.x - caster.x, 2*pTarget.y - caster.y) with
+    // 0-based nInitArgs = 0..count-1 (lowSeed = pathTargetX + i in 0x6FB23B60).
+    const explicitTarget = resolveExplicitTargetUnit0x6FB55F70(this, caster)
+    if (!explicitTarget || isUnitDead0x6FB55440(explicitTarget)) {
+      return false
     }
     const count = 3 + Math.floor(Math.max(1, skillLevel) / 5)
-    const tx = targetX + Math.cos(baseAngle) * 16
-    const ty = targetY + Math.sin(baseAngle) * 16
+    const ox = explicitTarget.x
+    const oy = explicitTarget.y
+    const aimX = 2 * ox - caster.x
+    const aimY = 2 * oy - caster.y
     for (let i = 0; i < count; i++) {
-      this.spawnMissileByKey('chargedstrikebolt', targetX, targetY, tx, ty, {
+      this.spawnMissileByKey('chargedstrikebolt', ox, oy, aimX, aimY, {
         ownerType,
         ownerId,
         sourceSkillId: skillId,
         skillLevel,
-        jitterIndex: i + 1,
+        jitterIndex: i,
       })
     }
-    return
+    return true
   }
 
   if (skillId === 26) {
-    // #26 Strafe (1.13c Skills.txt SrvDoFunc=12 / CltStFunc=13 / CltDoFunc=20, Issues #1119 & #1120):
-    // Param1=2, Param2=4 (minArrows = 2 + floor(slvl/4)), Param3=4, Param4=1 (maxArrows = min(10, 3 + slvl)), Param5=35 (search radius).
-    // Fires 1 cltmissilea ('multipleshotarrow') / cltmissileb ('multipleshotbolt') per sequence event frame.
+    // #26 Strafe (1.13c SkillCltStFunc[13] 0x6FAC5500 & SkillCltDoFunc[20] 0x6FAC5820):
+    // Fires 1 arrow/bolt at saved target (or cursor when 0 hostiles -> returns without rollback!).
     const slvl = Math.max(1, skillLevel)
-    const minArrows = 2 + Math.floor(slvl / 4)
-    const maxArrows = Math.min(10, 3 + slvl)
-    const hostiles = Array.from(this._monsters.values()).filter(
-      (m) => !this.isFriendlyOrNonHostileMonster(m) && Math.hypot(m.x - startX, m.y - startY) <= 35,
-    )
-    const totalShots =
-      hostiles.length > 0 ? Math.min(maxArrows, Math.max(minArrows, hostiles.length)) : maxArrows
-    fireSingleStrafeShot113c(this, caster, targetX, targetY, slvl, 0, totalShots)
-    if (totalShots > 1) {
-      const intervalTicks = 3
-      const remainingMs = (totalShots - 1) * intervalTicks * 40 + 40
-      const nowMs = this._clockMs ?? Date.now()
-      if (!caster.castState || caster.castState.skillId !== 26) {
-        caster.castState = {
-          skillId: 26,
-          targetX,
-          targetY,
-          mode: caster.unitType === 'player' ? 7 : 4,
-          startedAtMs: nowMs,
-          untilMs: nowMs + remainingMs,
-          durationMs: remainingMs,
-          elapsedMs: 0,
-          missileSkillLevel: slvl,
-          missileSpawned: true,
-        }
-      } else {
-        const elapsed = caster.castState.elapsedMs ?? 0
-        caster.castState.durationMs = elapsed + remainingMs
-        caster.castState.untilMs = Math.max(
-          caster.castState.untilMs,
-          caster.castState.startedAtMs + elapsed + remainingMs,
-        )
+    const nowMs = this._clockMs ?? Date.now()
+    if (!caster.castState || caster.castState.skillId !== 26) {
+      caster.castState = {
+        skillId: 26,
+        targetX,
+        targetY,
+        mode: caster.unitType === 'player' ? 7 : 4,
+        startedAtMs: nowMs,
+        untilMs: nowMs + 480,
+        durationMs: 480,
+        elapsedMs: 0,
+        frames: 12,
+        stepSpeed256: caster.animStepSpeed256 ?? 256,
+        missileSkillLevel: slvl,
+        missileSpawned: true,
       }
-      caster.castState.strafeTotalShots = totalShots
-      caster.castState.strafeShotsFired = 1
-      caster.castState.strafeIntervalTicks = intervalTicks
-      caster.castState.strafeNextShotTick = this.frameCount + intervalTicks
-      caster.castState.strafeTargetX = targetX
-      caster.castState.strafeTargetY = targetY
-      caster.castState.strafeSkillLevel = slvl
+      if (!initStrafeStart0x6FAC5500(this, caster, slvl)) {
+        return false
+      }
+    } else if (caster.castState.skillParam1 === undefined) {
+      if (!initStrafeStart0x6FAC5500(this, caster, slvl)) {
+        return false
+      }
     }
-    return
+    const cs = caster.castState!
+    const stepRes = stepStrafeDo0x6FAC5820(this, caster, targetX, targetY, slvl)
+    cs.strafeShotsFired = (cs.strafeShotsFired ?? 0) + 1
+    cs.strafeTargetX = targetX
+    cs.strafeTargetY = targetY
+    cs.strafeSkillLevel = slvl
+    if (stepRes.rolledBack && (cs.skillParam1 ?? 0) > 0) {
+      const intervalTicks = Math.max(1, stepRes.intervalTicks)
+      const remainingShots = cs.skillParam1 ?? 0
+      const remainingMs = remainingShots * intervalTicks * 40 + 40
+      const elapsed = cs.elapsedMs ?? 0
+      cs.durationMs = elapsed + remainingMs
+      cs.untilMs = Math.max(cs.untilMs, cs.startedAtMs + elapsed + remainingMs)
+      cs.strafeTotalShots = cs.strafeShotsFired + remainingShots
+      cs.strafeIntervalTicks = intervalTicks
+      cs.strafeNextShotTick = this.frameCount + intervalTicks
+      return true
+    }
+    cs.strafeTotalShots = cs.strafeShotsFired
+    cs.strafeNextShotTick = undefined
+    return stepRes.ok
   }
 
   if (skillId === 28) {
@@ -3072,6 +5385,7 @@ export function spawnMissilesForSkillImpl(
     decoyUnit.ownerId = caster.id
     decoyUnit.name = 'Decoy'
     decoyUnit.nameZh = '诱饵'
+    decoyUnit.states.add(63) // dopplezon disguise (States.txt row 63, gfxtype=2, gfxclass=0)
     this._units.set(decoyUnit.key, decoyUnit)
     this._monsters.set(decoyUnit.id, decoyUnit)
     this._pets.set(decoyUnit.id, {
@@ -3144,54 +5458,34 @@ export function spawnMissilesForSkillImpl(
   }
 
   if (skillId === 34) {
-    // #34 Lightning Strike (1.13c Skills.txt row 34, SrvDoFunc=22 / CltDoFunc=13, Issue #1118):
-    // Attaches tgtoverlay='lightning' to the struck primary target (targetMon), then spawns cltmissilea='lightningstrike' (#232, Range=25)
-    // FROM (targetMon.x, targetMon.y) TOWARD the nearest secondary hostile monster (secondMon) within calc1=20 sub-tiles.
-    // If no primary target or no secondary target within 20 sub-tiles exists, no 'lightningstrike' missile is spawned.
-    let targetMon: ClientUnit | undefined
-    if (
-      caster.targetUnit &&
-      (caster.targetUnit.unitType === 'monster' || (caster.targetUnit.unitType as unknown) === 1)
-    ) {
-      const explicitTarget = this._monsters.get(caster.targetUnit.id)
-      if (explicitTarget && !this.isFriendlyOrNonHostileMonster(explicitTarget)) {
-        targetMon = explicitTarget
-      }
+    // #34 Lightning Strike (1.13c SkillCltDoFunc[22] 0x6FAC5660):
+    // Strictly requires explicit pTarget = 0x6FB55F70(caster) (monster OR player; returns false if NULL),
+    // attaches NO overlay (Skills.txt #34 tgtoverlay is empty), searches radius 20 around pTarget via
+    // 0x6FB51860 (filter 0xA283, ascending dwUnitId wrap-around past pTarget.id), and spawns 'lightningstrike'
+    // (#232) from (pTarget.x, pTarget.y) toward that unit with cltCountdown = 2 + slvl - 1.
+    const explicitTarget = resolveExplicitTargetUnit0x6FB55F70(this, caster)
+    if (!explicitTarget || isUnitDead0x6FB55440(explicitTarget)) {
+      return false
     }
-    if (!targetMon) {
-      let bestPrimaryDist = 20
-      for (const m of this._monsters.values()) {
-        if (this.isFriendlyOrNonHostileMonster(m)) continue
-        const d = Math.hypot(m.x - targetX, m.y - targetY)
-        if (d <= bestPrimaryDist) {
-          bestPrimaryDist = d
-          targetMon = m
-        }
-      }
-    }
-    if (!targetMon) {
-      return
-    }
-    this.attachUnitOverlay(targetMon, 'lightning', false)
-    let secondMon: ClientUnit | undefined
-    let bestSecondDist = 20
-    for (const m of this._monsters.values()) {
-      if (m.id === targetMon.id || this.isFriendlyOrNonHostileMonster(m)) continue
-      const d = Math.hypot(m.x - targetMon.x, m.y - targetMon.y)
-      if (d <= bestSecondDist) {
-        bestSecondDist = d
-        secondMon = m
-      }
-    }
-    if (!secondMon) {
-      return
+    const nextRes = findNextTargetByGuid0x6FB51A50(
+      this,
+      caster,
+      explicitTarget.x,
+      explicitTarget.y,
+      20,
+      0x0003,
+      explicitTarget.id,
+    )
+    const secondUnit = nextRes.target
+    if (!secondUnit) {
+      return false
     }
     const ls = this.spawnMissileByKey(
       'lightningstrike',
-      targetMon.x,
-      targetMon.y,
-      secondMon.x,
-      secondMon.y,
+      explicitTarget.x,
+      explicitTarget.y,
+      secondUnit.x,
+      secondUnit.y,
       {
         ownerType,
         ownerId,
@@ -3202,38 +5496,18 @@ export function spawnMissilesForSkillImpl(
     )
     // SkillCltDoFunc[22] (0x6fac577c-0x6fac57f0): #10637(missile, calc2) = bounce count for MissCltHitFunc[16].
     ls.cltCountdown = lightningStrikeHits113c(skillLevel)
-    ls.originX = targetMon.x
-    ls.originY = targetMon.y
-    ls.hitUnitIds = new Set<number>([targetMon.id])
-    return
+    ls.originX = explicitTarget.x
+    ls.originY = explicitTarget.y
+    ls.hitUnitIds = new Set<number>([explicitTarget.id])
+    return true
   }
 
   if (skillId === 41) {
-    // #41 Inferno: 1.13c SKILLS_DoInferno (D2MOO SkillSor.cpp:50-121):
-    // Initial frame only primes Param1=1 and spawns 0 missiles; each subsequent channeled frame spawns
-    // 1 infernoflame1/infernoflame2 with Range = calc1 (ln12/2 = trunc((20 + 3*(slvl-1)) / 2)).
-    const cs = caster.castState?.skillId === 41 ? (caster.castState as any) : undefined
-    const primed = cs ? Boolean(cs.infernoChannelPrimed) : Boolean((caster as any).infernoChannelPrimed)
-    if (!primed) {
-      if (cs) cs.infernoChannelPrimed = true
-      ;(caster as any).infernoChannelPrimed = true
-      return
-    }
-    const maxTicks = infernoFlameRangeFrames113c(skillLevel)
-    const cosA = Math.cos(baseAngle)
-    const sinA = Math.sin(baseAngle)
-    const tx = startX + cosA * 16
-    const ty = startY + sinA * 16
-    const mKey = this._nextSyntheticMissileId % 2 === 0 ? 'infernoflame1' : 'infernoflame2'
-    this.spawnMissileByKey(mKey, startX, startY, tx, ty, {
-      ownerType,
-      ownerId,
-      sourceSkillId: skillId,
-      skillLevel,
-      maxTicks,
-      pierce: true,
-    })
-    return
+    // #41 Inferno: 1.13c SkillCltDoFunc[24] (0x6FB24D50 -> 0x6FB24930):
+    // Spawns 1 missile immediately on every Do call (no Param1 priming skip) at caster origin,
+    // choosing cltmissilea vs cltmissileb via RAND(caster.seed, 2) and scaling animSpeed=(AnimLen<<8)/calc1.
+    spawnCltDo24InfernoTick0x6FB24930(this, caster, 41, targetX, targetY, skillLevel)
+    return true
   }
 
   if (skillId === 62) {
@@ -3245,50 +5519,37 @@ export function spawnMissilesForSkillImpl(
   if (CLT_DO54_INFERNO_113C[skillId] !== undefined) {
     // 1.13c SkillCltDoFunc[54] (0x6FB08C90 -> 0x6FB08370 -> 0x6FB06E10, Issue #1173):
     // #178 FetishInferno, #317 Baal Inferno, #319 MegademonInferno, #323 Horror Arctic Blast.
-    spawnCltDo54InfernoTick113c(this, caster, skillId, targetX, targetY, skillLevel)
-    return
+    return spawnCltDo54InfernoTick113c(this, caster, skillId, pathTargetX, pathTargetY, skillLevel).length > 0
   }
 
   if (skillId === 193) {
     // 1.13c Skills.txt #193 DiabLight (cltstfunc=40 @ 0x6FB06930, cltdofunc=56 @ 0x6FB08B80, Issue #1174):
-    // Spawns 1 'diablight' (#172, Pierce=1, Param2=30) per channeled frame toward (targetX, targetY).
-    spawnCltDo56DiabLightTick113c(this, caster, targetX, targetY, skillLevel)
-    return
+    // Spawns 1 'diablight' (#172, Pierce=1, Param2=30) per channeled frame after cadence gate & target refresh.
+    return spawnCltDo56DiabLightTick113c(this, caster, pathTargetX, pathTargetY, skillLevel) !== undefined
   }
 
   if (skillId === 164) {
-    // 1.13c Skills.txt #164 AndrialSpray (cltstfunc=34 @ 0x6FB07120, cltdofunc=48 @ 0x6FB073A0, Issue #1175):
-    // Locks initial target direction in CltSt34 and fires a 9-bolt fan sweep of 'andarielspray' (#32, Range=40, Vel=15, Pierce=1).
-    const lockedTx = (caster.castState as any)?.andarialSprayTargetX ?? targetX
-    const lockedTy = (caster.castState as any)?.andarialSprayTargetY ?? targetY
-    const dir64 =
-      lockedTx !== startX || lockedTy !== startY
-        ? dir64FromPoints(startX, startY, lockedTx, lockedTy, caster.direction ?? 0)
-        : (caster.direction ?? 0) & 63
-    const dir8 = (dir64 >> 3) & 7
-    const spawnOff = ANDARIAL_SPRAY_SPAWN_OFFSET_113C[dir8] ?? [3, 4]
-    const fanRow = ANDARIAL_SPRAY_FAN_OFFSETS_113C[dir8] ?? ANDARIAL_SPRAY_FAN_OFFSETS_113C[0]!
-    const sx = startX + spawnOff[0]
-    const sy = startY + spawnOff[1]
-    for (const [fx, fy] of fanRow) {
-      this.spawnMissileByKey('andarielspray', sx, sy, startX + fx, startY + fy, {
-        ownerType,
-        ownerId,
-        sourceSkillId: skillId,
-        skillLevel,
-        maxTicks: 40,
-        pierce: true,
-      })
+    // 1.13c Skills.txt #164 AndrialSpray (cltstfunc=34 @ 0x6FB07120, cltdofunc=48 @ 0x6FB073A0):
+    // Fires ONLY 1 'andarielspray' bolt per sequence event frame (step = clamp(curFrame - 4, 0, 8), sweeping
+    // across 9 sequence frames), spawned AT CASTER (caster.x, caster.y) with rounded dir8 = ((dir64 + 4) >> 3) & 7.
+    const cs = caster.castState?.skillId === 164 ? (caster.castState as any) : undefined
+    const curFrame = cs?.dwFrame !== undefined ? cs.dwFrame >> 8 : 4
+    const step =
+      cs?.andarialSprayStep !== undefined
+        ? Number(cs.andarialSprayStep)
+        : Math.max(0, Math.min(8, curFrame - 4))
+    spawnCltDo48AndrialSprayStep0x6FB073A0(this, caster, targetX, targetY, skillLevel, step)
+    if (cs) {
+      cs.andarialSprayStep = step + 1
     }
-    return
+    return true
   }
 
   if (skillId === 192) {
-    // 1.13c Skills.txt #192 PrimePoisonNova (cltdofunc=55 @ 0x6FB081F0 -> 0x6FB66BC0, Issue #1176):
-    // Ring 1 (8 even entries of 16-point ring) drifts outward at Param1=2 << 7 (raw velocity, flags=0x1f);
-    // Ring 2 (8 odd entries, skip = calc2 = 2) drifts outward at Param2=4 << 7;
-    // each 'primepoisoncloud' (#220, Range=60, SubLoop=1, SubStart=10..19, pCltDoFunc=4) gets
-    // `subLoopCount = max(0, slvl - 1)` extending lifetime by +9*(slvl - 1) ticks per 0x6FB63441.
+    // 1.13c Skills.txt #192 PrimePoisonNova (cltdofunc=55 @ 0x6FB081F0):
+    // Ring 1 (8 even entries) uses rawVelocity = Param1 << 6 (2 << 6 = 128);
+    // Ring 2 (8 odd entries) uses rawVelocity = Param2 << 6 (4 << 6 = 256) (NOT << 7!);
+    // Missiles.txt #220 'primepoisoncloud' has Pierce empty (do NOT force pierce: true).
     const slvl = Math.max(1, skillLevel)
     const subLoops = Math.max(0, slvl - 1)
     const sx = Math.floor(startX)
@@ -3302,9 +5563,8 @@ export function spawnMissilesForSkillImpl(
         ownerId,
         sourceSkillId: skillId,
         skillLevel: slvl,
-        rawVelocity: 2 << 7,
+        rawVelocity: 2 << 6,
         ...(subLoops > 0 ? { subLoopCount: subLoops } : {}),
-        pierce: true,
       })
     }
     for (let i = 1; i < 16; i += 2) {
@@ -3316,35 +5576,42 @@ export function spawnMissilesForSkillImpl(
         ownerId,
         sourceSkillId: skillId,
         skillLevel: slvl,
-        rawVelocity: 4 << 7,
+        rawVelocity: 4 << 6,
         ...(subLoops > 0 ? { subLoopCount: subLoops } : {}),
-        pierce: true,
       })
     }
-    return
+    return true
   }
 
   if (skillId === 203) {
-    // 1.13c Skills.txt #203 DesertTurret (cltdofunc=60 @ 0x6FB07D50, calc1=3, Issue #1177):
-    // Fires calc1=3 parallel lateral 'desertfireball' (#283, Vel=16, Range=40, ExplosionMissile='explodingarrowexp').
-    for (const shot of computeCltDo60DesertTurretShots113c(startX, startY, targetX, targetY, 3)) {
-      const m = this.spawnMissileByKey('desertfireball', shot.sx, shot.sy, shot.tx, shot.ty, {
+    // 1.13c Skills.txt #203 DesertTurret (cltdofunc=60 @ 0x6FB07D50, calc1=3):
+    // Returns false when dx === 0 && dy === 0; uses / 6 spawn origin offset; does NOT force alwaysExplode.
+    const shots = computeCltDo60DesertTurretShots113c(startX, startY, targetX, targetY, 3)
+    if (shots.length === 0) {
+      return false
+    }
+    for (const shot of shots) {
+      this.spawnMissileByKey('desertfireball', shot.sx, shot.sy, shot.tx, shot.ty, {
         ownerType,
         ownerId,
         sourceSkillId: skillId,
         skillLevel,
       })
-      m.alwaysExplode = true
     }
-    return
+    return true
   }
 
   if (skillId === 204) {
-    // 1.13c Skills.txt #204 ArcaneTower (cltdofunc=61 @ 0x6FB07BB0, Issue #1178):
-    // Spawns 64 'lightningtowernova' (#643, Vel=24, Range=13, Accel=-1000) around caster from the 64-entry radius-30
-    // circle table with zOffset=0x3C000 (3.75 px) and zStep=-0x3000 (0.1875 px/tick).
-    const zAlt = 0x3c000 / 65536
-    const zStep = 0x3000 / 65536
+    // 1.13c Skills.txt #204 ArcaneTower (cltdofunc=61 @ 0x6FB07BB0):
+    // Requires confirmed explicit target unit (0x6FB55F70, returns false if NULL);
+    // D2Trajectory 11-bit fixed-point Z: posZ = 0x3C000 >> 11 = 120 px, velZ = -0x3000 >> 11 = -6 px/tick,
+    // trajectoryFlags = 8 ((flags & ~1) | 8; flags &= ~0x20).
+    const confirmedTarget = resolveExplicitTargetUnit0x6FB55F70(this, caster)
+    if (!confirmedTarget) {
+      return false
+    }
+    const zAlt = 0x3c000 >> TRAJ_FIXED_SHIFT // 120
+    const zStep = 0x3000 >> TRAJ_FIXED_SHIFT // 6
     for (let i = 0; i < 64; i++) {
       const rx = CLTDO25_RING_X_113C[i]!
       const ry = CLTDO25_RING_Y_113C[i]!
@@ -3355,30 +5622,45 @@ export function spawnMissilesForSkillImpl(
         skillLevel,
         altitude: zAlt,
         verticalDescentPerTick: zStep,
+        trajectoryFlags: 8,
       })
     }
-    return
+    return true
   }
 
   if (skillId === 177) {
-    // 1.13c Skills.txt #177 FetishAura (cltdofunc=53 @ 0x6FB084D0, cltmissilea='curseeffectred' #142, cltcalc1=3, Issue #1179):
-    // Spawns cltcalc1 = 3 'curseeffectred' visual missiles around target; client never adds aura states locally.
-    const count = 3
-    for (let i = 0; i < count; i++) {
-      const ox = i === 0 ? 0 : SEED_RollLimitedRandomNumber(caster.seed, 5) - 2
-      const oy = i === 0 ? 0 : SEED_RollLimitedRandomNumber(caster.seed, 5) - 2
-      const cx = targetX + ox
-      const cy = targetY + oy
-      const m = this.spawnMissileByKey('curseeffectred', cx, cy, cx, cy, {
-        ownerType,
-        ownerId,
-        sourceSkillId: skillId,
-        skillLevel,
-      })
-      m.vx = 0
-      m.vy = 0
+    // 1.13c Skills.txt #177 FetishAura (cltdofunc=53 @ 0x6FB084D0 -> 0x6FB66D40):
+    // aurarangecalc = ln12 (P1=10, P2=50) -> radius = max(1, auraRange - 6) = max(1, 4 + 50*(slvl-1));
+    // scans full disk dx^2 + dy^2 <= radius^2 (checking room validity when revealedRooms present) and spawns
+    // 'curseeffectred' (#142) with 1 / cltcalc1 (1/3) probability per tile and randomized initialFrame.
+    const slvl = Math.max(1, skillLevel)
+    const auraRange = 10 + 50 * (slvl - 1)
+    const radius = Math.max(1, Math.min(64, auraRange - 6))
+    const rSq = radius * radius
+    const baseX = Math.floor(targetX)
+    const baseY = Math.floor(targetY)
+    const checkRooms = this._revealedRooms.size > 0
+    const animLen = Math.max(1, getMissileTxtData('curseeffectred').animLen || 12)
+    for (let oy = -radius; oy <= radius; oy++) {
+      for (let ox = -radius; ox <= radius; ox++) {
+        if (ox * ox + oy * oy > rSq) continue
+        const cx = baseX + ox
+        const cy = baseY + oy
+        if (checkRooms && this.resolveAreaFromRevealedRooms(cx, cy) <= 0) continue
+        if (SEED_RollLimitedRandomNumber(caster.seed, 3) !== 0) continue
+        const initFrame = SEED_RollLimitedRandomNumber(caster.seed, animLen)
+        const m = this.spawnMissileByKey('curseeffectred', cx, cy, cx, cy, {
+          ownerType,
+          ownerId,
+          sourceSkillId: skillId,
+          skillLevel: slvl,
+          initialFrame: initFrame,
+        })
+        m.vx = 0
+        m.vy = 0
+      }
     }
-    return
+    return true
   }
 
   if (skillId === 213) {
@@ -3391,30 +5673,57 @@ export function spawnMissilesForSkillImpl(
   }
 
   // 1. Single-bolt linear projectiles
-  // Skills 2/4 (Throw / Left Hand Throw): weapon-dependent missile — no
-  // Skills.txt missile (srvdofunc 3/5), so resolve from the equipped weapon.
+  // Skills 2/4 (Throw / Left Hand Throw — CltDoFunc[2] @ 0x6FB52F60):
+  // - ORs UNITFLAG_SKSRVDOFUNC (0x40) first (0x6FB52F6E);
+  // - weapon = D2Common.#10641(unit, 0): NULL -> return 0 without spawning (0x6FB52F81);
+  // - missile = D2Common.#10321(weapon) (Items.txt `missiletype`);
+  // - item type == 0x26 (`tpot`, #11088): lob through 0x6FB69A80 at the 0x6FB51340 coordinates, slvl pushed as
+  //   the constant 1 (0x6FB52FB8); otherwise 0x6FB515C0(unit, missile, skillId, 1) (0x6FB52FD8), which spawns
+  //   nothing when either 0x6FB51340 coordinate is 0. Returns 1 in both cases.
   if (skillId === 2 || skillId === 4) {
-    this.spawnMissileByKey(
-      this.resolveThrowMissileKeyForCaster(caster, skillId),
-      startX,
-      startY,
-      targetX,
-      targetY,
-      {
+    setUnitSkSrvDoFuncFlag0x40_113c(this, caster)
+    const weapon = resolveActivePlayerWeapon0x6FD81B90(this, caster, skillId)
+    if (!weapon) return false
+    const missileId = resolveItemMissileTypeId0x6FD72F50(weapon)
+    const key = missileId > 0 ? resolveMissileNameById113c(missileId) : null
+    if (key) {
+      const isTpot = isThrowingPotionType0x6FD730F0(weapon)
+      this.spawnMissileByKey(key, startX, startY, targetX, targetY, {
         ownerType,
         ownerId,
         sourceSkillId: skillId,
-        skillLevel,
-      },
-    )
-    return
+        skillLevel: 1,
+        ...(isTpot ? { lob: true, lobClampRange: true, lobHeight: 0x1e } : {}),
+      })
+    }
+    return true
   }
-  // 140 Double Throw (Skills.txt row 140: SrvDoFunc 74 / CltDoFunc 32 @ 0x6FAC6F10):
-  // Sequential 2-event-frame throw (BASQ[8] = {TH, TH}: frame 3 -> right-hand, frame 8 -> left-hand),
-  // straight along baseAngle toward (targetX, targetY) with zero fan spread (#1274).
+  // 140 Double Throw (Skills.txt row 140: SrvDoFunc 74 / CltDoFunc 42 @ 0x6FB771D0):
+  // - weapon = D2Common.#10641(unit, 1); `weapsel` 3 picks hand 5 (composit weapon) up to sequence frame 5 and
+  //   hand 6 (the other weapon) afterwards (0x6FD81C59..0x6FD81C9A); NULL -> return 0;
+  // - ORs UNITFLAG_SKSRVDOFUNC (0x40) once the sequence frame reaches 9 (0x6FB771EB..0x6FB771FA);
+  // - returns 0 only when the weapon is NOT type-throwable (#10711) yet carries stat 125 (`item_throwable`)
+  //   (0x6FB77201..0x6FB77218);
+  // - missile = #10321(weapon): <= 0 or >= Missiles.txt row count -> return 0 (0x6FB77229..0x6FB7723B);
+  // - item type `tpot` (0x26, #10744) lobs through 0x6FB69A80, anything else goes through 0x6FB515C0, both with
+  //   the skill level the dispatcher passed.
   if (skillId === 140) {
-    const handSkillId = isSecondHand ? 4 : 2
-    const key = this.resolveThrowMissileKeyForCaster(caster, handSkillId)
+    const weapon = resolveActivePlayerWeapon0x6FD81B90(
+      this,
+      caster,
+      skillId,
+      true,
+      isSecondHand ? DOUBLE_THROW_EVENT_FRAMES_113C[1] : DOUBLE_THROW_EVENT_FRAMES_113C[0],
+    )
+    if (!weapon) return false
+    if (isSecondHand) {
+      setUnitSkSrvDoFuncFlag0x40_113c(this, caster)
+    }
+    if (!isItemTypeThrowable0x6FD74C30(weapon) && readItemStat113c(weapon, 125) !== 0) return false
+    const missileId = resolveItemMissileTypeId0x6FD72F50(weapon)
+    const key = missileId > 0 ? resolveMissileNameById113c(missileId) : null
+    if (!key) return false
+    const isTpot = itemIsType0x6FD74430(weapon, 'tpot')
     this.spawnMissileByKey(
       key,
       startX,
@@ -3426,9 +5735,67 @@ export function spawnMissilesForSkillImpl(
         ownerId,
         sourceSkillId: skillId,
         skillLevel,
+        ...(isTpot ? { lob: true, lobClampRange: true, lobHeight: 0x1e } : {}),
       },
     )
-    return
+    return true
+  }
+  if (skillId === 22 || skillId === 93 || skillId === 211) {
+    // 1.13c SkillCltDoFunc[18] (D2Client.dll 0x6FAC5C40): #22 Guided Arrow, #93 Bone Spirit, #211 MonBoneSpirit.
+    // - Sets UNITFLAG_SKSRVDOFUNC (0x40) on caster (0x6FAC5C80).
+    // - Resolves target coords via 0x6FB51340 and explicit target via 0x6FB55F70 (no dead filter here;
+    //   MissCltDo[7] 0x6FB62EB0 checks liveness/hostility per tick).
+    // - flags = 0x20 when lockedTarget != NULL, else 0x420 (0x6FB6359C flight-time range via D2Common.#10080
+    //   octagonal distance clamped 0 -> 1, without altering vx/vy or inventing a 10-subtile cast-on-self offset).
+    // - Stores TargetX (#10637) = lockedTarget ? 1 : 2 and TargetY (#10019) = ((s16)(ty - cy) << 16) + (s16)(tx - cx)
+    //   (exact `movsx; shl 16; add` at 0x6FAC5D65..0x6FAC5D6E). Skips both if 0x6FB630F0 aborted (returns true).
+    const missileKey = skillId === 22 ? 'guidedarrow' : skillId === 93 ? 'bonespirit' : 'monbonespirit'
+    setUnitSkSrvDoFuncFlag0x40_113c(this, caster)
+    const aim = resolveSkillTargetCoordinates0x6FB51340(this, caster, pathTargetX, pathTargetY)
+    const lockedTarget = aim.target
+    const createFlags = lockedTarget !== undefined ? 0x20 : 0x420
+    const sameTileTarget =
+      lockedTarget !== undefined &&
+      lockedTarget !== caster &&
+      Math.floor(lockedTarget.x) === Math.floor(startX) &&
+      Math.floor(lockedTarget.y) === Math.floor(startY)
+    const facingFallback = sameTileTarget ? facingFallbackCoordinates0x6FB50B30(caster) : undefined
+    const spawnTargetX = facingFallback !== undefined ? facingFallback.x : aim.x
+    const spawnTargetY = facingFallback !== undefined ? facingFallback.y : aim.y
+    const mUnit = this.spawnMissileByKey(missileKey, startX, startY, spawnTargetX, spawnTargetY, {
+      ownerType,
+      ownerId,
+      sourceSkillId: skillId,
+      skillLevel,
+      missileCreateFlags: createFlags,
+      lobClampRange: false,
+      ...(lockedTarget !== undefined && !sameTileTarget
+        ? { targetUnit: { unitType: lockedTarget.unitType, id: lockedTarget.id } }
+        : {}),
+    })
+    if (mUnit.aborted === true) {
+      return true
+    }
+    if (lockedTarget !== undefined) {
+      mUnit.cltCountdown = 1
+    } else {
+      mUnit.homingTarget = undefined
+      mUnit.cltCountdown = 2
+      const dwVel = mUnit.dwVelocity ?? 0
+      if (dwVel > 0) {
+        const octDist = d2OctagonalDistance0x6FDCF5E0(
+          Math.floor(startX),
+          Math.floor(startY),
+          Math.floor(mUnit.targetX ?? spawnTargetX),
+          Math.floor(mUnit.targetY ?? spawnTargetY),
+        )
+        mUnit.maxTicks = lobFrames(octDist, dwVel)
+      }
+    }
+    const dx16 = ((Math.trunc(aim.x) - Math.trunc(startX)) << 16) >> 16
+    const dy16 = ((Math.trunc(aim.y) - Math.trunc(startY)) << 16) >> 16
+    mUnit.cltCountdownY = ((dy16 << 16) + dx16) | 0
+    return true
   }
   const linear = LINEAR_SKILL_MISSILES[skillId]
   if (linear) {
@@ -3453,40 +5820,6 @@ export function spawnMissilesForSkillImpl(
       mUnit.alwaysExplode = true
     } else if (skillId === 25) {
       mUnit.alwaysExplode = true
-    } else if (skillId === 22 || skillId === 93 || skillId === 211) {
-      // 1.13c SKILLS_CltDo18 (D2Client.dll 0x6FAC5C40): #22 Guided Arrow, #93 Bone Spirit, #211 MonBoneSpirit.
-      // - If caster has a living target unit (0x6FAC5D3C): flags=0x20 (full Range), TargetX=1 (locked phase).
-      // - Else (ground cast, 0x6FAC5D20): flags=0x420 (distance-clamped range via lobFrames), TargetX=2 (ground-seek phase;
-      //   retargeting happens in CltHit[13] 0x6FB61350 -> 0x6FB61270 on range end, never mid-flight!).
-      // - TargetY stores packed signed 16-bit (dx, dy) = (targetX - casterX, targetY - casterY) for fallback heading.
-      let lockedTarget: ClientUnit | undefined
-      if (caster.targetUnit !== undefined) {
-        const target = this.getUnit(caster.targetUnit.unitType, caster.targetUnit.id)
-        const targetDead =
-          target === undefined ||
-          target.dead ||
-          (target.unitType === 'monster' &&
-            (target.mode === 0 || target.mode === 12 || (target.lifePct !== undefined && target.lifePct <= 0))) ||
-          (target.unitType === 'player' && (target.mode === 0 || target.mode === 17))
-        if (!targetDead) {
-          lockedTarget = target
-        }
-      }
-      const packDx = Math.trunc(targetX - startX)
-      const packDy = Math.trunc(targetY - startY)
-      mUnit.cltCountdownY = ((packDy & 0xffff) << 16) | (packDx & 0xffff)
-      if (lockedTarget !== undefined) {
-        mUnit.homingTarget = { unitType: lockedTarget.unitType, id: lockedTarget.id }
-        mUnit.cltCountdown = 1
-      } else {
-        mUnit.homingTarget = undefined
-        mUnit.cltCountdown = 2
-        const seekDist = Math.hypot(targetX - startX, targetY - startY)
-        const dwVel = mUnit.dwVelocity ?? 0
-        if (seekDist > 0.01 && dwVel > 0) {
-          mUnit.maxTicks = lobFrames(seekDist, dwVel)
-        }
-      }
     }
     return
   }
@@ -3497,26 +5830,16 @@ export function spawnMissilesForSkillImpl(
   if (skillId === 38 || skillId === 186 || skillId === 306 || skillId === 322) {
     let missileKey = 'chargedbolt'
     let count = Math.min(24, 2 + Math.max(1, skillLevel))
-    let srcSkillId = skillId
     if (skillId === 186) {
       // Skills.txt #186 PrimeBolt: cltmissilea=chargedbolt, calc1=lvl+2
       missileKey = 'chargedbolt'
       count = Math.max(1, skillLevel) + 2
     } else if (skillId === 306) {
-      // Skills.txt #306 BoltSentry: cltmissilea=sentrychargedbolt, calc1=ln12+skill('Shock Field'.blvl)/3 (Param1=5, Param2=0)
-      const ownerPlayer =
-        caster.ownerId !== undefined ? this.getUnit('player', caster.ownerId) : undefined
-      const shockWebBlvl = Math.max(
-        0,
-        caster.stats.get(256) ??
-          ownerPlayer?.stats.get(256) ??
-          this._self.skillEntries?.get(256)?.baseLevel ??
-          this._self.skills.get(256) ??
-          0,
-      )
+      // Skills.txt #306 BoltSentry (0x6FB24AC0): cltmissilea=sentrychargedbolt,
+      // calc1 = ln12 + skill('Shock Field'.blvl)/3 (Param1=5, Param2=0); never reads ItemStatCost stat 256!
+      const shockWebBlvl = resolveOwnerBaseSkillLevel113c(this, caster, 256)
       missileKey = 'sentrychargedbolt'
       count = 5 + Math.floor(shockWebBlvl / 3)
-      srcSkillId = 261
     } else if (skillId === 322) {
       // Skills.txt #322 ImpBolt: cltmissilea='imp charged bolt', calc1=lvl+2
       missileKey = 'imp charged bolt'
@@ -3525,38 +5848,51 @@ export function spawnMissilesForSkillImpl(
     const tx = dx === 0 && dy === 0 ? startX + Math.cos(baseAngle) * 20 : targetX
     const ty = dx === 0 && dy === 0 ? startY + Math.sin(baseAngle) * 20 : targetY
     for (let i = 0; i < count; i++) {
+      // 0x6FB24AC0 -> 0x6FB23B60: 0-based nInitArgs = 0..count-1 (lowSeed = pathTargetX + i).
       this.spawnMissileByKey(missileKey, startX, startY, tx, ty, {
         ownerType,
         ownerId,
-        sourceSkillId: srcSkillId,
+        sourceSkillId: skillId,
         skillLevel,
-        jitterIndex: i + 1,
+        jitterIndex: i,
       })
     }
-    return
+    return true
   }
 
-  // 2b. Multi-projectile fan spells: Teeth (67), Multiple Shot (12)
-  // Both use 1.13c Param1=2, Param2=1 (ln12 = 2 + (slvl - 1) = 1 + slvl), capped at 24.
-  if (skillId === 67 || skillId === 12) {
+  // 2b. SkillCltDoFunc[17] (0x6FAC5DA0) perpendicular fan family:
+  // #12 Multiple Shot (calc1=min(24,ln12), calc2=1), #67 Teeth (calc1=min(24,ln12), calc2=0),
+  // #191 PrimePoisonball (cltmissilea='poisonball', calc1=3, calc2=1), #243 Shock Wave (cltmissilea='shockwave', calc1=5, calc2=0).
+  if (skillId === 67 || skillId === 12 || skillId === 191 || skillId === 243) {
     const missileKey =
       skillId === 67
         ? 'teeth'
-        : this.isCrossbowEquipped(caster)
-          ? 'multipleshotbolt'
-          : 'multipleshotarrow'
-    const count = Math.min(24, 1 + Math.max(1, skillLevel))
-    // SKILLS_CltDo17 (0x6FAC5DA0): perpendicular fan across the target point; tooth floor(count/2)
-    // aims exactly at (targetX, targetY), the others step one perpendicular unit apart.
+        : skillId === 191
+          ? 'poisonball'
+          : skillId === 243
+            ? 'shockwave'
+            : this.isCrossbowEquipped(caster)
+              ? 'multipleshotbolt'
+              : 'multipleshotarrow'
+    const count =
+      skillId === 191
+        ? 3
+        : skillId === 243
+          ? 5
+          : Math.min(24, 1 + Math.max(1, skillLevel))
+    // 0x6FAC5EF6..0x6FAC5F1D -> 0x6FB6348F (flags |= 0x800): activateOverride = eval(calc2).
+    const activateOverride = skillId === 12 || skillId === 191 ? 1 : 0
     for (const aim of computeCltDo17FanAimPoints113c(startX, startY, targetX, targetY, count)) {
       this.spawnMissileByKey(missileKey, startX, startY, aim.x, aim.y, {
         ownerType,
         ownerId,
         sourceSkillId: skillId,
         skillLevel,
+        activateOverride,
+        ...(skillId === 243 ? { pierce: true } : {}),
       })
     }
-    return
+    return true
   }
 
   // 3. SkillCltDoFunc 25 (0x6FB23CB0 -> 0x6FB51020(-1) -> 0x6FB50DB0): every Skills.txt row with cltdofunc 25
@@ -3576,22 +5912,23 @@ export function spawnMissilesForSkillImpl(
     if (!CLTDO25_WARCRY_SKILLS.has(skillId)) return
   }
 
-  // 4. Spiral trajectory: Blessed Hammer (112)
+  // 4. SkillCltDoFunc[35] (D2Client.dll 0x6FADBE30, #112 Blessed Hammer):
+  // Sets UNITFLAG_SKSRVDOFUNC (0x40), resolves target via 0x6FB51340, creates 'blessedhammer' (#92) with
+  // flags = 0x20, then assigns PATHTYPE_BLESSEDHAMMER (0x0E) via D2Common.#10647 + #10334 (0x6FDB6920).
   if (skillId === 112) {
-    const tx = dx === 0 && dy === 0 ? startX + 8 : targetX
-    const ty = dx === 0 && dy === 0 ? startY : targetY
-    this.spawnMissileByKey('blessedhammer', startX, startY, tx, ty, {
+    setUnitSkSrvDoFuncFlag0x40_113c(this, caster)
+    const aim = resolveSkillTargetCoordinates0x6FB51340(this, caster, pathTargetX, pathTargetY)
+    const hammer = this.spawnMissileByKey('blessedhammer', startX, startY, aim.x, aim.y, {
       ownerType,
       ownerId,
       sourceSkillId: skillId,
       skillLevel,
-      pierce: true,
+      missileCreateFlags: 0x20,
       originX: startX,
       originY: startY,
-      spiralAngle: baseAngle,
-      spiralRadius: 0,
+      blessedHammerPath: true,
     })
-    return
+    return hammer.aborted !== true
   }
 
   // 5. Sub-missile emitter: Frozen Orb (64)
@@ -3646,10 +5983,11 @@ export function spawnMissilesForSkillImpl(
   }
 
   if (skillId === 51 || skillId === 170 || skillId === 188 || skillId === 321) {
-    // 1.13c SkillCltDoFunc[26] (0x6FB24770, Issue #1169):
-    // - #51 Fire Wall: cltmissilea='firewallmaker' (#82, Range=7, LevRange=2, CltSubMissile1='firewall' #83 Range=90)
-    // - #170 VampireFirewall / #188 PrimeFirewall: cltmissilea='vampirefirewallmaker' (#130, Range=10, LevRange=0, CltSubMissile1='vampirefirewall' #131 Range=90)
-    // - #321 CountessFirewall: cltmissilea='countessfirewallmaker' (#525, Range=7, LevRange=0, CltSubMissile1='countessfirewall' #526 Range=1000, LevRange=1)
+    // 1.13c SkillCltDoFunc[26] (0x6FB24770):
+    // Enforces collision check 0x6FB51410 (mask 0x05) and non-town target room (0x6FB24838..56),
+    // spawns the two perpendicular *firewallmaker missiles FIRST at native Missiles.txt Vel=12
+    // targeting (tx - dy, ty + dx) & (tx + dy, ty - dx) where d = caster - target, THEN stationary
+    // center *firewall with Range + LevRange * slvl (0x6FB63417).
     const slvl = Math.max(1, skillLevel)
     const makerKey =
       skillId === 170 || skillId === 188
@@ -3665,8 +6003,38 @@ export function spawnMissilesForSkillImpl(
           : 'firewall'
     const makerRow = getMissileTxtData(makerKey)
     const centerRow = getMissileTxtData(centerKey)
+    if (!checkMissileSpawnCollision0x6FB51410(this, targetX, targetY, makerRow.size || 1)) {
+      return false
+    }
+    const targetArea =
+      this._revealedRooms.size > 0
+        ? this.resolveAreaFromRevealedRooms(targetX, targetY)
+        : this.areaId
+    if (isTownLevel(targetArea)) {
+      return false
+    }
     const makerRange = makerRow.range + (makerRow.levRange ?? 0) * slvl
-    const centerRange = centerRow.range + (centerRow.levRange ?? 0) * Math.max(0, slvl - 1)
+    const centerRange = centerRow.range + (centerRow.levRange ?? 0) * slvl
+    let ddx = startX - targetX
+    let ddy = startY - targetY
+    if (ddx === 0 && ddy === 0) {
+      ddx = 0
+      ddy = 10
+    }
+    const perpTargets: readonly (readonly [number, number])[] = [
+      [targetX - ddy, targetY + ddx],
+      [targetX + ddy, targetY - ddx],
+    ]
+    for (const [destX, destY] of perpTargets) {
+      this.spawnMissileByKey(makerKey, targetX, targetY, destX, destY, {
+        ownerType,
+        ownerId,
+        sourceSkillId: skillId,
+        skillLevel: slvl,
+        maxTicks: makerRange,
+        pierce: true,
+      })
+    }
     const centerWall = this.spawnMissileByKey(centerKey, targetX, targetY, targetX, targetY, {
       ownerType,
       ownerId,
@@ -3676,30 +6044,20 @@ export function spawnMissilesForSkillImpl(
     })
     centerWall.vx = 0
     centerWall.vy = 0
-    for (const sign of [-1, 1] as const) {
-      const perpAngle = baseAngle + sign * (Math.PI / 2)
-      const destX = targetX + Math.cos(perpAngle) * 32
-      const destY = targetY + Math.sin(perpAngle) * 32
-      const maker = this.spawnMissileByKey(makerKey, targetX, targetY, destX, destY, {
-        ownerType,
-        ownerId,
-        sourceSkillId: skillId,
-        skillLevel: slvl,
-        maxTicks: makerRange,
-        pierce: true,
-      })
-      maker.vx = Math.cos(perpAngle) * 0.9
-      maker.vy = Math.sin(perpAngle) * 0.9
-    }
-    return
+    return true
   }
 
   if (skillId === 56 || skillId === 171) {
-    // #56 Meteor / #171 VampireMeteor (Issue #1170):
-    // 1.13c Skills.txt srvmissile/cltmissilea = meteorcenter (#101, Range=60) or vampiremeteorcenter (#133, Range=60).
-    // spawnMissileByKey expands ClientSubMissile1 ('meteor'/'vampiremeteor') and ClientSubMissile2 ('meteortail')
-    // along the 59-tick 3D trajectory (fallrate=25, sliderate=15) per MISSMODE_CltDo09_MeteorCenter (0x6fb68f00).
+    // #56 Meteor / #171 VampireMeteor (SkillCltDoFunc[28] 0x6FB23DF0):
+    // Enforces 0x6FB51410 (mask 0x05) & 0x6FB51540 (x!=0 && y!=0 && distSq<=10000).
     const centerKey = skillId === 171 ? 'vampiremeteorcenter' : 'meteorcenter'
+    const mRow = getMissileTxtData(centerKey)
+    if (
+      !checkMissileSpawnCollision0x6FB51410(this, targetX, targetY, mRow.size || 1) ||
+      !checkStationarySpawnRange0x6FB51540(caster, targetX, targetY)
+    ) {
+      return false
+    }
     this.spawnMissileByKey(centerKey, targetX, targetY, targetX, targetY, {
       ownerType,
       ownerId,
@@ -3707,12 +6065,18 @@ export function spawnMissilesForSkillImpl(
       skillLevel,
       maxTicks: 60,
     })
-    return
+    return true
   }
 
   if (skillId === 59) {
-    // Blizzard (#59): 1.13c Skills.txt cltdofunc=28 (0x6FB24010) spawns only cltmissilea='blizzardcenter' (#158).
-    // Falling blizzard1..4 shards (#159..162) are emitted by blizzardcenter CltDo13 (0x6FB6BC10, Issue #1113).
+    // Blizzard (#59): SkillCltDoFunc[28] (0x6FB23DF0) enforces 0x6FB51410 & 0x6FB51540.
+    const mRow = getMissileTxtData('blizzardcenter')
+    if (
+      !checkMissileSpawnCollision0x6FB51410(this, targetX, targetY, mRow.size || 1) ||
+      !checkStationarySpawnRange0x6FB51540(caster, targetX, targetY)
+    ) {
+      return false
+    }
     this.spawnMissileByKey('blizzardcenter', targetX, targetY, targetX, targetY, {
       ownerType,
       ownerId,
@@ -3721,15 +6085,21 @@ export function spawnMissilesForSkillImpl(
       emitterKind: 'blizzard_controller',
       maxTicks: 100,
     })
-    return
+    return true
   }
 
   if (skillId === 205) {
-    // #205 MonBlizzard (1.13c Skills.txt cltdofunc=28 @ 0x6FB24010, cltmissilea='monblizcenter' #106):
-    // Missiles.txt #106 monblizcenter: Range=25, LevRange=15, pCltDoFunc=10 (0x6FB6BD40);
-    // CltDo[10] emits monbliz1..4 shards starting at elapsed === 0 (no fabricated extra cast-time shard).
+    // #205 MonBlizzard (1.13c SkillCltDoFunc[28] 0x6FB23DF0, cltmissilea='monblizcenter' #106):
+    // Enforces 0x6FB51410 & 0x6FB51540; Range=25, LevRange=15 -> lifetime = 25 + 15 * slvl (0x6FB63417).
+    const mRow = getMissileTxtData('monblizcenter')
+    if (
+      !checkMissileSpawnCollision0x6FB51410(this, targetX, targetY, mRow.size || 1) ||
+      !checkStationarySpawnRange0x6FB51540(caster, targetX, targetY)
+    ) {
+      return false
+    }
     const slvl = Math.max(1, skillLevel)
-    const maxTicks = 25 + 15 * (slvl - 1)
+    const maxTicks = 25 + 15 * slvl
     this.spawnMissileByKey('monblizcenter', targetX, targetY, targetX, targetY, {
       ownerType,
       ownerId,
@@ -3737,279 +6107,398 @@ export function spawnMissilesForSkillImpl(
       skillLevel: slvl,
       maxTicks,
     })
-    return
+    return true
   }
 
   const cltDo32 = CLT_DO32_CORPSE_EXPLOSION_113C[skillId]
   if (cltDo32 !== undefined) {
     // Corpse Explosion (#74) / NihlathakCorpseExplosion (#351)
-    // (SkillSrvDoFunc[31] / SkillCltDoFunc[32] 0x6FB78FB0 -> 0x6FB78CE0):
-    // Marks consumed corpse with STATE_CORPSE_NODRAW (104) and spawns cltmissilea=corpseexplosion,
-    // cltmissileb=explodingarrowexp, cltmissilec=redlightmissile (#151, Light=5, Range=10), plus 6 bigblood1/bigblood2.
-    let corpseUnit: ClientUnit | undefined
-    let bestDistSq = 16 // 4 subtiles radius squared
-    for (const m of this._monsters.values()) {
-      if (!m.dead && m.mode !== 0 && m.mode !== 12 && m.lifePct > 0) continue
-      if (
-        m.states.has(99) ||
-        m.states.has(104) ||
-        m.states.has(107) ||
-        m.states.has(118) ||
-        m.states.has(173)
-      ) {
-        continue
-      }
-      const dx = m.x - targetX
-      const dy = m.y - targetY
-      const dSq = dx * dx + dy * dy
-      if (dSq <= bestDistSq) {
-        bestDistSq = dSq
-        corpseUnit = m
+    // (SkillCltDoFunc[32] 0x6FB78FB0 -> 0x6FB78CE0 + 0x6FB52380):
+    // Resolves target corpse (explicit target unit, saved CltSt[21] (skillParam1..3), or dead selectable corpse
+    // within 4 subtiles), branches by MonStats2 SMALL/LARGE/MEDIUM flags using 0x6FB52380 scatter, spawns
+    // explodingarrowexp + redlightmissile with hardcoded skillLevel=2 (30 ticks), and plays tgtsound fallback when corpseUnit is NULL.
+    let corpseUnit = resolveExplicitTargetUnit0x6FB55F70(this, caster)
+    if (
+      corpseUnit &&
+      !(
+        corpseUnit.unitType === 'monster' &&
+        isUnitDead0x6FB55440(corpseUnit) &&
+        !hasUdeadState113c(corpseUnit)
+      )
+    ) {
+      corpseUnit = undefined
+    }
+    // Param1..3 written by CltSt[21] (0x6FB78330): from the running cast, else from the used-skill snapshot an
+    // item cast (0x6FB79030 -> 0x6FB51CF0) left on the unit.
+    const savedParams =
+      caster.castState?.skillId === skillId &&
+      caster.castState.skillParam1 !== undefined &&
+      caster.castState.skillParam2 !== undefined &&
+      caster.castState.skillParam3 !== undefined
+        ? {
+            param1: caster.castState.skillParam1,
+            param2: caster.castState.skillParam2,
+            param3: caster.castState.skillParam3,
+          }
+        : caster.usedSkillParams?.skillId === skillId && caster.usedSkillParams.param3 !== undefined
+          ? caster.usedSkillParams
+          : undefined
+    const savedClassId = savedParams?.param3
+    const hasSavedCoords = savedParams !== undefined
+    if (!corpseUnit && !hasSavedCoords) {
+      let bestDistSq = 16 // 4 subtiles radius squared
+      for (const m of this._monsters.values()) {
+        if (!isUnitDead0x6FB55440(m) && m.lifePct > 0) continue
+        if (hasUdeadState113c(m)) {
+          continue
+        }
+        const cdx = m.x - targetX
+        const cdy = m.y - targetY
+        const dSq = cdx * cdx + cdy * cdy
+        if (dSq <= bestDistSq) {
+          bestDistSq = dSq
+          corpseUnit = m
+        }
       }
     }
+    const corpseClassId = corpseUnit ? corpseUnit.classId : savedClassId
+    if (corpseClassId === undefined || corpseClassId < 0) {
+      return false
+    }
+    caster.flags = (caster.flags | 0x40) >>> 0
     if (corpseUnit) {
       corpseUnit.states.add(104)
     }
-    const cx = corpseUnit ? corpseUnit.x : targetX
-    const cy = corpseUnit ? corpseUnit.y : targetY
-    this.spawnMissileByKey(cltDo32.cltMissileA, cx, cy, cx, cy, {
+    const cx = corpseUnit ? corpseUnit.x : (savedParams?.param1 ?? targetX)
+    const cy = corpseUnit ? corpseUnit.y : (savedParams?.param2 ?? targetY)
+    const isSmall = hasMonStats2Flag(corpseClassId, MONSTATS2_FLAGINDEX.SMALL)
+    const isLarge = !isSmall && hasMonStats2Flag(corpseClassId, MONSTATS2_FLAGINDEX.LARGE)
+    if (isSmall) {
+      // 0x6FB78DE6: SMALL (bit 10) -> 1x corpseexplosion (r=0), 0 blood submissiles
+      spawnScatteredDiagonalMissiles0x6FB52380(
+        this,
+        caster,
+        cltDo32.cltMissileA,
+        1,
+        0,
+        cx,
+        cy,
+        skillId,
+        skillLevel,
+      )
+    } else if (isLarge) {
+      // 0x6FB78E15: LARGE (bit 11) -> 3x corpseexplosion (r=3) + 4x bigblood1 (r=2)
+      spawnScatteredDiagonalMissiles0x6FB52380(
+        this,
+        caster,
+        cltDo32.cltMissileA,
+        3,
+        3,
+        cx,
+        cy,
+        skillId,
+        skillLevel,
+      )
+      spawnScatteredDiagonalMissiles0x6FB52380(
+        this,
+        caster,
+        'bigblood1',
+        4,
+        2,
+        cx,
+        cy,
+        skillId,
+        skillLevel,
+      )
+    } else {
+      // 0x6FB78E54: MEDIUM -> 2x corpseexplosion (r=2) + 3x bigblood2 (r=1)
+      spawnScatteredDiagonalMissiles0x6FB52380(
+        this,
+        caster,
+        cltDo32.cltMissileA,
+        2,
+        2,
+        cx,
+        cy,
+        skillId,
+        skillLevel,
+      )
+      spawnScatteredDiagonalMissiles0x6FB52380(
+        this,
+        caster,
+        'bigblood2',
+        3,
+        1,
+        cx,
+        cy,
+        skillId,
+        skillLevel,
+      )
+    }
+    const expM = this.spawnMissileByKey(cltDo32.cltMissileB, cx, cy, cx, cy, {
       ownerType,
       ownerId,
       sourceSkillId: skillId,
       skillLevel,
     })
-    this.spawnMissileByKey(cltDo32.cltMissileB, cx, cy, cx, cy, {
+    expM.vx = 0
+    expM.vy = 0
+    // 0x6FB78EEF: cltmissilec = redlightmissile (#151, Range=10, LevRange=10) with hardcoded skillLevel = 2 -> 30 ticks!
+    const redLight = this.spawnMissileByKey(cltDo32.cltMissileC, cx, cy, cx, cy, {
       ownerType,
       ownerId,
       sourceSkillId: skillId,
-      skillLevel,
+      skillLevel: 2,
     })
-    this.spawnMissileByKey(cltDo32.cltMissileC, cx, cy, cx, cy, {
-      ownerType,
-      ownerId,
-      sourceSkillId: skillId,
-      skillLevel: 1,
-      maxTicks: getMissileTxtData(cltDo32.cltMissileC).range,
-    })
-    if (corpseUnit) {
-      for (let i = 0; i < 6; i++) {
-        const angle = (i * Math.PI) / 3
-        const gx = cx + Math.cos(angle) * 2
-        const gy = cy + Math.sin(angle) * 2
-        this.spawnMissileByKey(i % 2 === 0 ? 'bigblood1' : 'bigblood2', cx, cy, gx, gy, {
-          ownerType,
-          ownerId,
-          sourceSkillId: skillId,
-          maxTicks: 16,
+    redLight.vx = 0
+    redLight.vy = 0
+    // 0x6FB78F12: when target corpse unit vanished (corpseUnit == NULL), play tgtsound fallback on explodingarrowexp.
+    if (!corpseUnit) {
+      const tgtSound = getSkillSoundEntry113c(skillId)?.tgtsound ?? 0
+      if (tgtSound > 0) {
+        this.pushSoundRequest({
+          kind: 'skill-keyframe',
+          soundId: tgtSound,
+          skillId,
+          unitId: expM.id,
+          unit: { unitType: 'missile', id: expM.id, x: cx, y: cy },
+          x: cx,
+          y: cy,
+          local: caster.unitType === 'player' && (caster.id === this.selfId || this.selfId === 0),
         })
       }
     }
-    return
+    return true
   }
 
   if (skillId === 214) {
-    // 1.13c Skills.txt #214 RegurgitatorEat (cltdofunc=63 @ 0x6FB08A70, cltmissilea='corpseexplosion' #115, cltmissileb='bigblood1' #20, Issue #1180):
-    // Consumes the target corpse (marks STATE_CORPSE_NODRAW = 104) and spawns 1..2 'corpseexplosion'
-    // (0x6FB52380(1, &param, 2)) + 5..8 'bigblood1' (0x6FB52380(5, &param, 4)) at the corpse position.
-    let corpseUnit: ClientUnit | undefined
-    let bestDistSq = 16 // 4 subtiles radius squared
-    for (const m of this._monsters.values()) {
-      if (!m.dead && m.mode !== 0 && m.mode !== 12 && m.lifePct > 0) continue
-      if (
-        m.states.has(99) ||
-        m.states.has(104) ||
-        m.states.has(107) ||
-        m.states.has(118) ||
-        m.states.has(173)
-      ) {
-        continue
-      }
-      const cdx = m.x - targetX
-      const cdy = m.y - targetY
-      const dSq = cdx * cdx + cdy * cdy
-      if (dSq <= bestDistSq) {
-        bestDistSq = dSq
-        corpseUnit = m
-      }
-    }
-    if (corpseUnit) {
-      corpseUnit.states.add(104)
-    }
-    const cx = corpseUnit ? corpseUnit.x : targetX
-    const cy = corpseUnit ? corpseUnit.y : targetY
-    const ceCount = 1 + SEED_RollLimitedRandomNumber(caster.seed, 2)
-    for (let i = 0; i < ceCount; i++) {
-      const ce = this.spawnMissileByKey('corpseexplosion', cx, cy, cx, cy, {
-        ownerType,
-        ownerId,
-        sourceSkillId: skillId,
-        skillLevel,
-      })
-      ce.vx = 0
-      ce.vy = 0
-    }
-    const bloodCount = 5 + SEED_RollLimitedRandomNumber(caster.seed, 4)
-    for (let i = 0; i < bloodCount; i++) {
-      const angle = (i * Math.PI * 2) / bloodCount
-      const gx = cx + Math.cos(angle) * 2
-      const gy = cy + Math.sin(angle) * 2
-      this.spawnMissileByKey('bigblood1', cx, cy, gx, gy, {
-        ownerType,
-        ownerId,
-        sourceSkillId: skillId,
-        skillLevel,
-        maxTicks: 16,
-      })
-    }
-    return
+    // 1.13c Skills.txt #214 RegurgitatorEat (cltdofunc=63 @ 0x6FB08A70 -> 0x6FB52380):
+    // Spawns AT CASTER (caster.x, caster.y) with exact counts 1 'corpseexplosion' (radius=2) and
+    // 5 'bigblood1' (radius=4, full Missiles.txt Range=128); NEVER mutates STATE_CORPSE_NODRAW (104) locally!
+    spawnScatteredDiagonalMissiles0x6FB52380(
+      this,
+      caster,
+      'corpseexplosion',
+      1,
+      2,
+      startX,
+      startY,
+      214,
+      skillLevel,
+    )
+    spawnScatteredDiagonalMissiles0x6FB52380(
+      this,
+      caster,
+      'bigblood1',
+      5,
+      4,
+      startX,
+      startY,
+      214,
+      skillLevel,
+    )
+    return true
   }
 
   if (skillId === 83) {
     // Poison Explosion (Skills.txt cltdofunc=33, SKILLS_CltDo33 0x6FB78C90 -> 0x6FB78710):
-    // cltmissilea=poisoncorpseexplosion at the corpse, cltmissilec=greenlightmissile, then the
-    // 0x6FB66BC0 ring of cltmissileb=poisonexplosioncloud on the 8 even entries of the radius-2
-    // 16-point table, drifting outward at Param1<<7. The server (SrvDo063 0x6FC70190) toggles
-    // STATE_CORPSE_NOSELECT (118, not hide) on the corpse; the prediction marks it unselectable.
-    let corpseUnit: ClientUnit | undefined
-    let bestDistSq = 16 // 4 subtiles radius squared
-    for (const m of this._monsters.values()) {
-      if (!m.dead && m.mode !== 0 && m.mode !== 12 && m.lifePct > 0) continue
+    // Reads snapshotted Param1..3 (x, y, monClassId) written by CltSt[21] (castState or usedSkillParams),
+    // sets caster.flags |= 0x40 (0x6FB787AC), spawns cltmissilea (poisoncorpseexplosion, flags=0x2001),
+    // spawns cltmissilec (greenlightmissile #152) with hardcoded skillLevel = 2 (0x6FB78816 -> 30 frames),
+    // emits the 8-point cltmissileb (poisonexplosioncloud) ring via 0x6FB66BC0(step=2), and when
+    // 0x6FB55F70(caster) is NULL plays tgtsound (2458) directly on the poisoncorpseexplosion missile (0x6FB78852).
+    const cltRow = getSkillClientRow113c(skillId)
+    if (!cltRow || cltRow.cltMissileA === '') return false
+    const savedParams =
+      caster.castState?.skillId === skillId &&
+      caster.castState.skillParam1 !== undefined &&
+      caster.castState.skillParam2 !== undefined &&
+      caster.castState.skillParam3 !== undefined
+        ? {
+            param1: caster.castState.skillParam1,
+            param2: caster.castState.skillParam2,
+            param3: caster.castState.skillParam3,
+          }
+        : caster.usedSkillParams?.skillId === skillId && caster.usedSkillParams.param3 !== undefined
+          ? caster.usedSkillParams
+          : undefined
+    let cx: number
+    let cy: number
+    if (savedParams !== undefined) {
       if (
-        m.states.has(99) ||
-        m.states.has(104) ||
-        m.states.has(107) ||
-        m.states.has(118) ||
-        m.states.has(173)
+        savedParams.param3 === undefined ||
+        savedParams.param3 < 0 ||
+        savedParams.param3 >= MONSTATS_113C_ROWS.length ||
+        savedParams.param1 === 0 ||
+        savedParams.param2 === 0
       ) {
-        continue
+        return false
       }
-      const dx = m.x - targetX
-      const dy = m.y - targetY
-      const dSq = dx * dx + dy * dy
-      if (dSq <= bestDistSq) {
-        bestDistSq = dSq
-        corpseUnit = m
+      cx = savedParams.param1
+      cy = savedParams.param2
+    } else {
+      let corpseUnit: ClientUnit | undefined
+      let bestDistSq = 16 // 4 subtiles radius squared
+      for (const m of this._monsters.values()) {
+        if (!m.dead && m.mode !== 0 && m.mode !== 12 && m.lifePct > 0) continue
+        if (hasUdeadState113c(m)) {
+          continue
+        }
+        const cdx = m.x - targetX
+        const cdy = m.y - targetY
+        const dSq = cdx * cdx + cdy * cdy
+        if (dSq <= bestDistSq) {
+          bestDistSq = dSq
+          corpseUnit = m
+        }
       }
+      if (corpseUnit) {
+        corpseUnit.states.add(118)
+      }
+      cx = corpseUnit ? corpseUnit.x : targetX
+      cy = corpseUnit ? corpseUnit.y : targetY
+      if (Math.floor(cx) === 0 || Math.floor(cy) === 0) return false
     }
-    if (corpseUnit) {
-      corpseUnit.states.add(118)
-    }
-    const cx = corpseUnit ? corpseUnit.x : targetX
-    const cy = corpseUnit ? corpseUnit.y : targetY
-    this.spawnMissileByKey('poisoncorpseexplosion', cx, cy, cx, cy, {
+    setUnitSkSrvDoFuncFlag0x40_113c(this, caster)
+    const slvl = Math.max(0, skillLevel)
+    const pceM = this.spawnMissileByKey(cltRow.cltMissileA, cx, cy, cx, cy, {
       ownerType,
       ownerId,
       sourceSkillId: skillId,
-      skillLevel,
+      skillLevel: slvl,
+      missileCreateFlags: 0x2001,
+      randomDirection: true,
     })
-    this.spawnMissileByKey('greenlightmissile', cx, cy, cx, cy, {
-      ownerType,
-      ownerId,
-      sourceSkillId: skillId,
-      skillLevel,
-    })
-    const cloudSpeed = ringMissileSpeedSubTilesPerTick113c(POISONEXPLOSIONCLOUD_113C.param1)
-    for (const off of poisonExplosionCloudOffsets113c()) {
-      const cloud = this.spawnMissileByKey('poisonexplosioncloud', cx, cy, cx + off.x, cy + off.y, {
+    pceM.vx = 0
+    pceM.vy = 0
+    if (cltRow.cltMissileC !== '') {
+      // 0x6FB78816: hardcoded skillLevel = 2 for greenlightmissile (#152, Range=10, LevRange=10 -> 30 ticks).
+      const greenLight = this.spawnMissileByKey(cltRow.cltMissileC, cx, cy, cx, cy, {
         ownerType,
         ownerId,
         sourceSkillId: skillId,
-        skillLevel,
-        // Missiles.txt poisonexplosioncloud: CollideKill=0 — unit collisions do not end it.
-        pierce: true,
+        skillLevel: 2,
+        missileCreateFlags: 0x2001,
+        randomDirection: true,
       })
-      const len = Math.hypot(off.x, off.y)
-      cloud.vx = (off.x / len) * cloudSpeed
-      cloud.vy = (off.y / len) * cloudSpeed
+      greenLight.vx = 0
+      greenLight.vy = 0
     }
-    return
+    if (!pceM.aborted) {
+      if (cltRow.cltMissileB !== '') {
+        const cloudSpeed = ringMissileSpeedSubTilesPerTick113c(POISONEXPLOSIONCLOUD_113C.param1)
+        for (const off of poisonExplosionCloudOffsets113c()) {
+          const cloud = this.spawnMissileByKey(cltRow.cltMissileB, cx, cy, cx + off.x, cy + off.y, {
+            ownerType,
+            ownerId,
+            sourceSkillId: skillId,
+            skillLevel: slvl,
+            // Missiles.txt poisonexplosioncloud: CollideKill=0 — unit collisions do not end it.
+            pierce: true,
+          })
+          const len = Math.hypot(off.x, off.y)
+          cloud.vx = (off.x / len) * cloudSpeed
+          cloud.vy = (off.y / len) * cloudSpeed
+        }
+      }
+      // 0x6FB78852..0x6FB78877: when 0x6FB55F70(caster) is NULL, play tgtsound directly on pceM.
+      if (!resolveExplicitTargetUnit0x6FB55F70(this, caster)) {
+        const tgtSound = cltRow.tgtSound > 0 ? cltRow.tgtSound : (getSkillSoundEntry113c(skillId)?.tgtsound ?? 0)
+        if (tgtSound > 0) {
+          this.pushSoundRequest({
+            kind: 'skill-keyframe',
+            soundId: tgtSound,
+            skillId,
+            unitId: pceM.id,
+            unit: { unitType: 'missile', id: pceM.id, x: cx, y: cy },
+            x: cx,
+            y: cy,
+            local: caster.unitType === 'player' && (caster.id === this.selfId || this.selfId === 0),
+          })
+        }
+      }
+    }
+    return true
   }
 
   if (skillId === 96) {
     // #96 Sacrifice: SkillCltDoFunc[34] (D2Client.dll 0x6FADB530).
-    // Skills.txt row 96: castoverlay='', tgtoverlay='', cltdofunc=34, cltmissilea=blood1 (#18), cltcalc1=3.
-    // 0x6FADB59B calls 0x6FB55F70 to resolve the target unit; if NULL, returns 0 without spawning a missile.
-    let targetMon: ClientUnit | undefined
-    if (
-      caster.targetUnit &&
-      (caster.targetUnit.unitType === 'monster' || (caster.targetUnit.unitType as unknown) === 1)
-    ) {
-      const cand = this.getUnit('monster', caster.targetUnit.id)
-      if (
-        cand &&
-        !cand.dead &&
-        (cand.lifePct === undefined || cand.lifePct > 0) &&
-        !this.isFriendlyOrNonHostileMonster(cand)
-      ) {
-        targetMon = cand
-      }
+    // Strictly requires explicit pTarget = 0x6FB55F70(caster) (monster OR player; returns false if NULL).
+    // dir8 = moving ? (dir64 >> 3) & 7 : RAND(8); rolls jitter = RAND(3) FIRST, computes
+    // octant = (((dir8 + 4) & 7) + jitter - 1) & 7, rolls missileOffset = RAND(3) SECOND,
+    // and spawns blood1/blood2/bigblood1 AT THE CASTER spraying opposite caster facing!
+    const explicitTarget = resolveExplicitTargetUnit0x6FB55F70(this, caster)
+    if (!explicitTarget || isUnitDead0x6FB55440(explicitTarget)) {
+      return false
     }
-    if (!targetMon) {
-      let bestDist = 4
-      for (const m of this._monsters.values()) {
-        if (m.dead || (m.lifePct !== undefined && m.lifePct <= 0) || this.isFriendlyOrNonHostileMonster(m)) continue
-        const d = Math.min(Math.hypot(m.x - targetX, m.y - targetY), Math.hypot(m.x - startX, m.y - startY))
-        if (d <= bestDist) {
-          bestDist = d
-          targetMon = m
-        }
-      }
-    }
-    if (!targetMon) {
-      return
-    }
-    // 0x6FADB612..0x6FADB63E: cltcalc1 = 3 -> missileId = 18 + SEED_RollLimitedRandomNumber(&caster.seed, 3) (blood1 #18, blood2 #19, bigblood1 #20).
-    const bloodKeys = ['blood1', 'blood2', 'bigblood1'] as const
-    const cltCalc1 = 3
-    const missileOffset = SEED_RollLimitedRandomNumber(caster.seed, cltCalc1)
-    const missileClassId = 18 + missileOffset
-    const bloodKey = bloodKeys[missileOffset] ?? 'blood1'
-    // 0x6FADB5A8..0x6FADB60C: octant direction + [-1..+1] jitter via 0x6FB86A90 / 0x6FB86A70 offset tables.
-    const offsetXTable = [0, -1, -2, -1, 0, 1, 2, 1] as const
-    const offsetYTable = [2, 1, 0, -1, -2, -1, 0, 1] as const
-    const dir64 =
-      targetX !== startX || targetY !== startY
-        ? dir64FromPoints(startX, startY, targetX, targetY, 0)
-        : dir64FromPoints(startX, startY, targetMon.x, targetMon.y, 0)
-    const dir8 = (dir64 >> 3) & 7
+    const isMoving =
+      Boolean(caster.moving) ||
+      (caster.moveMode !== undefined && caster.moveMode !== 'stop') ||
+      (caster.dwVelocity ?? 0) > 0
+    const dir8 = isMoving
+      ? ((caster.direction ?? 0) >> 3) & 7
+      : SEED_RollLimitedRandomNumber(caster.seed, 8)
+    // 0x6FADB5E4: jitter RAND(3) rolled FIRST
     const jitter = SEED_RollLimitedRandomNumber(caster.seed, 3)
     const octant = (((dir8 + 4) & 7) + jitter - 1) & 7
-    const aimX = targetMon.x + offsetXTable[octant]!
-    const aimY = targetMon.y + offsetYTable[octant]!
-    this.spawnMissileByKey(bloodKey, targetMon.x, targetMon.y, aimX, aimY, {
+    const offsetXTable = [0, -1, -2, -1, 0, 1, 2, 1] as const
+    const offsetYTable = [2, 1, 0, -1, -2, -1, 0, 1] as const
+    // 0x6FADB646: missile offset RAND(cltcalc1=3) rolled SECOND
+    const bloodKeys = ['blood1', 'blood2', 'bigblood1'] as const
+    const missileOffset = SEED_RollLimitedRandomNumber(caster.seed, 3)
+    const missileClassId = 18 + missileOffset
+    const bloodKey = bloodKeys[missileOffset] ?? 'blood1'
+    const aimX = caster.x + offsetXTable[octant]!
+    const aimY = caster.y + offsetYTable[octant]!
+    this.spawnMissileByKey(bloodKey, caster.x, caster.y, aimX, aimY, {
       classId: missileClassId,
       ownerType,
       ownerId,
       sourceSkillId: skillId,
       skillLevel,
     })
-    return
+    return true
   }
 
   if (skillId === 97) {
     // #97 Smite (Skills.txt row 97: SrvDoFunc 73 single-target shield bash; no client columns or overlays in 1.13c.
     // Stun state 21 -> 'stun' overlay comes exclusively from the server via StateSet/StateEnd, Issue #1076).
-    return
+    return true
   }
 
   if (skillId === 106) {
-    // #106 Zeal: multi-strike melee attack (no client missile)
-    return
+    // #106 Zeal (SkillCltDoFunc[21] 0x6FAC4FD0): client multi-swing melee rollback (Param2 = 100%).
+    if (!caster.castState || caster.castState.skillId !== 106) {
+      const nowMs = this._clockMs ?? Date.now()
+      caster.castState = {
+        skillId: 106,
+        targetX,
+        targetY,
+        mode: caster.unitType === 'player' ? 7 : 4,
+        startedAtMs: nowMs,
+        untilMs: nowMs + 480,
+        frames: 12,
+        stepSpeed256: caster.animStepSpeed256 ?? 256,
+        missileSpawned: true,
+      }
+      initMultiSwingStart113c(this, caster, 106, skillLevel)
+    }
+    return runMultiSwingDoStep113c(this, caster, 106, skillLevel).ok
   }
 
   if (skillId === 107) {
     // #107 Charge (Skills.txt row 107: SrvDoFunc 67 / CltDoFunc 37; no tgtoverlay/castoverlay/srvoverlay or cltmissile in 1.13c, Issue #1167).
-    return
+    return true
   }
 
   if (skillId === 111) {
     // #111 Vengeance (Skills.txt row 111: SrvDoFunc 71; no client overlay or missile in 1.13c, Issue #1075).
-    return
+    return true
   }
 
   if (skillId === 116) {
     // #116 Conversion (Skills.txt row 116: SrvDoFunc 79; state 53 conversion -> 'conversionaura' via STATE_OVERLAYS, Issue #1074).
-    return
+    return true
   }
 
   if (skillId === 117) {
@@ -4018,56 +6507,20 @@ export function spawnMissilesForSkillImpl(
     if (caster.unitType === 'player' && (caster.id === this.selfId || this.selfId === 0)) {
       this._self.states.add(101)
     }
-    return
+    return true
   }
 
   if (skillId === 121) {
-    // #121 Fist of the Heavens (Skills.txt row 121: SkillCltDoFunc[36] 0x6FADBD20, cltmissilea=fistoftheheavensdelay #233, srvoverlay=handofgod #158, Issue #1281).
-    let targetMon: ClientUnit | undefined
-    if (
-      caster.targetUnit &&
-      (caster.targetUnit.unitType === 'monster' || caster.targetUnit.unitType === 1)
-    ) {
-      const explicitMon = this.getUnit('monster', caster.targetUnit.id)
-      if (explicitMon && !explicitMon.dead && !this.isFriendlyOrNonHostileMonster(explicitMon)) {
-        targetMon = explicitMon
-      }
-    } else if (
-      caster.targetUnit &&
-      (caster.targetUnit.unitType === 'player' || caster.targetUnit.unitType === 0)
-    ) {
-      const explicitPlayer = this.getUnit('player', caster.targetUnit.id)
-      if (
-        explicitPlayer &&
-        !explicitPlayer.dead &&
-        explicitPlayer.id !== caster.id &&
-        typeof this.testPlayerRelationBit === 'function' &&
-        this.testPlayerRelationBit(caster.id, explicitPlayer.id, 0x08)
-      ) {
-        targetMon = explicitPlayer
-      }
+    // #121 Fist of the Heavens (1.13c SkillCltDoFunc[36] 0x6FADBD20):
+    // Strictly requires explicit pTarget = 0x6FB55F70(caster) (monster OR player; returns false if NULL),
+    // spawns stationary 'fistoftheheavensdelay' (#233) at (pTarget.x, pTarget.y), stores (unitType, id) in
+    // (cltCountdown, cltCountdownY) so CltHit[26] excludes primaryTarget, and does NOT attach srvoverlay 'handofgod'.
+    const explicitTarget = resolveExplicitTargetUnit0x6FB55F70(this, caster)
+    if (!explicitTarget || isUnitDead0x6FB55440(explicitTarget)) {
+      return false
     }
-    if (!targetMon) {
-      let bestDist = 4
-      for (const m of this._monsters.values()) {
-        if (m.dead || this.isFriendlyOrNonHostileMonster(m)) continue
-        const d = Math.hypot(m.x - targetX, m.y - targetY)
-        if (d <= bestDist) {
-          bestDist = d
-          targetMon = m
-        }
-      }
-    }
-    if (targetMon) {
-      const hasRecentHandOfGod = targetMon.overlays.some(
-        (o) => o.token === 'handofgod' && (o.ageTicks ?? 0) <= 10,
-      )
-      if (!hasRecentHandOfGod) {
-        this.attachUnitOverlay(targetMon, 'handofgod', false)
-      }
-    }
-    const tx = targetMon ? targetMon.x : targetX
-    const ty = targetMon ? targetMon.y : targetY
+    const tx = explicitTarget.x
+    const ty = explicitTarget.y
     const foa = this.spawnMissileByKey('fistoftheheavensdelay', tx, ty, tx, ty, {
       ownerType,
       ownerId,
@@ -4076,130 +6529,59 @@ export function spawnMissilesForSkillImpl(
     })
     foa.vx = 0
     foa.vy = 0
-    // 1.13c SkillCltDoFunc[36] (0x6FADBD20) -> CltHit[26] (0x6FB6ADEC..0x6FB6AE1B):
-    // Store primary target `(unitType, unitId)` in `(TargetX, TargetY)` so CltHit[26] verifies target presence.
-    if (targetMon) {
-      foa.cltCountdown = unitTypeToId(targetMon.unitType)
-      foa.cltCountdownY = targetMon.id
-    }
-    return
+    foa.cltCountdown = unitTypeToId(explicitTarget.unitType)
+    foa.cltCountdownY = explicitTarget.id
+    return true
   }
 
-  if (skillId === 70 || skillId === 80 || skillId === 95) {
-    // Necromancer corpse summons (1.13c SkillCltStFunc[14] 0x6FB784E0 & SkillCltStFunc[24] 0x6FB78620).
-    // Find the targeted corpse at (targetX, targetY) and mark STATE_CORPSE_NODRAW (104) so the
-    // corpse visually disappears and cannot be re-targeted.
-    let corpseUnit: ClientUnit | undefined
-    let fallbackCorpseUnit: ClientUnit | undefined
-    let bestDistSq = 100
-    let bestFallbackDistSq = 100
-    for (const m of this._monsters.values()) {
-      if (!(m.dead || m.mode === 0 || m.mode === 12 || m.lifePct <= 0)) continue
-      if (m.states.has(99) || m.states.has(104) || m.states.has(107) || m.states.has(118) || m.states.has(173)) {
-        continue
-      }
-      if (skillId === 95) {
-        if (
-          m.states.has(96) ||
-          m.isUnique ||
-          m.isChampion ||
-          m.isSuperUnique ||
-          (m as any).revivable === false
-        ) {
-          continue
-        }
-      }
-      const dSq = (m.x - targetX) ** 2 + (m.y - targetY) ** 2
-      if (
-        skillId === 95 &&
-        Number.isInteger(m.classId) &&
-        m.classId >= 0 &&
-        m.classId < 734 &&
-        !hasMonStats2Flag(m.classId, MONSTATS2_FLAGINDEX.REVIVE)
-      ) {
-        if (dSq <= bestFallbackDistSq) {
-          bestFallbackDistSq = dSq
-          fallbackCorpseUnit = m
-        }
-        continue
-      }
-      if (dSq <= bestDistSq) {
-        bestDistSq = dSq
-        corpseUnit = m
-      }
-    }
-    if (!corpseUnit && fallbackCorpseUnit) {
-      corpseUnit = fallbackCorpseUnit
-    }
-    if (corpseUnit && skillId !== 95) {
-      // SKILLS_CltDo31 (0x6FB788A0): Raise Skeleton / Skeletal Mage consume the corpse.
-      // Revive (#95, SKILLS_CltSt24 0x6FB78620) never touches the corpse states client-side:
-      // the server resurrects the SAME unitId in place (SKILLS_SrvDo058) and sends STATE_REVIVE (96).
-      corpseUnit.states.add(104)
-    }
-    const cx = corpseUnit ? corpseUnit.x : targetX
-    const cy = corpseUnit ? corpseUnit.y : targetY
-    if (skillId === 70 || skillId === 80) {
-      // cltmissilea = corpseexplosion (MissileCltDoFunc[11] 0x6FB62DC0 spawns 6 flying gore chunks)
-      this.spawnMissileByKey('corpseexplosion', cx, cy, cx, cy, {
+  if (skillId === 95) {
+    // 1.13c Skills.txt #95 Revive (cltstfunc=24 @ 0x6FB78620, cltdofunc=0, stsuccessonly=1):
+    // The revive{small,medium,large} missile is spawned strictly at CAST START (CltSt[24]) in applySkillCastToUnitImpl
+    // based on MonStats2.nOverlayHeight (1 -> small, 3 -> large, else medium); Do spawns 0 missiles.
+    return true
+  }
+
+  if (skillId === 70 || skillId === 80) {
+    // Necromancer corpse summons (1.13c SkillCltStFunc[20] 0x6FB78410 & SkillCltDoFunc[31] 0x6FB788A0):
+    // Requires active skill (#10511), reads snapshotted (Param1, Param2), spawns ONLY ONE cltmissilea
+    // ('corpseexplosion' #115, dwFlags=0x2001) at (Param1, Param2) when non-zero (0x6FB630F0 drops (0,0)),
+    // clears Param1/2 to 0 (#10243/#10554), and returns 1. No extra blood missiles, no local state 104, no scan.
+    const cltRow = getSkillClientRow113c(skillId)
+    if (!cltRow || cltRow.cltMissileA === '') return false
+    const hasActiveSkill =
+      caster.castState?.skillId === skillId || caster.usedSkillParams?.skillId === skillId
+    if (!hasActiveSkill) return false
+    const { param1: px, param2: py } = readSkillParams12_113c(caster, skillId)
+    if (px !== 0 || py !== 0) {
+      const ce = this.spawnMissileByKey(cltRow.cltMissileA, px, py, px, py, {
         ownerType,
         ownerId,
         sourceSkillId: skillId,
+        skillLevel: Math.max(0, skillLevel),
+        missileCreateFlags: 0x2001,
+        randomDirection: true,
       })
-      if (corpseUnit) {
-        for (let i = 0; i < 6; i++) {
-          const angle = (i * Math.PI) / 3
-          const gx = cx + Math.cos(angle) * 2
-          const gy = cy + Math.sin(angle) * 2
-          this.spawnMissileByKey(i % 2 === 0 ? 'bigblood1' : 'bigblood2', cx, cy, gx, gy, {
-            ownerType,
-            ownerId,
-            sourceSkillId: skillId,
-            maxTicks: 16,
-          })
-        }
-      }
-    } else {
-      // Revive (95, SkillCltStFunc[24] 0x6FB78620): selects exactly ONE revive missile by MonStats2 SizeX / small / large:
-      // SizeX <= 1 (or small=1) -> revivesmall (#268), SizeX === 2 -> revivemedium (#269), SizeX >= 3 (or large=1) -> revivelarge (#270).
-      const validClassId =
-        corpseUnit && Number.isInteger(corpseUnit.classId) && corpseUnit.classId >= 0 && corpseUnit.classId < 734
-          ? corpseUnit.classId
-          : -1
-      const sizeX = validClassId >= 0 ? getMonsterSizeXByHcIdx(validClassId) : 2
-      const isSmall =
-        sizeX <= 1 || (validClassId >= 0 && !hasMonStats2Flag(validClassId, MONSTATS2_FLAGINDEX.LARGE) && sizeX === 1)
-      const isLarge =
-        sizeX >= 3 || (validClassId >= 0 && hasMonStats2Flag(validClassId, MONSTATS2_FLAGINDEX.LARGE) && sizeX >= 3)
-      const reviveMissileKey =
-        isSmall ? 'revivesmall' : isLarge ? 'revivelarge' : 'revivemedium'
-      this.spawnMissileByKey(reviveMissileKey, cx, cy, cx, cy, {
-        ownerType,
-        ownerId,
-        sourceSkillId: skillId,
-      })
+      ce.vx = 0
+      ce.vy = 0
     }
-    return
+    writeSkillParams1234_113c(caster, skillId, { param1: 0, param2: 0 })
+    return true
   }
 
   // 7. CltDo30 Curses (#66..#91 Necromancer curses & #212/#309/#310 Monster curses, Issues #1165, #1166):
   // cltmissilec="cursecast" (#147) is spawned at cast start by SKILLS_CltSt18_Curse (applySkillCastToUnit)
   // or here if spawnMissilesForSkill was called directly without applySkillCastToUnit.
   // On the Do frame ONE invisible cursecenter (#191) is created at the target carrying wCltMissileA (#181..#190 or
-  // #142 curseeffectred) and nVisualRadius = max(aurarangecalc - 3, 2); MISSMODE_CltDo17 (world-missile-stepper) scatters
-  // the CurseArea particles on elapsed 0/3/6.
+  // #142 curseeffectred), nVisualRadius = max(aurarangecalc - 3, 2), and an unconditional expanding red light
+  // (0x6FB78C49 -> 0x6FB58BE0, r=1 -> min(nVisualRadius, 18), RGB=255,0,0).
   // Local state/overlay prediction on hostile monsters ONLY applies when `caster.unitType === 'player'` (Issue #1165).
   const cltMissileA = CURSE_CLT_MISSILE_A[skillId]
   const curseStateId = CURSE_SKILL_STATES[skillId]
   if (cltMissileA !== undefined || curseStateId !== undefined) {
     if (!(caster.castState?.skillId === skillId && (caster.castState as any).cltSt18Spawned)) {
-      this.spawnMissileByKey('cursecast', startX, startY, startX, startY, {
-        ownerType,
-        ownerId,
-        sourceSkillId: skillId,
-        skillLevel: Math.max(1, skillLevel),
-      })
+      spawnCurseCastCltSt18_0x6FB785C0(this, caster, skillId, targetX, targetY, skillLevel)
     }
+    setUnitSkSrvDoFuncFlag0x40_113c(this, caster)
     const radiusSubtiles = getCurseRadiusSubtiles113c(skillId, skillLevel)
     if (cltMissileA) {
       const center = this.spawnMissileByKey('cursecenter', targetX, targetY, targetX, targetY, {
@@ -4208,9 +6590,15 @@ export function spawnMissilesForSkillImpl(
         sourceSkillId: skillId,
         skillLevel,
         maxTicks: CURSECENTER_RANGE_113C,
+        missileCreateFlags: 1,
       })
+      if (center.aborted) {
+        return false
+      }
+      const visualRadius = curseVisualRadius113c(radiusSubtiles)
       center.curseSubMissileKey = cltMissileA
-      center.curseVisualRadius = curseVisualRadius113c(radiusSubtiles)
+      center.curseVisualRadius = visualRadius
+      center.missileLight = createCurseCenterLight0x6FB78C49(visualRadius)
     }
     if (caster.unitType !== 'player' || curseStateId === undefined) {
       return
@@ -4333,23 +6721,45 @@ export function spawnMissilesForSkillImpl(
   }
 
   if (skillId === 131 || skillId === 142) {
-    // 1.13c Skills.txt #131 Find Potion / #142 Find Item (SrvDoFunc=99 / CltDoFunc=59):
-    // Consume corpse (states 118 corpse_nodraw), no missile / overlay / sound fields in Skills.txt.
-    let bestCorpse: any = null
-    let bestDist = 12
-    for (const m of this._monsters.values()) {
-      if (!m.dead || m.states.has(104) || m.states.has(118)) continue
-      if (skillId === 131 && (m as any).isSoft === false) continue
-      const d = Math.hypot(m.x - targetX, m.y - targetY)
-      if (d <= bestDist) {
-        bestDist = d
-        bestCorpse = m
+    // 1.13c Skills.txt #131 Find Potion (CltDo[38] @ 0x6FB763A0) & #142 Find Item (CltDo[40] @ 0x6FB762E0):
+    // - #142 Find Item: resolves target corpse, checks D2Common.#10338 (MonStats2.SOFT bit 12) -> returns false
+    //   (0 blood, no flag) if non-soft; else ORs caster.flags |= 0x40 and sprays 5 blood particles via 0x6FAFC500.
+    // - #131 Find Potion: resolves target corpse, unconditionally ORs caster.flags |= 0x40 and sprays 5 blood particles
+    //   via 0x6FAFC500 (no Do-time SOFT skip because CltSt[26] already enforced D2Common.#10096).
+    let bestCorpse = resolveExplicitTargetUnit0x6FB55F70(this, caster)
+    if (
+      bestCorpse &&
+      !(
+        bestCorpse.unitType === 'monster' &&
+        isUnitDead0x6FB55440(bestCorpse) &&
+        !hasUdeadState113c(bestCorpse)
+      )
+    ) {
+      bestCorpse = undefined
+    }
+    if (!bestCorpse && caster.targetUnit === undefined) {
+      let bestDist = 12
+      for (const m of this._monsters.values()) {
+        if (!isUnitDead0x6FB55440(m) || hasUdeadState113c(m)) continue
+        const d = Math.hypot(m.x - targetX, m.y - targetY)
+        if (d <= bestDist) {
+          bestDist = d
+          bestCorpse = m
+        }
       }
     }
-    if (bestCorpse) {
-      bestCorpse.states.add(118)
+    if (!bestCorpse) {
+      return false
     }
-    return
+    if (skillId === 142) {
+      // 0x6FB76325 -> D2Common.#10338 (MonStats2.SOFT bit 12): non-soft corpses (e.g. skeletons) emit 0 blood!
+      if (!hasMonStats2Flag(bestCorpse.classId, MONSTATS2_FLAGINDEX.SOFT)) {
+        return false
+      }
+    }
+    caster.flags = (caster.flags | 0x40) >>> 0
+    spawnBloodParticles0x6FAFC500(this, bestCorpse, 5, false)
+    return true
   }
 
   if (skillId === 137) {
@@ -4387,14 +6797,14 @@ export function spawnMissilesForSkillImpl(
     return
   }
 
-  if (skillId === 132 || skillId === 143) {
-    // 1.13c Skills.txt #132 Leap / #143 Leap Attack (SrvDoFunc 77/78, CltDoFunc 43/44, Issue #1167):
-    // Position displacement, knockback, and #143 srvoverlay='bash' are server-authoritative; client never
-    // teleports units, pushes monster allies, or attaches 'bash' client-side.
-    if (caster.unitType === 'player') {
-      this.attachUnitOverlay(caster, 'dust', false)
-    }
-    return
+  if (skillId === 132) {
+    // 1.13c SkillCltDoFunc[43] (0x6FB76ED0, Skills.txt #132 Leap): 3-phase 0x100/0x02/0x80 machine.
+    return runCltDo43Leap0x6FB76ED0(this, caster, 132)
+  }
+
+  if (skillId === 143) {
+    // 1.13c SkillCltDoFunc[44] (0x6FB76D00, Skills.txt #143 Leap Attack): 3-phase machine + landing swing/0x400.
+    return runCltDo44LeapAttack0x6FB76D00(this, caster, 143).ok
   }
 
   if (skillId === 144) {
@@ -4411,24 +6821,65 @@ export function spawnMissilesForSkillImpl(
     return
   }
 
-  if (skillId === 147) {
-    caster.states.add(94)
-    if (caster.unitType === 'player' && (caster.id === this.selfId || this.selfId === 0)) {
-      this._self.states.add(94)
+  if (skillId === 133 || skillId === 147) {
+    // 1.13c SkillCltDoFunc[39] (0x6FB76940, Skills.txt #133 Double Swing & #147 Frenzy):
+    // - Swing 1 (!isSecondHand, seqFrame < 0x600): plays weapon hit-class swing sound via 0x6FAD2280
+    //   with a 4-frame delay (delayTicks: 4) and faces current target; NEVER attaches 'frenzy' overlay or state 94.
+    // - Swing 2 (isSecondHand, seqFrame >= 0x600): searches radius 3 via 0x6FB51860 (filter 0xA783, cb 0x6FB509F0,
+    //   GUID wrap-around excluding current target) and re-faces caster toward the next target.
+    const isSelfCaster =
+      caster.unitType === 'player' && (caster.id === this.selfId || this.selfId === 0)
+    const curTarget = resolveExplicitTargetUnit0x6FB55F70(this, caster)
+    if (!isSecondHand) {
+      const swingSnd = resolveWeaponSwingSoundId0x6FAD2280(this, caster)
+      if (swingSnd > 0) {
+        this.pushSoundRequest({
+          kind: 'skill-keyframe',
+          soundId: swingSnd,
+          skillId,
+          unitId: caster.id,
+          unit: {
+            unitType: caster.unitType,
+            id: caster.id,
+            x: caster.x,
+            y: caster.y,
+            ...(isSelfCaster ? { isLocalPlayer: true } : {}),
+          },
+          x: caster.x,
+          y: caster.y,
+          local: isSelfCaster,
+          delayTicks: 4,
+        })
+      }
+      if (curTarget) {
+        caster.faceToward(curTarget.x, curTarget.y, true)
+      } else if (targetX !== caster.x || targetY !== caster.y) {
+        caster.faceToward(targetX, targetY, true)
+      }
+    } else {
+      const excludedGuid = curTarget ? curTarget.id : -1
+      // Filter 0x0503 ORed with 0xA280 by findNextTargetByGuid0x6FB51A50 -> exact 0xA783
+      const nextRes = findNextTargetByGuid0x6FB51A50(
+        this,
+        caster,
+        caster.x,
+        caster.y,
+        3,
+        0x0503,
+        excludedGuid,
+      )
+      if (nextRes.target) {
+        caster.faceToward(nextRes.target.x, nextRes.target.y, true)
+        caster.targetUnit = { unitType: nextRes.target.unitType, id: nextRes.target.id }
+      }
     }
-    this.attachUnitOverlay(caster, 'frenzy', true)
-    return
+    return true
   }
 
   if (skillId === 151) {
-    if (!caster.castState || caster.castState.skillId === 151) {
-      caster.states.add(174)
-      if (caster.unitType === 'player' && (caster.id === this.selfId || this.selfId === 0)) {
-        this._self.states.add(174)
-      }
-    }
-    this.attachUnitOverlay(caster, 'whirlwind', false)
-    return
+    // 1.13c SkillCltDoFunc[45] (0x6FB764B0, Skills.txt #151 Whirlwind): never attaches 'whirlwind' overlay
+    // or mutates state 174 (overlay renders solely from server aurastate 174).
+    return runCltDo45Whirlwind0x6FB764B0(this, caster, 151)
   }
 
   if (skillId === 152) {
@@ -4442,34 +6893,46 @@ export function spawnMissilesForSkillImpl(
   }
 
   if (skillId === 150) {
-    // 1.13c Skills.txt #150 Grim Ward (SrvDoFunc=107 / CltDoFunc=64):
-    // Consume soft corpse (states 104 nodraw + 118 corpse_nodraw), select cltmissilea/b/c by MonStats2 small/large flags,
-    // and spawn ONLY the start missile (Range=5 for smallstart, Range=8 for mediumstart/largestart), which chains via pCltHitFunc=29
-    // to grimwardsmall/medium/large (Range=200) -> grimwardsmallstop/mediumstop/largestop (Range=9).
-    let bestCorpse: any = null
-    let bestDist = 12
-    for (const m of this._monsters.values()) {
-      if (!m.dead || m.states.has(104) || m.states.has(118) || (m as any).isSoft === false) continue
-      const d = Math.hypot(m.x - targetX, m.y - targetY)
-      if (d <= bestDist) {
-        bestDist = d
-        bestCorpse = m
+    // 1.13c Skills.txt #150 Grim Ward (SkillCltDoFunc[41] @ 0x6FB77000):
+    // 1) Requires a valid dead corpse passing D2Common.#10338 (MonStats2.SOFT bit 12); returns false if absent or non-soft.
+    // 2) Finds a free placement cell (D2Common.#10509, size=2, mask=0x1000).
+    // 3) Selects grimwardlargestart (LARGE bit 11), grimwardsmallstart (SMALL bit 10), or grimwardmediumstart.
+    // 4) Spawns BOTH the start missile AND a second missile 'corpseexplosion' (#115) at the same cell (0x6FB77197..0x6FB771A3).
+    let bestCorpse = resolveExplicitTargetUnit0x6FB55F70(this, caster)
+    if (
+      bestCorpse &&
+      !(
+        bestCorpse.unitType === 'monster' &&
+        isUnitDead0x6FB55440(bestCorpse) &&
+        !hasUdeadState113c(bestCorpse)
+      )
+    ) {
+      bestCorpse = undefined
+    }
+    if (!bestCorpse && caster.targetUnit === undefined) {
+      let bestDist = 12
+      for (const m of this._monsters.values()) {
+        if (!isUnitDead0x6FB55440(m) || hasUdeadState113c(m)) continue
+        const d = Math.hypot(m.x - targetX, m.y - targetY)
+        if (d <= bestDist) {
+          bestDist = d
+          bestCorpse = m
+        }
       }
     }
-    const wardX = bestCorpse ? bestCorpse.x : targetX
-    const wardY = bestCorpse ? bestCorpse.y : targetY
-    if (bestCorpse) {
-      bestCorpse.states.add(104)
-      bestCorpse.states.add(118)
+    if (!bestCorpse || !hasMonStats2Flag(bestCorpse.classId, MONSTATS2_FLAGINDEX.SOFT)) {
+      return false
     }
-    const corpseClassId = bestCorpse ? bestCorpse.classId : -1
-    const isLargeCorpse =
-      (corpseClassId >= 0 && hasMonStats2Flag(corpseClassId, MONSTATS2_FLAGINDEX.LARGE)) ||
-      (bestCorpse && (bestCorpse as any).sizeX === 3)
+    caster.flags = (caster.flags | 0x40) >>> 0
+    bestCorpse.states.add(104)
+    bestCorpse.states.add(118)
+    const freePos = findFreePlacementCell113c(this, bestCorpse.x, bestCorpse.y)
+    const wardX = freePos.x
+    const wardY = freePos.y
+    const corpseClassId = bestCorpse.classId
+    const isLargeCorpse = hasMonStats2Flag(corpseClassId, MONSTATS2_FLAGINDEX.LARGE)
     const isSmallCorpse =
-      !isLargeCorpse &&
-      ((corpseClassId >= 0 && hasMonStats2Flag(corpseClassId, MONSTATS2_FLAGINDEX.SMALL)) ||
-        (bestCorpse && (bestCorpse as any).sizeX === 1))
+      !isLargeCorpse && hasMonStats2Flag(corpseClassId, MONSTATS2_FLAGINDEX.SMALL)
     const startKey = isLargeCorpse
       ? 'grimwardlargestart'
       : isSmallCorpse
@@ -4484,28 +6947,78 @@ export function spawnMissilesForSkillImpl(
     })
     gwStart.vx = 0
     gwStart.vy = 0
-    return
+    // 0x6FB77197..0x6FB771A3: second missile 0x73 (115 = 'corpseexplosion') at the same placement cell.
+    const gore = this.spawnMissileByKey('corpseexplosion', wardX, wardY, wardX, wardY, {
+      ownerType,
+      ownerId,
+      sourceSkillId: skillId,
+      skillLevel,
+    })
+    gore.vx = 0
+    gore.vy = 0
+    return true
   }
 
   // 9. Druid Elemental Missiles (1.13c Skills.txt #225-#250)
-  if (skillId === 225) {
-    // #225 Firestorm (SrvDoFunc=113 / CltDoFunc=72): 3 weaving S-curve firestormmaker trails (Missiles.txt Range=40)
-    const angles = [-0.25, 0, 0.25]
-    const fBaseAngle = dx === 0 && dy === 0 ? 0 : Math.atan2(dy, dx)
-    for (let i = 0; i < angles.length; i++) {
-      const a = angles[i]!
-      const destX = caster.x + Math.cos(fBaseAngle + a) * 15
-      const destY = caster.y + Math.sin(fBaseAngle + a) * 15
-      this.spawnMissileByKey('firestormmaker', caster.x, caster.y, destX, destY, {
+  // CltDo[67] #225 Firestorm (0x6FB79E30), CltDo[68] #240 Twister (0x6FB79D80), CltDo[69] #245 Tornado (0x6FB79CD0)
+  // share helper 0x6FB79A50 (optional straight center via 0x6FB515C0, then PATHTYPE_CHARGEDBOLT via 0x6FB23B60,
+  // flags 0x21 or 0x2021 + #10520(path, 0) direction lock, and #10441 anim rate).
+  if (skillId === 225 || skillId === 240 || skillId === 245) {
+    const sRow = getSkillClientRow113c(skillId)
+    const missileKey = sRow?.cltMissileA || ''
+    if (!sRow || missileKey === '') return false
+    setUnitSkSrvDoFuncFlag0x40_113c(this, caster)
+    const slvl = Math.max(1, skillLevel)
+    // D2Common.#10786(calc1): #225 ln12 (Param1 + (slvl-1)*Param2 = 3), #240 par1 (Param1 = 3), #245 1.
+    const count =
+      skillId === 225
+        ? (sRow.params[0] ?? 0) + (slvl - 1) * (sRow.params[1] ?? 0)
+        : skillId === 240
+          ? (sRow.params[0] ?? 0)
+          : 1
+    if (count <= 0) return false
+    const animSpeed256 = skillId === 240 ? 0x100 : 0x200
+    const bCenter = skillId === 225
+    const bRandomDir = skillId !== 225
+    const animSpeed16 = Math.max(0, Math.min(0x7fff, animSpeed256)) / 16
+    const aim = resolveSkillTargetCoordinates0x6FB51340(this, caster, pathTargetX, pathTargetY)
+    let remaining = count
+    if (bCenter) {
+      remaining -= 1
+      if (aim.x !== 0 && aim.y !== 0) {
+        const center = this.spawnMissileByKey(missileKey, startX, startY, aim.x, aim.y, {
+          ownerType,
+          ownerId,
+          sourceSkillId: skillId,
+          skillLevel,
+          missileCreateFlags: 0x20,
+          skipChargedBoltPath: true,
+        })
+        if (center.aborted !== true) {
+          if (bRandomDir) {
+            center.fixedDirection = true
+          }
+          center.animSpeed = animSpeed16
+        }
+      }
+    }
+    const createFlags = bRandomDir ? 0x2021 : 0x21
+    for (let i = 0; i < remaining; i += 1) {
+      const m = this.spawnMissileByKey(missileKey, startX, startY, aim.x, aim.y, {
         ownerType,
         ownerId,
         sourceSkillId: skillId,
         skillLevel,
-        pierce: true,
+        missileCreateFlags: createFlags,
+        randomDirection: bRandomDir,
+        fixedDirection: bRandomDir,
         jitterIndex: i,
       })
+      if (m.aborted !== true) {
+        m.animSpeed = animSpeed16
+      }
     }
-    return
+    return true
   }
 
   if (skillId === 229) {
@@ -4524,31 +7037,25 @@ export function spawnMissilesForSkillImpl(
   }
 
   if (skillId === 230) {
-    // #230 Arctic Blast (SrvDoFunc=117 / CltDoFunc=28 @ 0x6FB784F0): continuous cold stream (Range = floor((35 + (slvl - 1) * 6) / 2)).
-    // Skills.txt castoverlay is empty; prgoverlay='arctic_blast_cast' is attached once at cast start via CltStFunc=15.
+    // #230 Arctic Blast (SkillCltDoFunc[24] @ 0x6FB24D50 -> 0x6FB24930):
+    // Shares exact CltDo[24] helper with #41 Inferno: Range = floor((35 + (slvl - 1) * 2) / 2),
+    // RAND(caster.seed, 2) variant at (caster.x, caster.y), scaled animSpeed.
     if (caster.castState?.skillId !== 230) {
-      const abRange = arcticBlastRangeFrames113c(skillLevel)
-      const cosA = Math.cos(baseAngle)
-      const sinA = Math.sin(baseAngle)
-      const sx = caster.x + cosA * 0.5
-      const sy = caster.y + sinA * 0.5
-      const tx = sx + cosA * 16
-      const ty = sy + sinA * 16
-      const m1 = this.spawnMissileByKey('arcticblast1', sx, sy, tx, ty, {
-        ownerType,
-        ownerId,
-        sourceSkillId: skillId,
-        skillLevel,
-        maxTicks: abRange,
-        pierce: true,
-      })
-      m1.animSpeed = Math.max(1, Math.floor((16 * 16) / abRange))
+      spawnCltDo24InfernoTick0x6FB24930(this, caster, 230, targetX, targetY, skillLevel)
     }
-    return
+    return true
   }
 
   if (skillId === 234) {
-    // #234 Fissure / Eruption (SrvDoFunc=118 / CltDoFunc=76): spawn 'erruption center' (Range=80) at target
+    // #234 Fissure / Eruption (SkillCltDoFunc[28] 0x6FB23DF0):
+    // Enforces 0x6FB51410 (mask 0x05) & 0x6FB51540 (x!=0 && y!=0 && distSq<=10000).
+    const mRow = getMissileTxtData('erruption center')
+    if (
+      !checkMissileSpawnCollision0x6FB51410(this, targetX, targetY, mRow.size || 1) ||
+      !checkStationarySpawnRange0x6FB51540(caster, targetX, targetY)
+    ) {
+      return false
+    }
     const center = this.spawnMissileByKey('erruption center', targetX, targetY, targetX, targetY, {
       ownerType,
       ownerId,
@@ -4557,7 +7064,7 @@ export function spawnMissilesForSkillImpl(
     })
     center.vx = 0
     center.vy = 0
-    return
+    return true
   }
 
   if (skillId === 235) {
@@ -4570,29 +7077,31 @@ export function spawnMissilesForSkillImpl(
   }
 
   if (skillId === 232) {
-    // #232 Feral Rage (SrvDoFunc=56, state 120, setfunc=16): progressive red charge orb (feralrage1..5 + feralrage1back..5back)
+    // #232 Feral Rage (SrvDoFunc=56, state 120, setfunc=16 @ 0x6FB22E40): calc2 = floor(lvl/2) + 3
     caster.states.add(120)
     if (caster.unitType === 'player' && (caster.id === this.selfId || this.selfId === 0)) {
       this._self.states.add(120)
     }
-    const maxCharges = Math.max(5, Math.floor(Math.max(1, skillLevel) / 2) + 3)
+    const maxCharges = Math.floor(Math.max(1, skillLevel) / 2) + 3
     const prevCharges = (caster as any).feralRageCharges || 0
     const nextCharges = Math.min(maxCharges, prevCharges + 1)
     ;(caster as any).feralRageCharges = nextCharges
+    caster.feralRageMaxCharges = maxCharges
     caster.overlays = caster.overlays.filter(o => !o.token.toLowerCase().startsWith('feralrage'))
     return
   }
 
   if (skillId === 233) {
-    // #233 Maul (SrvDoFunc=57, state 117, setfunc=16): progressive green charge orb (maul1..5 + maul1back..5back) + stun on hit
+    // #233 Maul (SrvDoFunc=57, state 117, setfunc=16 @ 0x6FB22E40): calc2 = floor(lvl/2) + 3 + stun on hit
     caster.states.add(117)
     if (caster.unitType === 'player' && (caster.id === this.selfId || this.selfId === 0)) {
       this._self.states.add(117)
     }
-    const maxCharges = Math.max(5, Math.floor(Math.max(1, skillLevel) / 2) + 3)
+    const maxCharges = Math.floor(Math.max(1, skillLevel) / 2) + 3
     const prevCharges = (caster as any).maulCharges || 0
     const nextCharges = Math.min(maxCharges, prevCharges + 1)
     ;(caster as any).maulCharges = nextCharges
+    caster.maulMaxCharges = maxCharges
     caster.overlays = caster.overlays.filter(o => !o.token.toLowerCase().startsWith('maul'))
     for (const m of this._monsters.values()) {
       if (!m.dead && Math.hypot(m.x - targetX, m.y - targetY) <= 4 && !(m as any).isBoss && !m.isUnique && !m.isSuperUnique && !m.isChampion) {
@@ -4630,138 +7139,49 @@ export function spawnMissilesForSkillImpl(
   }
 
   if (skillId === 248) {
-    // #248 Fury (SrvDoFunc=123): multi-hit werewolf melee flurry
-    return
-  }
-
-  if (skillId === 240) {
-    // #240 Twister (SrvDoFunc=123 / CltDoFunc=68): 3 wavy piercing wind vortices (Missiles.txt Range=50, StunLen=10)
-    const angles = [-0.3, 0, 0.3]
-    const tBaseAngle = dx === 0 && dy === 0 ? 0 : Math.atan2(dy, dx)
-    for (let i = 0; i < angles.length; i++) {
-      const a = angles[i]!
-      const destX = caster.x + Math.cos(tBaseAngle + a) * 16
-      const destY = caster.y + Math.sin(tBaseAngle + a) * 16
-      this.spawnMissileByKey('twister', caster.x, caster.y, destX, destY, {
-        ownerType,
-        ownerId,
-        sourceSkillId: skillId,
-        skillLevel,
-        pierce: true,
-        jitterIndex: i,
-      })
-    }
-    return
-  }
-
-  if (skillId === 243) {
-    // #243 Shock Wave (SrvDoFunc=121 / CltDoFunc=67): 5 piercing fan missiles with non-boss stun
-    const angles = [-0.5, -0.25, 0, 0.25, 0.5]
-    const baseAngle = Math.atan2(targetY - caster.y, targetX - caster.x)
-    for (const a of angles) {
-      const destX = caster.x + Math.cos(baseAngle + a) * 14
-      const destY = caster.y + Math.sin(baseAngle + a) * 14
-      this.spawnMissileByKey('shockwave', caster.x, caster.y, destX, destY, {
-        ownerType,
-        ownerId,
-        sourceSkillId: skillId,
-        skillLevel,
-        pierce: true,
-      })
-    }
-    for (const m of this._monsters.values()) {
-      if (!m.dead && Math.hypot(m.x - targetX, m.y - targetY) <= 8 && !(m as any).isBoss && !m.isUnique && !m.isSuperUnique && !m.isChampion) {
-        m.states.add(21)
-        this.attachUnitOverlay(m, 'stun', false)
+    // #248 Fury (SkillCltDoFunc[21] 0x6FAC4FD0): client multi-swing melee rollback (Param2 = 100%).
+    if (!caster.castState || caster.castState.skillId !== 248) {
+      const nowMs = this._clockMs ?? Date.now()
+      caster.castState = {
+        skillId: 248,
+        targetX,
+        targetY,
+        mode: caster.unitType === 'player' ? 7 : 4,
+        startedAtMs: nowMs,
+        untilMs: nowMs + 480,
+        frames: 12,
+        stepSpeed256: caster.animStepSpeed256 ?? 256,
+        missileSpawned: true,
       }
+      initMultiSwingStart113c(this, caster, 248, skillLevel)
     }
-    return
+    return runMultiSwingDoStep113c(this, caster, 248, skillLevel).ok
   }
 
   if (skillId === 244) {
-    // #244 Volcano (SrvDoFunc=124 / no cltdofunc, cltprgfunc1=91 via S2C 0xA3): cltmissilea='volcano' (Range=150) + cltmissileb='volcano overlay fire' (Range=150)
-    const vBase = this.spawnMissileByKey('volcano', targetX, targetY, targetX, targetY, {
-      ownerType,
-      ownerId,
-      sourceSkillId: skillId,
-      skillLevel,
-    })
-    vBase.vx = 0
-    vBase.vy = 0
-    const vFire = this.spawnMissileByKey('volcano overlay fire', targetX, targetY, targetX, targetY, {
-      ownerType,
-      ownerId,
-      sourceSkillId: skillId,
-      skillLevel,
-    })
-    vFire.vx = 0
-    vFire.vy = 0
-    return
-  }
-
-  if (skillId === 245) {
-    // #245 Tornado (SrvDoFunc=125 / CltDoFunc=69): wavy piercing vortex (Missiles.txt Range=75, Param1=5, NextDelay=25)
-    const destX = dx === 0 && dy === 0 ? caster.x + 12 : targetX
-    const destY = dx === 0 && dy === 0 ? caster.y : targetY
-    this.spawnMissileByKey('tornado', caster.x, caster.y, destX, destY, {
-      ownerType,
-      ownerId,
-      sourceSkillId: skillId,
-      skillLevel,
-      pierce: true,
-      jitterIndex: 0,
-    })
-    return
+    // #244 Volcano (Skills.txt: cltdofunc=empty, cltprgfunc1=91 via S2C 0xA3 -> 0x6FB794E0):
+    // 'volcano overlay fire' then 'volcano' spawn strictly on S2C 0xA3 (carrying [caster+0x28] into TargetX);
+    // Do spawns 0 missiles so S2C 0x4D + 0xA3 never double-spawn.
+    return true
   }
 
   if (skillId === 249) {
-    // #249 Armageddon (SrvDoFunc=126 / no cltdofunc, cltprgfunc1=92 via S2C 0xA3, state 145): 250 + Fissure*50 frame meteor storm around caster
+    // #249 Armageddon (Skills.txt: cltdofunc=empty, cltprgfunc1=92 via S2C 0xA3, aurastate=145):
+    // Meteors spawn strictly from S2C 0xA3 -> CltDo[92] (0x6FB795F0); Do spawns 0 missiles.
     caster.states.add(145)
     if (caster.unitType === 'player' && (caster.id === this.selfId || this.selfId === 0)) {
       this._self.states.add(145)
     }
     const syn234 = Math.max(0, caster.stats.get(234) ?? 0)
-    caster.armageddonSkillLevel = skillLevel
+    caster.armageddonSkillLevel = Math.max(1, skillLevel)
     ;(caster as any).armageddonSkillId = 249
     caster.armageddonUntilTick = this.frameCount + 250 + syn234 * 50
-    const clampedDx = dx === 0 && dy === 0 ? 2 : Math.max(-8, Math.min(8, dx))
-    const clampedDy = dx === 0 && dy === 0 ? 2 : Math.max(-8, Math.min(8, dy))
-    const dropX = caster.x + clampedDx
-    const dropY = caster.y + clampedDy
-    const skyOffset = 6.5
-    const skyX = dropX - skyOffset
-    const skyY = dropY - skyOffset
-    // Missiles.txt armageddonrock (#578, Range=25, cltcalc1=25, cltcalc2=25, pCltHitFunc=55, SkillCltDoFunc[92] @ 0x6FB795F0):
-    // 3D diagonal sky-fall trajectory from (dropX - skyOffset, dropY - skyOffset) to (dropX, dropY) over 25 ticks.
-    const rock = this.spawnMissileByKey('armageddonrock', skyX, skyY, dropX, dropY, {
-      ownerType,
-      ownerId,
-      sourceSkillId: skillId,
-      skillLevel,
-      altitude: 625,
-      verticalDescentPerTick: 25,
-    })
-    rock.vx = skyOffset / 25
-    rock.vy = skyOffset / 25
-    rock.alwaysExplode = true
-    const tail = this.spawnMissileByKey('armageddontail', skyX, skyY, dropX, dropY, {
-      ownerType,
-      ownerId,
-      sourceSkillId: skillId,
-      skillLevel,
-      altitude: 625,
-      verticalDescentPerTick: 25,
-    })
-    tail.vx = skyOffset / 25
-    tail.vy = skyOffset / 25
-    return
+    return true
   }
 
   if (skillId === 349) {
-    // 1.13c Skills.txt #349 Diablogeddon (SrvDoFunc=124 @ 0x6FC97300, CltPrgFunc1=92 @ 0x6FB795F0, aurastate='armageddon' #145, Issue #1197):
-    // auralencalc = ln12 (Param1=1000, Param2=50 => 1000 + (slvl - 1) * 50 frames), aurarangecalc = par3 = 8, Param4 = 8 frame cadence.
-    // Spawns cltmissileb = 'diablogeddonrock' (#671, Range=25, pCltHitFunc=55 -> 'diablogeddonexplosion' #673 + 'diablogeddonfire' #674)
-    // and cltmissilea = 'diablogeddontail' (#672, Range=25) with cltcalc1=25, cltcalc2=25 (altitude=625, descent=25).
+    // #349 Diablogeddon (Skills.txt: cltdofunc=empty, cltprgfunc1=92 via S2C 0xA3, aurastate=145):
+    // Meteors spawn strictly from S2C 0xA3 -> CltDo[92] (0x6FB795F0); Do spawns 0 missiles.
     const slvl = Math.max(1, skillLevel)
     caster.states.add(145)
     if (caster.unitType === 'player' && (caster.id === this.selfId || this.selfId === 0)) {
@@ -4770,78 +7190,20 @@ export function spawnMissilesForSkillImpl(
     caster.armageddonSkillLevel = slvl
     ;(caster as any).armageddonSkillId = 349
     caster.armageddonUntilTick = this.frameCount + 1000 + (slvl - 1) * 50
-    const dropX = dx === 0 && dy === 0 ? caster.x + 2 : targetX
-    const dropY = dy === 0 && dx === 0 ? caster.y + 1 : targetY
-    const rock = this.spawnMissileByKey('diablogeddonrock', dropX, dropY, dropX, dropY, {
-      ownerType,
-      ownerId,
-      sourceSkillId: 349,
-      skillLevel: slvl,
-      altitude: 625,
-      verticalDescentPerTick: 25,
-    })
-    rock.vx = 0
-    rock.vy = 0
-    rock.alwaysExplode = true
-    const tail = this.spawnMissileByKey('diablogeddontail', dropX, dropY, dropX, dropY, {
-      ownerType,
-      ownerId,
-      sourceSkillId: 349,
-      skillLevel: slvl,
-      altitude: 625,
-      verticalDescentPerTick: 25,
-    })
-    tail.vx = 0
-    tail.vy = 0
-    return
+    return true
   }
 
   if (skillId === 250) {
-    // #250 Hurricane (SrvDoFunc=126 / no cltdofunc, state 144, SkillCltDoFunc[90] @ 0x6FB79BE0):
-    // 250 + CycloneArmor*50 frame cold vortex around caster within aurarangecalc = 9 subtiles.
+    // #250 Hurricane (Skills.txt: cltdofunc=empty, aurastate=144 -> States.txt cltactivefunc=90 @ 0x6FB79BE0):
+    // Orbiting swoosh/rock/tree debris spawns strictly per-tick via CltDo[90] in skill-active-states-113c.ts; Do spawns 0 missiles.
     caster.states.add(144)
     if (caster.unitType === 'player' && (caster.id === this.selfId || this.selfId === 0)) {
       this._self.states.add(144)
     }
     const syn235 = Math.max(0, caster.stats.get(235) ?? 0)
-    caster.hurricaneSkillLevel = skillLevel
+    caster.hurricaneSkillLevel = Math.max(1, skillLevel)
     caster.hurricaneUntilTick = this.frameCount + 250 + syn235 * 50
-    const orbitSpecs: ReadonlyArray<{ key: string; radius: number }> = [
-      { key: 'hurricaneswoosh', radius: 2.5 },
-      { key: 'hurricanerock', radius: 3.5 },
-      { key: 'hurricaneswoosh', radius: 4.5 },
-      { key: 'hurricanetree', radius: 5.5 },
-      { key: 'hurricaneswoosh', radius: 6.5 },
-      { key: 'hurricanecart', radius: 7.2 },
-      { key: 'hurricanesack', radius: 8.0 },
-      { key: 'hurricaneswoosh', radius: 8.5 },
-      { key: 'hurricanevase', radius: 9.0 },
-    ]
-    for (let i = 0; i < orbitSpecs.length; i++) {
-      const spec = orbitSpecs[i]!
-      const angle = (i * 2 * Math.PI) / orbitSpecs.length
-      const radius = spec.radius
-      const sx = caster.x + Math.cos(angle) * radius
-      const sy = caster.y + Math.sin(angle) * radius
-      const cx = Math.floor(caster.x)
-      const cy = Math.floor(caster.y)
-      const tx = Math.floor(sx) + (Math.floor(sy) - cy)
-      const ty = Math.floor(sy) - (Math.floor(sx) - cx)
-      const debris = this.spawnMissileByKey(spec.key, sx, sy, tx, ty, {
-        ownerType,
-        ownerId,
-        sourceSkillId: skillId,
-        skillLevel,
-        pierce: true,
-        originX: cx,
-        originY: cy,
-        spiralAngle: angle,
-        spiralRadius: radius,
-      })
-      debris.cltCountdown = cx
-      debris.cltCountdownY = cy
-    }
-    return
+    return true
   }
 
   // 10. Druid Summons:
@@ -4903,27 +7265,80 @@ export function spawnMissilesForSkillImpl(
     return
   }
 
-  if (skillId === 256) {
-    // 1.13c Skills.txt #256 'Shock Field' (Shock Web): srvdofunc=42, cltdofunc=5 -> `0x6FB69A80` (flags=0x521, height=30),
-    // srvmissilea=cltmissilea='shock field in air' (#388, Range=50, AlwaysExplode=1, pCltHitFunc=44 -> 'shock field on ground' #389).
-    // prgcalc1 = par1 + slvl/par2 + skill('Fire Trauma'.blvl)/par3 = 6 + floor(slvl/4) + floor(fireBlastBlvl/3).
-    // Scatter radius = floor(N / 4) + 1 sub-tiles around (targetX, targetY).
-    const fireBlastBlvl = Math.max(
-      0,
-      caster.stats.get(251) ??
-        (caster.unitType === 'player' && (caster.id === this.selfId || this.selfId === 0)
-          ? (this._self.skillEntries?.get(251)?.baseLevel ?? this._self.skills.get(251) ?? 0)
-          : 0),
+  if (skillId === 255) {
+    // #255 Dragon Talon (SkillCltDoFunc[4] 0x6FAF0670): decrements nParam1 and resets dwFrame=0 while rem>0.
+    if (!caster.castState || caster.castState.skillId !== 255) {
+      const nowMs = this._clockMs ?? Date.now()
+      caster.castState = {
+        skillId: 255,
+        targetX,
+        targetY,
+        mode: caster.unitType === 'player' ? 14 : 4,
+        startedAtMs: nowMs,
+        untilMs: nowMs + 480,
+        frames: 12,
+        stepSpeed256: caster.animStepSpeed256 ?? 256,
+        missileSpawned: true,
+      }
+      initMultiSwingStart113c(this, caster, 255, skillLevel)
+    }
+    return runMultiSwingDoStep113c(this, caster, 255, skillLevel).ok
+  }
+
+  if (skillId === 270) {
+    // #270 Dragon Tail (SkillCltDoFunc[7] 0x6FAF0910):
+    // Executes on Do action frame; strictly requires explicit target unit (#10392, returns false if NULL),
+    // checks 0x6FB51540 (x!=0 && y!=0 && distSq<=10000), spawns stationary 'dragontail missile' (#533)
+    // at live target coords with skillLevel, and sets caster.flags |= 0x40.
+    const explicitTarget = resolveExplicitTargetUnit0x6FB55F70(this, caster)
+    if (!explicitTarget || isUnitDead0x6FB55440(explicitTarget)) {
+      return false
+    }
+    if (!checkStationarySpawnRange0x6FB51540(caster, explicitTarget.x, explicitTarget.y)) {
+      return false
+    }
+    const m = this.spawnMissileByKey(
+      'dragontail missile',
+      explicitTarget.x,
+      explicitTarget.y,
+      explicitTarget.x,
+      explicitTarget.y,
+      {
+        ownerType,
+        ownerId,
+        sourceSkillId: skillId,
+        skillLevel: Math.max(1, skillLevel),
+      },
     )
+    m.vx = 0
+    m.vy = 0
+    caster.flags = (caster.flags | 0x40) >>> 0
+    return true
+  }
+
+  if (skillId === 256) {
+    // 1.13c Skills.txt #256 'Shock Field' (SkillCltDoFunc[5] 0x6FAF1890 -> 0x6FB527B0 -> 0x6FB69A80):
+    // prgcalc1 = 6 + floor(slvl/4) + floor(skill('Fire Trauma'.blvl)/3) (never reads ItemStatCost stat 251!).
+    // Seeds caster.seed from targetX, span = 2*radius ([-r, r-1]), skips distSq(caster, (tx,ty)) < 4,
+    // and lobs 'shock field in air' (#388) with flags=0x521.
+    const fireBlastBlvl = resolveOwnerBaseSkillLevel113c(this, caster, 251)
     const slvl = Math.max(1, skillLevel)
     const spikeCount = 6 + Math.floor(slvl / 4) + Math.floor(fireBlastBlvl / 3)
     const radius = Math.floor(spikeCount / 4) + 1
-    const span = 2 * radius + 1
+    const span = 2 * radius
+    SEED_InitLowSeed(caster.seed, Math.floor(targetX) >>> 0)
+    const baseTx = Math.floor(targetX)
+    const baseTy = Math.floor(targetY)
+    const cx = Math.floor(caster.x)
+    const cy = Math.floor(caster.y)
     for (let i = 0; i < spikeCount; i++) {
-      const offX = (SEED_RollRandomNumber(caster.seed) % span) - radius
-      const offY = (SEED_RollRandomNumber(caster.seed) % span) - radius
-      const tx = targetX + offX
-      const ty = targetY + offY
+      const offX = SEED_RollLimitedRandomNumber(caster.seed, span) - radius
+      const offY = SEED_RollLimitedRandomNumber(caster.seed, span) - radius
+      const tx = baseTx + offX
+      const ty = baseTy + offY
+      const ddx = tx - cx
+      const ddy = ty - cy
+      if (ddx * ddx + ddy * ddy < 4) continue
       const m = this.spawnMissileByKey('shock field in air', caster.x, caster.y, tx, ty, {
         ownerType,
         ownerId,
@@ -4935,57 +7350,49 @@ export function spawnMissilesForSkillImpl(
       })
       m.alwaysExplode = true
     }
-    return
+    return true
   }
 
   if (skillId === 257) {
     // 1.13c Skills.txt #257 'Blade Sentinel': srvdofunc=44, srvmissilea='blade creeper' (#392), summon='bladecreeper' (hcIdx=413).
     // CltDoFunc and cltmissilea..c are empty — client spawns 0 client-predicted missiles on cast.
-    return
+    return true
   }
 
   if (skillId === 266) {
-    // 1.13c Skills.txt #266 ('Blade Fury'): srvdofunc=48, srvmissilea='bladefragment1' (#506),
-    // cltdofunc=6 (0x6FAF13A0), cltmissilea='bladefragment2' (#508, Vel=22, Range=33, CelFile=Expansion\bladefury_B).
-    const tx = dx === 0 && dy === 0 ? startX + Math.cos(baseAngle) * 20 : targetX
-    const ty = dx === 0 && dy === 0 ? startY + Math.sin(baseAngle) * 20 : targetY
-    this.spawnMissileByKey('bladefragment2', startX, startY, tx, ty, {
-      ownerType,
-      ownerId,
-      sourceSkillId: skillId,
-      skillLevel,
-    })
-    return
+    // 1.13c Skills.txt #266 ('Blade Fury', SkillCltDoFunc[6] 0x6FAF13A0):
+    // Clears UNITFLAG_SKILLEND (0x40), checks nParam1 cooldown (<=0 spawns 'bladefragment2' at Z=15 px and
+    // resets nParam1=5; else decrements nParam1 without spawning), and rewinds frame to seqinput-1=11
+    // (dwFrameRemain=0x800) while STATE_INFERNO (12) is active.
+    return stepBladeFuryDo0x6FAF13A0(this, caster, targetX, targetY, skillLevel)
   }
 
   if (skillId === 277) {
-    // 1.13c Skills.txt #277 ('Blade Shield'): srvmissilea='blade shield attachment' (#553, pCltDoFunc=57),
-    // aurastate='bladeshield' (#158, overlay1='bladeshield'), perdelay=25, aurarangecalc=6.
+    // 1.13c Skills.txt #277 ('Blade Shield'): cltmissilea is empty (srvmissilea = #553 server-side),
+    // aurastate='bladeshield' (#158, overlay1='bladeshield', no setfunc/remfunc).
     caster.states.add(158)
     if (caster.unitType === 'player' && (caster.id === this.selfId || this.selfId === 0)) {
       this._self.states.add(158)
     }
     this.attachUnitOverlay(caster, 'bladeshield', true)
-    ensureBladeShieldAttachment113c(this, caster, skillLevel)
-    return
+    return true
   }
 
   if (skillId === 253) {
-    // Psychic Hammer: the caster's 'psychic_hammer_curse' comes from Skills.txt
-    // castoverlay via the generic cast path; only the target hits attach here.
-    for (const m of this._monsters.values()) {
-      if (!m.dead && Math.hypot(m.x - targetX, m.y - targetY) <= 4) {
-        this.attachUnitOverlay(m, 'psychic_hammer_hit', false)
-      }
+    // #253 Psychic Hammer (SkillCltDoFunc[3] 0x6FAF0A40):
+    // Calls CltSt5 (0x6FAF09B0); returns false on failure (suppressing Do tail 'psychic_hammer_hit' and tgtsound),
+    // else sets caster.flags |= 0x40 and returns true. Never spawns missiles or attaches AoE overlays!
+    if (!cltStSucceeds113c(this, caster, 253)) {
+      return false
     }
-    return
+    caster.flags = (caster.flags | 0x40) >>> 0
+    return true
   }
 
   if (skillId === 273) {
-    // Mind Blast (1.13c Skills.txt #273: cltdofunc = 8 @ 0x6FAF1290, cltmissilea = 'mindblast center' #576,
-    // cltmissileb = 'mindblast hit' #551, aurarangecalc = par7 = 4 sub-tiles, tgtoverlay = 'fist_will_cast').
-    // Spawns 'mindblast center' (CltDoFunc 17 -> 'mindblast hit' waves on elapsed 0/3/6/9) and attaches
-    // 'fist_will_cast' + 'stun' to hit monsters (States.txt id 21 = stunned).
+    // Mind Blast (1.13c SkillCltDoFunc[8] 0x6FAF1290):
+    // Spawns stationary 'mindblast center' (#576) with submissile 'mindblast hit' (#551) and radius 4.
+    // Never iterates monsters, never attaches AoE overlays, and never sets state 21 (stun) locally!
     const center = this.spawnMissileByKey('mindblast center', targetX, targetY, targetX, targetY, {
       ownerType,
       ownerId,
@@ -4995,27 +7402,13 @@ export function spawnMissilesForSkillImpl(
     })
     center.curseSubMissileKey = 'mindblast hit'
     center.curseVisualRadius = MINDBLAST_VISUAL_RADIUS_113C
-    tickCurseCenter113c(this.spawnMissileByKey.bind(this), center, 0)
+    const hasRoomAt =
+      this._revealedRooms.size > 0
+        ? (rx: number, ry: number) => this.resolveAreaFromRevealedRooms(rx, ry) > 0
+        : undefined
+    tickCurseCenter113c(this.spawnMissileByKey.bind(this), center, 0, hasRoomAt)
     ;(center as any).curseCenterWave0Spawned = true
-    for (const m of this._monsters.values()) {
-      if (!m.dead && Math.hypot(m.x - targetX, m.y - targetY) <= MINDBLAST_VISUAL_RADIUS_113C) {
-        this.attachUnitOverlay(m, 'fist_will_cast', false)
-        this.attachUnitOverlay(m, 'stun', false)
-        const isBossOrUnique = Boolean(
-          (m as any).isBoss ||
-            (m as any).isUnique ||
-            (m as any).isSuperUnique ||
-            (m as any).isChampion ||
-            (m as any).rank === 'boss' ||
-            (m as any).rank === 'unique' ||
-            (m as any).rank === 'champion',
-        )
-        if (!isBossOrUnique) {
-          m.states.add(21) // States.txt id 21 = stunned (id 53 = conversion)
-        }
-      }
-    }
-    return
+    return true
   }
 
   // Trap Sentries: 261, 262, 271, 272, 276
@@ -5132,12 +7525,39 @@ export function spawnMissilesForSkillImpl(
   }
 
   if (skillId === 172) {
-    // 1.13c Skills.txt #172 'GargoyleTrap' (SrvDoFunc=93 @ 0x6FC48A20, CltDoFunc=51 @ 0x6FB085C0, Issue #1195):
-    // Spawns cltmissilea = 'shafire3' (#24, Vel=12, Range=40, Pierce=1, ExplosionMissile='shamanexp' #18).
+    // 1.13c Skills.txt #172 'GargoyleTrap' (CltDoFunc=51 @ 0x6FB085C0):
+    // 1) Confirmed target unit gate (0x6FB55F70, returns false if NULL).
+    // 2) Minor-axis +/-4 subtile clamp on target delta.
+    // 3) Spawn origin offset (cx + trunc(dx/6) - 1, cy + trunc(dy/6) - 1).
+    // 4) 4-way turret facing snap via 0x6FB85C90 -> {0x31, 0x1f, 0x11, 0x00}.
+    const confirmedTarget = resolveExplicitTargetUnit0x6FB55F70(this, caster)
+    if (!confirmedTarget) {
+      return false
+    }
     const slvl = Math.max(1, skillLevel)
-    const tx = dx === 0 && dy === 0 ? startX + Math.cos(baseAngle) * 10 : targetX
-    const ty = dx === 0 && dy === 0 ? startY + Math.sin(baseAngle) * 10 : targetY
-    const m = this.spawnMissileByKey('shafire3', startX, startY, tx, ty, {
+    const cx = Math.floor(startX)
+    const cy = Math.floor(startY)
+    let gdx = Math.floor(confirmedTarget.x) - cx
+    let gdy = Math.floor(confirmedTarget.y) - cy
+    if (Math.abs(gdx) >= Math.abs(gdy)) {
+      gdy = Math.max(-4, Math.min(4, gdy))
+    } else {
+      gdx = Math.max(-4, Math.min(4, gdx))
+    }
+    const sx = cx + Math.trunc(gdx / 6) - 1
+    const sy = cy + Math.trunc(gdy / 6) - 1
+    const rawDir64 = dir64FromPoints(cx, cy, cx + gdx, cy + gdy, caster.direction ?? 0) & 63
+    const bucket =
+      rawDir64 <= 8 || rawDir64 >= 57
+        ? 0
+        : rawDir64 <= 24
+          ? 1
+          : rawDir64 <= 40
+            ? 2
+            : 3
+    const GARGOYLE_DIRS_0x6FB85C8C = [0x31, 0x1f, 0x11, 0x00] as const
+    caster.setDirection(GARGOYLE_DIRS_0x6FB85C8C[bucket]!)
+    const m = this.spawnMissileByKey('shafire3', sx, sy, sx + gdx, sy + gdy, {
       ownerType,
       ownerId,
       sourceSkillId: 172,
@@ -5145,44 +7565,50 @@ export function spawnMissilesForSkillImpl(
       pierce: true,
     })
     m.explosionMissile = 'shamanexp'
-    return
+    return true
   }
 
   if (skillId === 196) {
     // 1.13c Skills.txt #196 'FingerMageSpider' (SrvDoFunc=107, CltDoFunc=57 @ 0x6FB08070, Issue #1193):
-    // Spawns cltmissilea = 'fingermagespider' (#177, Vel=6, Range=80, pCltDoFunc=15 @ 0x6FB68BC0,
-    // pCltHitFunc=10 -> ProgOverlay='fingermagespiderexplode', CltSubMissile1='fingermagespider',
-    // CltParam1=3 trail cadence, CltParam2=20 trail life, CltParam3=5 repath cadence, CltParam4=20 homing dist).
-    const slvl = Math.max(1, skillLevel)
-    const tx = dx === 0 && dy === 0 ? startX + Math.cos(baseAngle) * 10 : targetX
-    const ty = dx === 0 && dy === 0 ? startY + Math.sin(baseAngle) * 10 : targetY
-    const m = this.spawnMissileByKey('fingermagespider', startX, startY, tx, ty, {
+    // 1) Sets caster dwFlags |= 0x40 (UNITFLAG_SKSRVDOFUNC, 0x6FB080EB).
+    // 2) Evaluates calc1 = 'lvl-1' into [params+0x34] (subLoopCount; unused for range since dwFlags=0x3 lacks 0x8 & SubLoop=0).
+    // 3) Checks confirmed target via 0x6FB55F70 (0x6FB08148): when non-NULL turns caster toward it via
+    //    D2Common.#10739 (bInstant=0, 0x6FB08169) and aims at target's (x, y); else aims at raw path target
+    //    (#10983/#10764, 0x6FB0818D) without turning caster. params.pTarget stays NULL (no synthetic homingTarget on spawn;
+    //    MissCltDo[15] 0x6FB68C64 resolves owner's 0x6FB55F70 target at repath ticks).
+    // 4) Stores slvl into missile TargetX via D2Common.#10637 (0x6FB081D0 -> m.cltCountdown).
+    setUnitSkSrvDoFuncFlag0x40_113c(this, caster)
+    const slvl = Math.max(0, Math.trunc(skillLevel))
+    const ix = Math.floor(startX)
+    const iy = Math.floor(startY)
+    const target = resolveExplicitTargetUnit0x6FB55F70(this, caster)
+    let rawAimX: number
+    let rawAimY: number
+    if (target !== undefined) {
+      rawAimX = Math.floor(target.x)
+      rawAimY = Math.floor(target.y)
+      faceUnitToward0x6FD852F0(this, caster, rawAimX, rawAimY)
+    } else {
+      rawAimX = Math.floor(pathTargetX)
+      rawAimY = Math.floor(pathTargetY)
+    }
+    const aim =
+      rawAimX === ix && rawAimY === iy
+        ? facingFallbackCoordinates0x6FB50B30(caster)
+        : { x: rawAimX, y: rawAimY }
+    const m = this.spawnMissileByKey('fingermagespider', ix, iy, aim.x, aim.y, {
       ownerType,
       ownerId,
       sourceSkillId: 196,
       skillLevel: slvl,
+      missileCreateFlags: 0x3,
+      subLoopCount: slvl - 1,
     })
-    ;(m as any).spiderTrailActive = true
-    if (caster.targetUnit !== undefined) {
-      m.homingTarget = caster.targetUnit
-    } else if (ownerType === 'monster' && !this._self.dead) {
-      m.homingTarget = { unitType: 'player', id: this.selfId || this._self.id }
-    } else if (ownerType === 'player') {
-      let bestMonster: ClientUnit | undefined
-      let bestDist = 20
-      for (const mon of this._monsters.values()) {
-        if (this.isFriendlyOrNonHostileMonster(mon)) continue
-        const d = Math.hypot(mon.x - tx, mon.y - ty)
-        if (d <= bestDist) {
-          bestDist = d
-          bestMonster = mon
-        }
-      }
-      if (bestMonster) {
-        m.homingTarget = { unitType: 'monster', id: bestMonster.id }
-      }
+    if (!m.aborted) {
+      ;(m as any).spiderTrailActive = true
+      m.cltCountdown = slvl
     }
-    return
+    return true
   }
 
   if (skillId === 197) {
@@ -5212,42 +7638,47 @@ export function spawnMissilesForSkillImpl(
   }
 
   if (skillId === 283) {
-    // 1.13c Skills.txt #283 'Imp Fireball' (CltDoFunc=72 @ 0x6FB75D20, cltmissilea='impfireball' #404, cltcalc1=40, Issue #1187):
-    // Spawns 'impfireball' (#404, Vel=18, Range=50, AlwaysExplode=1, ExplosionMissile='impfireballexplode' #405)
-    // with initial altitude = cltcalc1 = 40 and verticalDescentPerTick = 40 / remainingFrames.
+    // 1.13c Skills.txt #283 'Imp Fireball' (CltDoFunc=72 @ 0x6FB75D20 -> 0x6FB699D0):
+    // 1) Sets caster.flags |= 0x40 (0x6FB75DA0).
+    // 2) Spawns 'impfireball' with params.dwFlags = 0x420 (lobClampRange: true -> distance-clamped Range).
+    // 3) Reads cltcalc2 (+0x118 = 0) + caster's mounted altitude (0x6FB77EC0), computes integer
+    //    velZ = trunc(-posZ / remRange) (fallback -trunc(posZ / 2)), and executes initial 1-tick Z step (0x6FB77FB0).
+    caster.flags = (caster.flags | 0x40) >>> 0
+    if (pathTargetX === 0 && pathTargetY === 0) {
+      return false
+    }
     const tx = dx === 0 && dy === 0 ? startX + Math.cos(baseAngle) * 10 : targetX
     const ty = dx === 0 && dy === 0 ? startY + Math.sin(baseAngle) * 10 : targetY
+    const posZ = Math.trunc(caster.altitude ?? 0) // cltcalc2 (= 0) + casterZ
     const m = this.spawnMissileByKey('impfireball', startX, startY, tx, ty, {
       ownerType,
       ownerId,
       sourceSkillId: 283,
       skillLevel: Math.max(1, skillLevel),
-      altitude: 40,
+      altitude: posZ,
+      lobClampRange: true,
     })
-    const speed = Math.hypot(m.vx, m.vy)
-    const dist = Math.hypot(tx - startX, ty - startY)
-    const travelFrames =
-      speed > 1e-5 && dist > 1e-5
-        ? Math.max(1, Math.min(m.maxTicks || 50, Math.round(dist / speed)))
-        : Math.max(1, m.maxTicks || 50)
-    m.verticalDescentPerTick = 40 / travelFrames
+    const remRange = m.maxTicks
+    const velZ = remRange > 0 ? Math.trunc(-posZ / remRange) : -Math.trunc(posZ / 2)
+    m.verticalDescentPerTick = velZ === 0 ? 0 : -velZ
+    m.altitude = posZ + velZ
     m.alwaysExplode = true
     m.explosionMissile = 'impfireballexplode'
-    return
+    return true
   }
 
   const cltDo73 = CLT_DO73_74_TELEPORT_113C[skillId]
   if (cltDo73 !== undefined) {
-    // 1.13c SkillCltStFunc[48] (0x6FB74550) + SkillCltDoFunc[73] (0x6FB744D0) / SkillCltDoFunc[74] (0x6FB75050):
-    // #292 Teleport 2, #329 Baal Teleport, #330 Imp Teleport, #331 Baal Clone Teleport (Issues #1190, #1191).
-    // Spawns cltmissilea at origin (startX, startY) if present and not already spawned on cast start,
-    // and spawns cltmissileb at destination (targetX, targetY) if present.
-    const slvl = Math.max(1, skillLevel)
+    // 1.13c SkillCltStFunc[48] (0x6FB74550) spawns cltmissilea at caster origin on cast start (slvl);
+    // keep the !cltSt48Spawned guard for standalone spawnMissilesForSkill callers (matching CltSt[32]).
+    const slvl = Math.max(0, Math.trunc(skillLevel))
+    const ix = Math.floor(startX)
+    const iy = Math.floor(startY)
     if (
       cltDo73.cltMissileA !== undefined &&
       !(caster.castState?.skillId === skillId && (caster.castState as any).cltSt48Spawned)
     ) {
-      const originM = this.spawnMissileByKey(cltDo73.cltMissileA, startX, startY, startX, startY, {
+      const originM = this.spawnMissileByKey(cltDo73.cltMissileA, ix, iy, ix, iy, {
         ownerType,
         ownerId,
         sourceSkillId: skillId,
@@ -5256,55 +7687,85 @@ export function spawnMissilesForSkillImpl(
       originM.vx = 0
       originM.vy = 0
     }
+    if (skillId === 330) {
+      // 1.13c SkillCltDoFunc[74] (0x6FB75050, #330 Imp Teleport, cltmissileb='imp teleport' #451):
+      // 1) Spawns cltmissileb via 0x6FB51540 (0x6FB51340 + tx!=0 && ty!=0 && distSq<=10000) with skillLevel=1 (0x6FB7508F).
+      // 2) If confirmed target unit (0x6FB55F70) exists, initializes 3D trajectory (0x6FB77B00), queries its
+      //    component 0x0e (S7) mount offset via 0x6FB1A6B0, and calls 0x6FB77E30(m, offX, 0, -offY).
+      const aim = resolveSkillTargetCoordinates0x6FB51340(this, caster, pathTargetX, pathTargetY)
+      if (!checkStationarySpawnRange0x6FB51540(caster, aim.x, aim.y)) {
+        return false
+      }
+      const tx = Math.floor(aim.x)
+      const ty = Math.floor(aim.y)
+      const destM = this.spawnMissileByKey('imp teleport', tx, ty, tx, ty, {
+        ownerType,
+        ownerId,
+        sourceSkillId: 330,
+        skillLevel: 1,
+      })
+      if (destM.aborted) return false
+      destM.vx = 0
+      destM.vy = 0
+      const target = resolveExplicitTargetUnit0x6FB55F70(this, caster)
+      if (target !== undefined && target.unitType === 'monster') {
+        const npcUnit = this.npcMotion?.getUnit(target.id)
+        const targetFrame = npcUnit ? npcUnit.wFrame >> 8 : Math.floor(target.frame ?? 0)
+        const mount = getMonsterMountOffsetS70x6FB1A6B0(
+          target.classId,
+          target.mode ?? 1,
+          target.direction ?? 0,
+          targetFrame,
+        )
+        if (mount !== undefined) {
+          const offX = mount.x | 0
+          const offZ = -(mount.y | 0)
+          const traj = createZeroTraj3d113c()
+          setTraj3dPosition113c(traj, offX, 0, offZ)
+          destM.traj3d = traj
+          destM.altitude = offZ
+        }
+      }
+      return true
+    }
+    // 1.13c SkillCltDoFunc[73] (0x6FB744D0, #292 Teleport 2 / #329 Baal Teleport / #331 Baal Clone Teleport):
+    // Spawns cltmissileb ('baalteleport' #613) at CASTER's current (x, y) (0x6FB74516..25) with skillLevel=1 (0x6FB74513).
     if (cltDo73.cltMissileB !== undefined) {
-      const destM = this.spawnMissileByKey(cltDo73.cltMissileB, targetX, targetY, targetX, targetY, {
+      const destM = this.spawnMissileByKey(cltDo73.cltMissileB, ix, iy, ix, iy, {
         ownerType,
         ownerId,
         sourceSkillId: skillId,
-        skillLevel: slvl,
+        skillLevel: 1,
       })
+      if (destM.aborted) return false
       destM.vx = 0
       destM.vy = 0
+      return true
     }
-    return
+    return true
   }
 
   if (skillId === 308) {
-    // 1.13c Skills.txt #308 DeathMaul (SrvDoFunc=136 @ 0x6FC2C400, CltDoFunc=76 @ 0x6FB74CE0, Issue #1183):
-    // cltmissilea = 'death mauler' (#502, Range=60, AnimLen=8, AlwaysExplode=1),
-    // cltmissileb = 'death mauler trail' (#503, Param1=6 spacing, Param2=4 drawDelay, Range=36, AnimLen=31, pCltHitFunc=44 -> 'death mauler trail fade' #504).
-    // Steps along the line from (startX, startY) to (targetX, targetY) every spacing=6 subtiles (minimum 1 trail segment),
-    // accumulating drawDelay=4 frames per segment so both trail and terminal 'death mauler' lifetime scale with distance.
+    // 1.13c Skills.txt #308 DeathMaul (CltDoFunc=76 @ 0x6FB74CE0):
+    // - When dist <= spacing (6): spawns 0 trails (no fabricated midpoint trail).
+    // - For stepDist = spacing; stepDist < dist; stepDist += spacing: spawns 'death mauler trail' (#503, Range=36)
+    //   copying caster direction, with UNITFLAGEX_NODRAW (clientNoDraw=true), maxTicks = origRange + i*4,
+    //   and ActivateFrame = origRange - i*4 (cltActivateTicks = 2*i*4).
+    // - Terminal 'death mauler' (#502, Range=60) gated by 0x6FB51540 (distSq <= 10000), with calc1=96 -> animSpeed=6,
+    //   clientNoDraw=true, maxTicks = origRange + stepCount*4, ActivateFrame = origRange - stepCount*4.
     const rawDist = Math.hypot(dx, dy)
-    const dist = Math.max(1, Math.floor(rawDist))
-    const dir64 =
-      rawDist > 1e-5
-        ? dir64FromPoints(startX, startY, targetX, targetY, caster.direction ?? 0)
-        : (caster.direction ?? 0) & 63
+    // 0x6FB74D61: D2Common.#10080 integer octagonal distance governs trail count (stepDist = 6, 12, ... < dist).
+    const dist = d2OctagonalDistance0x6FDCF5E0(startX, startY, targetX, targetY)
     const trailRow = CANONICAL_113C_MISSILES['death mauler trail']
     const spacing = Math.max(1, trailRow?.param1 ?? 6)
-    const drawDelay = Math.max(1, trailRow?.param2 ?? 4)
-    const srvFrames =
-      dist < 10 ? Math.floor((dist * 8) / 6) + 4 : Math.floor((dist * 8) / 3)
+    const frameStep = Math.max(1, trailRow?.param2 ?? 4)
+    const trailOrigRange = getMissileTxtData('death mauler trail').range || 36
+    const maulerOrigRange = getMissileTxtData('death mauler').range || 60
+    const casterDir = (caster.direction ?? 0) & 63
     let stepCount = 0
-    let delayAcc = 0
-    if (dist <= spacing) {
-      const mx = startX + (targetX - startX) * 0.5
-      const my = startY + (targetY - startY) * 0.5
-      const trail = this.spawnMissileByKey('death mauler trail', mx, my, targetX, targetY, {
-        ownerType,
-        ownerId,
-        sourceSkillId: skillId,
-        skillLevel,
-        direction: dir64,
-        maxTicks: 31 + srvFrames,
-      })
-      trail.vx = 0
-      trail.vy = 0
-      stepCount = 1
-      delayAcc = drawDelay
-    } else {
+    if (dist > spacing && rawDist > 1e-5) {
       for (let stepDist = spacing; stepDist < dist; stepDist += spacing) {
+        const delayAcc = stepCount * frameStep
         const frac = stepDist / rawDist
         const sx = startX + dx * frac
         const sy = startY + dy * frac
@@ -5313,152 +7774,109 @@ export function spawnMissilesForSkillImpl(
           ownerId,
           sourceSkillId: skillId,
           skillLevel,
-          direction: dir64,
-          maxTicks: 31 + delayAcc + srvFrames,
+          direction: casterDir,
+          maxTicks: trailOrigRange + delayAcc,
+          activateOverride: 2 * delayAcc,
         })
         trail.vx = 0
         trail.vy = 0
+        trail.clientNoDraw = true
+        ;(trail as any).activateFrame = Math.max(0, trailOrigRange - delayAcc)
         stepCount++
-        delayAcc += drawDelay
       }
     }
-    const maulerMaxTicks = srvFrames + stepCount * drawDelay
+    if (!checkStationarySpawnRange0x6FB51540(caster, targetX, targetY)) {
+      return false
+    }
+    const maulerDelay = stepCount * frameStep
     const mauler = this.spawnMissileByKey('death mauler', targetX, targetY, targetX, targetY, {
       ownerType,
       ownerId,
       sourceSkillId: skillId,
       skillLevel,
-      direction: dir64,
-      maxTicks: maulerMaxTicks,
+      direction: casterDir,
+      maxTicks: maulerOrigRange + maulerDelay,
+      activateOverride: 2 * maulerDelay,
     })
     mauler.vx = 0
     mauler.vy = 0
-    return
+    // 0x6FB74F53..0x6FB74F6C: calc1 = 96 -> D2Common.#10441(pMauler, 96) = TS animSpeed 6 (96 / 16).
+    mauler.animSpeed = 6
+    mauler.clientNoDraw = true
+    ;(mauler as any).activateFrame = Math.max(0, maulerOrigRange - maulerDelay)
+    return true
   }
 
   if (skillId === 311) {
-    // 1.13c Skills.txt #311 'mon inferno sentry' (CltStFunc=52 @ 0x6FB74370, CltDoFunc=77 @ 0x6FB75BA0, Issue #1184):
-    // Spawns dual-layer flame 'inferno sentry 1' (#523) and 'inferno sentry 2' (#524) toward target with
-    // Range = calc1 = ln34/2 + skill('Wake of Fire Sentry'.blvl) (Param3=40, Param4=0 => 20 + wofBlvl).
-    const wofBlvl = Math.max(0, caster.stats.get(262) ?? 0)
-    const maxTicks = Math.max(1, 20 + wofBlvl)
-    const tx = dx === 0 && dy === 0 ? startX + Math.cos(baseAngle) * 10 : targetX
-    const ty = dx === 0 && dy === 0 ? startY + Math.sin(baseAngle) * 10 : targetY
-    this.spawnMissileByKey('inferno sentry 1', startX, startY, tx, ty, {
-      ownerType,
-      ownerId,
-      sourceSkillId: 311,
+    // 1.13c Skills.txt #311 'mon inferno sentry' (CltSt[52] 0x6FB74370 + CltDo[77] 0x6FB75BA0):
+    // Channels 1 random flame/tick with Z=-37, trajFlags=0x20, scaled animSpeed, reading Wake of Fire Sentry (#262) blvl.
+    const spawned = spawnCltDo77MonInfernoSentryTick0x6FB75BA0(
+      this,
+      caster,
+      targetX,
+      targetY,
       skillLevel,
-      maxTicks,
-      pierce: true,
-    })
-    this.spawnMissileByKey('inferno sentry 2', startX, startY, tx, ty, {
-      ownerType,
-      ownerId,
-      sourceSkillId: 311,
-      skillLevel,
-      maxTicks,
-      pierce: true,
-    })
-    return
+    )
+    return spawned !== undefined
   }
 
   if (skillId === 312) {
-    // 1.13c Skills.txt #312 'mon death sentry' (CltStFunc=50 @ 0x6FB74A20, CltDoFunc=78 @ 0x6FB74B00, Issue #1185):
-    // Consumes targeted corpse (STATE_CORPSE_NODRAW = 104), attaches castoverlay='death_sentry' on caster,
-    // and spawns cltmissilea='corpseexplosion' (#115) + cltmissileb='deathsentryexplode' (#519) at corpse position.
-    let corpseUnit: ClientUnit | undefined
-    let bestDistSq = 16 // 4 subtiles radius squared
-    for (const m of this._monsters.values()) {
-      if (!m.dead && m.mode !== 0 && m.mode !== 12 && m.lifePct > 0) continue
-      if (
-        m.states.has(99) ||
-        m.states.has(104) ||
-        m.states.has(107) ||
-        m.states.has(118) ||
-        m.states.has(173)
-      ) {
-        continue
-      }
-      const cdx = m.x - targetX
-      const cdy = m.y - targetY
-      const dSq = cdx * cdx + cdy * cdy
-      if (dSq <= bestDistSq) {
-        bestDistSq = dSq
-        corpseUnit = m
-      }
-    }
-    if (corpseUnit) {
-      corpseUnit.states.add(104)
-    }
-    const cx = corpseUnit ? corpseUnit.x : targetX
-    const cy = corpseUnit ? corpseUnit.y : targetY
-    this.attachUnitOverlay(caster, 'death_sentry', false)
+    // 1.13c Skills.txt #312 'mon death sentry' (CltStFunc=50 @ 0x6FB74A20, CltDoFunc=78 @ 0x6FB74B00):
+    // Reads locked (Param1, Param2) (#10980/#10649); returns 0 if either is 0 (0x6FB74B63..74).
+    // Spawns cltmissilea ('corpseexplosion' #115) via 0x6FB5FF10 (returning 0 if NULL), plays Skills.txt
+    // prgsound ([+0x10e] = 2458) bound to the spawned CE missile unit (0x6FB74BA6..BC), then spawns
+    // cltmissileb ('deathsentryexplode' #519). Does NOT scan 4 subtiles, locally set STATE_CORPSE_NODRAW (104),
+    // or re-attach castoverlay='death_sentry' (attached once at cast start).
+    const { param1: cx, param2: cy } = readSkillParams12_113c(caster, 312)
+    if (cx === 0 || cy === 0) return false
     const ce = this.spawnMissileByKey('corpseexplosion', cx, cy, cx, cy, {
       ownerType,
       ownerId,
       sourceSkillId: 312,
-      skillLevel,
+      skillLevel: Math.max(0, Math.trunc(skillLevel)),
     })
-    // CltDo78 0x6FB74BA6: Skills.txt #312 prgsound (necromancer_corpseexp_1) on the cltmissilea it just spawned.
+    if (ce.aborted) return false
+    // CltDo78 0x6FB74BA6: Skills.txt #312 prgsound (necromancer_corpseexp_1) bound to the spawned cltmissilea unit.
     const sentryPrg = getSkillClientRow113c(312)?.prgSound ?? 0
-    if (sentryPrg > 0) this.pushSoundRequest({ soundId: sentryPrg, x: ce.x, y: ce.y })
+    if (sentryPrg > 0) {
+      this.pushSoundRequest({
+        soundId: sentryPrg,
+        unit: { unitType: ce.unitType, id: ce.id, x: ce.x, y: ce.y },
+        x: ce.x,
+        y: ce.y,
+      })
+    }
     ce.vx = 0
     ce.vy = 0
     const dse = this.spawnMissileByKey('deathsentryexplode', cx, cy, cx, cy, {
       ownerType,
       ownerId,
       sourceSkillId: 312,
-      skillLevel,
+      skillLevel: Math.max(0, Math.trunc(skillLevel)),
     })
     dse.vx = 0
     dse.vy = 0
-    return
+    return true
   }
 
   if (skillId === 314) {
-    // 1.13c Skills.txt #314 'fenris rage' (CltStFunc=51 @ 0x6FB74990, CltDoFunc=79 @ 0x6FB742B0, Issue #1198):
-    // Consumes targeted corpse (STATE_CORPSE_NODRAW = 104), sets aurastate='fenris_rage' (state 138 -> overlay1='direwolfcharged'),
-    // and spawns cltmissilea='corpseexplosion' (#115) stationary at corpse position.
-    let corpseUnit: ClientUnit | undefined
-    let bestDistSq = 16
-    for (const m of this._monsters.values()) {
-      if (!m.dead && m.mode !== 0 && m.mode !== 12 && m.lifePct > 0) continue
-      if (
-        m.states.has(99) ||
-        m.states.has(104) ||
-        m.states.has(107) ||
-        m.states.has(118) ||
-        m.states.has(173)
-      ) {
-        continue
-      }
-      const cdx = m.x - targetX
-      const cdy = m.y - targetY
-      const dSq = cdx * cdx + cdy * cdy
-      if (dSq <= bestDistSq) {
-        bestDistSq = dSq
-        corpseUnit = m
-      }
-    }
-    if (corpseUnit) {
-      corpseUnit.states.add(104)
-    }
-    caster.states.add(138)
-    if (caster.unitType === 'player' && (caster.id === this.selfId || this.selfId === 0)) {
-      this._self.states.add(138)
-    }
-    const cx = corpseUnit ? corpseUnit.x : targetX
-    const cy = corpseUnit ? corpseUnit.y : targetY
+    // 1.13c Skills.txt #314 'fenris rage' (CltStFunc=51 @ 0x6FB74990, CltDoFunc=79 @ 0x6FB742B0):
+    // Reads cached corpse (Param1, Param2) (#10980/#10649); returns 0 if either is 0 (0x6FB74309..11).
+    // Updates caster path target via D2Common.#10286(pPath, x, y) (0x6FB74319) and spawns
+    // cltmissilea ('corpseexplosion' #115) via 0x6FB5FF10. Does NOT scan 4 subtiles or locally
+    // mutate STATE_CORPSE_NODRAW (104) or STATE_FENRIS_RAGE (138) (both are server-driven).
+    const { param1: cx, param2: cy } = readSkillParams12_113c(caster, 314)
+    if (cx === 0 || cy === 0) return false
+    setUnitPathTargetPos0x6FD849D0(this, caster, cx, cy)
     const ce = this.spawnMissileByKey('corpseexplosion', cx, cy, cx, cy, {
       ownerType,
       ownerId,
       sourceSkillId: 314,
-      skillLevel: Math.max(1, skillLevel),
+      skillLevel: Math.max(0, Math.trunc(skillLevel)),
     })
     ce.vx = 0
     ce.vy = 0
-    return
+    return true
   }
 
   if (skillId === 301) {
@@ -5474,17 +7892,21 @@ export function spawnMissilesForSkillImpl(
 
   const catapultBallKey = CLT_ST47_CATAPULT_BALL_113C[skillId]
   if (catapultBallKey !== undefined) {
-    // 1.13c SkillCltStFunc[47] (0x6FB752E0 -> D2Common.#10065 0x6FD6A330 -> D2Common.#11087 0x6FD9DB70, Issue #1199):
-    // #287 Catapult Charged Ball ('catapultchargedball' #407), #288 Catapult Spike Ball ('catapult spike ball' #411),
-    // #303 CatapultBlizzard ('catapult cold ball' #416), #304 CatapultPlague ('catapult plague ball' #419),
-    // #305 CatapultMeteor ('catapult meteor ball' #422).
-    // Spawns cltmissilea stationary at target (tx, ty) with Range=25, AlwaysExplode=1, and diagonal 3D trajectory
-    // derived from caster's MonStats chain direction (#10065 -> 0x6FDE4E78).
+    // 1.13c SkillCltStFunc[47] (0x6FB752E0 -> 0x6FB51540 -> D2Common.#10065 0x6FD6A330 -> D2Common.#11087):
+    // Aborts if target fails 0x6FB51540 (distSq <= 10000) or D2Common.#10065 returns (0, 0).
+    // Spawns stationary AT TARGET (tx, ty) with screen-space 3D trajectory scaled by missile Range and cltcalc1 (16).
     const slvl = Math.max(1, skillLevel)
     const tx = dx === 0 && dy === 0 ? startX + Math.cos(baseAngle) * 10 : targetX
     const ty = dx === 0 && dy === 0 ? startY + Math.sin(baseAngle) * 10 : targetY
+    if (!checkStationarySpawnRange0x6FB51540(caster, tx, ty)) {
+      return false
+    }
     const [catVx, catVy] = getMonsterChainDirection0x6FD6A330(caster.classId)
-    const flightTicks = 25
+    if (catVx === 0 && catVy === 0) {
+      return false
+    }
+    const flightTicks = getMissileTxtData(catapultBallKey).range || 25
+    const cltCalc1 = 16
     const ball = this.spawnMissileByKey(catapultBallKey, tx, ty, tx, ty, {
       ownerType,
       ownerId,
@@ -5494,111 +7916,67 @@ export function spawnMissilesForSkillImpl(
     })
     ball.vx = 0
     ball.vy = 0
-    ball.traj3d = catapultBallTraj3d(catVx, catVy)
+    ball.traj3d = catapultBallTraj3d(catVx, catVy, flightTicks, cltCalc1)
     ball.altitude = stepTraj3dZ(ball.traj3d)
     ball.alwaysExplode = true
-    return
+    return true
   }
 
   if (skillId === 294) {
-    // 1.13c Skills.txt #294 'Vine Attack' (CltStFunc=49 @ 0x6FB75C70, cltmissilea='vine beast attack' #469,
-    // cltmissileb='vines' #471, cltcalc1='min(12,ln12)' with Param1=3, Param2=1 => min(12, 2 + slvl), Issue #1200):
-    // Spawns stationary 'vine beast attack' (#469) at caster and min(12, 2 + slvl) 'vines' (#471) along the 8-octant table 0x6FB87078.
+    // 1.13c Skills.txt #294 'Vine Attack' (CltStFunc=49 @ 0x6FB75C70 -> 0x6FB75730):
+    // Spawns 'vine beast attack' (#469) at caster copying direction (0x6FB75CCA pushes bSetDeadFlag=0),
+    // and spawns min(12, 2 + slvl) 'vines' (#471) AT TARGET COORDS with PATHTYPE_CHARGEDBOLT (jitterIndex = i)
+    // and exact 0x6FB87078/098 offsets [(0,1),(0,-1),(1,0),(-1,0),(1,1),(-1,-1),(-1,1),(1,-1)][i & 7].
     const slvl = Math.max(1, skillLevel)
     const vba = this.spawnMissileByKey('vine beast attack', startX, startY, startX, startY, {
       ownerType,
       ownerId,
       sourceSkillId: 294,
       skillLevel: slvl,
+      direction: (caster.direction ?? 0) & 63,
     })
     vba.vx = 0
     vba.vy = 0
     const count = Math.min(12, 2 + slvl)
-    const baseOctant = (((caster.direction ?? 0) & 63) >> 3) & 7
+    const tx = Math.floor(targetX)
+    const ty = Math.floor(targetY)
     for (let i = 0; i < count; i++) {
-      const oct = (baseOctant + i) & 7
-      const [ox, oy] = CLT_ST49_VINE_OCTANT_OFFSETS_113C[oct]!
-      this.spawnMissileByKey('vines', startX, startY, startX + ox, startY + oy, {
+      const [ox, oy] = CLT_ST49_VINE_OCTANT_OFFSETS_113C[i & 7]!
+      this.spawnMissileByKey('vines', tx, ty, tx + ox, ty + oy, {
         ownerType,
         ownerId,
         sourceSkillId: 294,
         skillLevel: slvl,
-        pierce: true,
+        jitterIndex: i,
       })
     }
-    return
+    return true
   }
 
   if (skillId === 307 || skillId === 325) {
-    // 1.13c Skills.txt #307 'CorpseCycler' & #325 'VineCycler' (CltStFunc=49 @ 0x6FB75C70, CltPrgFunc1=93 @ 0x6FB75670,
-    // cltmissilea='vine beast attack' #469, cltmissileb='recycler delay' #498, cltcalc1=0, Issue #1200):
-    // Consumes targeted corpse (STATE_CORPSE_NODRAW = 104), spawns stationary 'vine beast attack' (#469) at caster,
-    // and spawns stationary 'recycler delay' (#498, Range=47, pCltDoFunc=51 -> 'recycler explosion' #501 + 'recycler vine' #499) at corpse.
+    // 1.13c Skills.txt #307 'CorpseCycler' & #325 'VineCycler' (CltStFunc=49 @ 0x6FB75C70, cltcalc1 = 0):
+    // Because cltcalc1 = 0, CltSt[49] spawns ONLY 'vine beast attack' (#469) at caster (copying caster
+    // direction, bSetDeadFlag=0 per 0x6FB75CCA), spawns ZERO 'recycler delay' (strictly S2C 0xA3 -> CltPrgFunc1[93]),
+    // and NEVER mutates STATE_CORPSE_NODRAW (104) locally!
     const slvl = Math.max(1, skillLevel)
-    let corpseUnit: ClientUnit | undefined
-    let bestDistSq = 16
-    for (const m of this._monsters.values()) {
-      if (!m.dead && m.mode !== 0 && m.mode !== 12 && m.lifePct > 0) continue
-      if (
-        m.states.has(99) ||
-        m.states.has(104) ||
-        m.states.has(107) ||
-        m.states.has(118) ||
-        m.states.has(173)
-      ) {
-        continue
-      }
-      const cdx = m.x - targetX
-      const cdy = m.y - targetY
-      const dSq = cdx * cdx + cdy * cdy
-      if (dSq <= bestDistSq) {
-        bestDistSq = dSq
-        corpseUnit = m
-      }
-    }
-    // 1.13c D2Client.dll 0x6FB756C0..0x6FB756CB (`CltPrg93` CorpseCycler / VineCycler):
-    // If no valid corpse unit is resolved, return 0 immediately without spawning `recycler delay`
-    // (preventing `CltDo[51]` from setting `clientNoDraw = true` on the living vine/caster).
-    if (!corpseUnit) {
-      return
-    }
-    corpseUnit.states.add(104)
-    const cx = corpseUnit.x
-    const cy = corpseUnit.y
     const vba = this.spawnMissileByKey('vine beast attack', startX, startY, startX, startY, {
       ownerType,
       ownerId,
       sourceSkillId: skillId,
       skillLevel: slvl,
+      direction: (caster.direction ?? 0) & 63,
     })
     vba.vx = 0
     vba.vy = 0
-    // 0x6FB756FF..0x6FB75707: owner and source of `recycler delay` is the targeted corpse
-    // so `CltDo[51]` (`0x6FB67534`) sets `dwFlagsEx |= 0x40000` (`clientNoDraw = true`) on the corpse at `elapsed === 23`.
-    const delayM = this.spawnMissileByKey('recycler delay', cx, cy, cx, cy, {
-      ownerType: 'monster',
-      ownerId: corpseUnit.id,
-      sourceSkillId: skillId,
-      skillLevel: slvl,
-    })
-    delayM.vx = 0
-    delayM.vy = 0
-    return
+    return true
   }
 
   if (skillId === 161) {
-    // 1.13c Skills.txt #161 'MagottUp' (CltStFunc=32 @ 0x6FB07200, cltmissilea='dirt pile' #322, cltmissileb='sand pile' #76, Issue #1201):
-    // Checks DUNGEON_GetActFromLevelId(levelId) == ACT_II (areaId 40..74): spawns 'sand pile' (#76) in Act 2, otherwise 'dirt pile' (#322).
-    const isAct2 = this.areaId >= 40 && this.areaId <= 74
-    const pileKey = isAct2 ? 'sand pile' : 'dirt pile'
-    const pile = this.spawnMissileByKey(pileKey, startX, startY, startX, startY, {
-      ownerType,
-      ownerId,
-      sourceSkillId: 161,
-      skillLevel: Math.max(1, skillLevel),
-    })
-    pile.vx = 0
-    pile.vy = 0
+    // 1.13c Skills.txt #161 'MagottUp' (CltStFunc=32 @ 0x6FB07200): pile spawns on cast start.
+    // Skip when applySkillCastToUnitImpl already spawned it; spawn directly for standalone callers.
+    if (!(caster.castState as any)?.cltSt32Spawned) {
+      spawnMagottUpPile0x6FB0724C(this, caster, startX, startY, skillLevel)
+    }
     return
   }
 
@@ -5617,31 +7995,33 @@ export function spawnMissilesForSkillImpl(
   }
 
   if (skillId === 285) {
-    // 1.13c Skills.txt #285 'Baal Corpse Explode' (CltDoFunc=82 @ 0x6FB745C0, cltmissilea='baalcorpseexplodedelay' #587, Param1=40):
-    // Scans monster corpses within 40 sub-tiles of caster, marks each with STATE_CORPSE_NODRAW (104),
-    // and spawns 'baalcorpseexplodedelay' (#587) with random Range=1..19 ticks (pCltHitFunc=44 -> 'baalcorpseexplodeexpl' #588 -> 'baalcorpseexplodefade' #622).
-    const slvl = Math.max(1, skillLevel)
+    // 1.13c Skills.txt #285 'Baal Corpse Explode' (CltDoFunc=82 @ 0x6FB745C0, missile 0x24B 'baalcorpseexplodedelay' #587):
+    // Radius = slvl <= 0 ? 0 : Param5 + (slvl - 1) * Param6 (0x6FB745F9..0x6FB74614; 40 in vanilla).
+    // Iterates dead monsters (D2Common #10591/#10052 flags 0x3002 -> mode === 12, integer dx^2 + dy^2 <= r^2),
+    // skips already-suppressed corpses / States.txt udead=1 (13 states via hasUdeadState113c), and sets
+    // totalFrames (#10558) and remainingFrames (#10970) to baseRange (#10534, 10) + RAND(20) - 10 = 0..19 (0x6FB747DD..0x6FB747F5).
+    const row285 = getSkillClientRow113c(285)
+    const slvl = Math.trunc(skillLevel)
+    const radius =
+      row285 && slvl > 0
+        ? (row285.params[4] ?? 0) + (slvl - 1) * (row285.params[5] ?? 0)
+        : 0
+    if (radius < 0) return true
+    const rSq = radius * radius
+    const cx = Math.floor(caster.x)
+    const cy = Math.floor(caster.y)
     for (const m of this._monsters.values()) {
       if (m.id === caster.id) continue
-      if (!m.dead && m.mode !== 0 && m.mode !== 12 && m.lifePct > 0) continue
-      // A corpse this client already blew up is gone: D2Client 0x6FB745C0 finds corpses with D2Common #10591/#10052
-      // (flags 0x3002 = monsters in MONMODE_DEAD), and the throne AI purges the previous wave's corpses on the server
-      // (sub_6FCC6470), so the original client never finds the same corpse twice. Without this check, each of
-      // the 5 wave casts re-exploded every earlier corpse and restarted its 443-frame looping
-      // 'baalcorpseexplodefade', so the gore animation never stopped.
-      if (m.corpseSuppressed) continue
-      if (
-        m.states.has(99) ||
-        m.states.has(107) ||
-        m.states.has(118) ||
-        m.states.has(173)
-      ) {
-        continue
-      }
-      if (Math.hypot(m.x - startX, m.y - startY) > 40) continue
+      if (m.mode !== 12) continue
+      // Retained local dedup: throne AI purges prior-wave corpses on the server (sub_6FCC6470);
+      // until the server purges them, STATE_CORPSE_NODRAW (104) + corpseSuppressed prevents restarting
+      // the 443-frame 'baalcorpseexplodefade' loop on every subsequent wave cast.
+      if (m.corpseSuppressed || hasUdeadState113c(m)) continue
+      const mdx = Math.floor(m.x) - cx
+      const mdy = Math.floor(m.y) - cy
+      if (mdx * mdx + mdy * mdy > rSq) continue
       m.states.add(104)
       m.corpseSuppressed = true
-      const delayTicks = 1 + SEED_RollLimitedRandomNumber(caster.seed, 19)
       const delayM = this.spawnMissileByKey(
         'baalcorpseexplodedelay',
         m.x,
@@ -5653,55 +8033,62 @@ export function spawnMissilesForSkillImpl(
           ownerId,
           sourceSkillId: 285,
           skillLevel: slvl,
-          maxTicks: delayTicks,
+          missileCreateFlags: 1,
         },
       )
+      if (!delayM.aborted) {
+        const baseRange = delayM.maxTicks ?? 10
+        const roll = SEED_RollLimitedRandomNumber(caster.seed, 20)
+        // 0x6FB747E8..0x6FB747F5: write directly so 0-tick immediate detonation is not clamped to 1 by spawnMissileByKey.
+        delayM.maxTicks = Math.max(0, baseRange + roll - 10)
+      }
       delayM.vx = 0
       delayM.vy = 0
       delayM.alwaysExplode = true
     }
-    return
+    return true
   }
 
   if (skillId === 216) {
-    // 1.13c Skills.txt #216 'QueenDeath' (CltDoFunc=64 @ 0x6FB07860 -> 0x6FB078F0, cltmissilea='queendeathcenter' #353, Issue #1202):
-    // Spawns stationary 'queendeathcenter' (#353, Range=100, pCltDoFunc=35 -> 'queendeathglob' #354 -> 'queendeathsplat1'/'queendeathsplat2').
-    const qdc = this.spawnMissileByKey('queendeathcenter', startX, startY, startX, startY, {
-      ownerType,
-      ownerId,
-      sourceSkillId: 216,
-      skillLevel: Math.max(1, skillLevel),
-    })
-    qdc.vx = 0
-    qdc.vy = 0
-    return
+    // 1.13c Skills.txt #216 'QueenDeath' (CltDoFunc=64 @ 0x6FB07860, cltmissilea=empty):
+    // Emits ZERO missiles ('queendeathcenter' #353 belongs strictly to mode-14 death FX 0x6FB026E0).
+    // Runs the 3-frame death animation convulsion state machine.
+    stepCltDo64QueenDeath0x6FB07860(this, caster)
+    return true
   }
 
-  if (
-    skillId === 159 ||
-    skillId === 162 ||
-    skillId === 166 ||
-    skillId === 167 ||
-    skillId === 176 ||
-    skillId === 180 ||
-    skillId === 198 ||
-    skillId === 206 ||
-    skillId === 293 ||
-    skillId === 320 ||
-    skillId === 352
-  ) {
-    // 1.13c D2Client.dll movement / mode / unit-flag monster CltDoFunc & CltStFunc (Issue #1202):
-    // - #159 MaggotEgg (CltDo46 @ 0x6FB071E0)
-    // - #162 MagottDown (CltSt33 @ 0x6FB06870, CltDo47 @ 0x6FB068B0)
-    // - #166 Swarm Move (CltSt35 @ 0x6FB06910, CltDo49 @ 0x6FB07290)
-    // - #167 Nest / #320 EvilHutSpawner (CltSt36 @ 0x6FB06CA0, CltDo50 @ 0x6FB06CC0)
-    // - #176 Submerge (CltSt37 @ 0x6FB068C0, CltDo52 @ 0x6FB068A0)
-    // - #180 Emerge / #293 Self-resurrect (CltSt38 @ 0x6FB06900)
-    // - #198 DiabRun (CltSt41 @ 0x6FB07FF0, CltDo59 @ 0x6FB08B20)
-    // - #206 Mosquito (CltSt42 @ 0x6FB06940, CltDo62 @ 0x6FB07830)
-    // - #352 SerpentCharge (CltSt25 @ 0x6FB24BB0, CltDo37 @ 0x6FB24BE0)
-    // Skills.txt has no cltmissilea/b/c and no cast/tgt/prg overlays — 0 missiles spawned.
-    return
+  if (skillId === 198) {
+    // 1.13c Skills.txt #198 'DiabRun' (CltDoFunc=59 @ 0x6FB06790):
+    // Drives Diablo's charge velocity, run-loop (frame 13 -> 6), and arrival exit (frame 14); 0 missiles.
+    stepCltDo59DiabRun0x6FB06790(this, caster, targetX, targetY)
+    return true
+  }
+
+  if (skillId === 159) {
+    // 1.13c SkillCltDoFunc[46] (0x6FB06780, #159 MaggotEgg): clears dwSeqSpeed (+0x3c) = 0.
+    return runCltDo46MaggotEgg0x6FB06780(this, caster)
+  }
+  if (skillId === 162 || skillId === 176) {
+    // 1.13c SkillCltDoFunc[47] (0x6FB06740, #162 MagottDown) & CltDo[52] (0x6FB06700, #176 Submerge):
+    // clears bActionFrame (+0x4e) = 0; zeroes dwSeqSpeed (+0x3c) when curFrame <= 0.
+    return runCltDoSubmergeOrMagottDown0x6FB06700(this, caster)
+  }
+  if (skillId === 166) {
+    // 1.13c SkillCltDoFunc[49] (0x6FB06B20, #166 Swarm Move): loops to calc1 (11) or exits to calc2 (19).
+    return runCltDo49SwarmMove0x6FB06B20(caster)
+  }
+  if (skillId === 167 || skillId === 320) {
+    // 1.13c SkillCltDoFunc[50] (0x6FB069E0, #167 Nest / #320 EvilHutSpawner):
+    // zeroes Param2/Param3 and removes pattern-1 collision mask 0x100 via D2Common.#11073.
+    return runCltDo50NestClear0x6FB069E0(this, caster, skillId)
+  }
+  if (skillId === 206) {
+    // 1.13c SkillCltDoFunc[62] (0x6FB06C40, #206 Mosquito): validates target + #11138 melee reach, rewinds to Param1 (12).
+    return runCltDo62Mosquito0x6FB06C40(this, caster, skillId)
+  }
+  if (skillId === 180 || skillId === 293 || skillId === 352) {
+    // CltSt-only (#180 Emerge / #293 Self-resurrect: CltSt[38] @ 0x6FB069A0) and #352 SerpentCharge (0 missiles).
+    return true
   }
 
   // Shadow Clones: 268 Shadow Warrior, 279 Shadow Master
@@ -5731,6 +8118,54 @@ export function spawnMissilesForSkillImpl(
   }
 }
 
+/**
+ * `D2Client.dll 0x6FAF13A0` (`SkillCltDoFunc[6]` `#266 Blade Fury`):
+ * Clears `UNITFLAG_SKILLEND` (`0x40`), fires 1 `'bladefragment2'` at initial height `Z = 15 px` when
+ * `nParam1 <= 0` and resets `nParam1 = 5` (prgcalc1 = Param4 = 5 cooldown ticks -> 1 blade every 6 frames),
+ * else decrements `nParam1`. Rewinds frame to `seqinput - 1 = 11` (`dwFrameRemain = 0x800`) while
+ * `STATE_INFERNO (12)` is active.
+ */
+export function stepBladeFuryDo0x6FAF13A0(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  targetX: number,
+  targetY: number,
+  skillLevel: number,
+): boolean {
+  caster.flags = (caster.flags & ~0x40) >>> 0
+  const rem = caster.bladeFuryCooldownParam1 ?? caster.castState?.skillParam1 ?? 0
+  if (rem <= 0) {
+    const startX = caster.x
+    const startY = caster.y
+    const dx = targetX - startX
+    const dy = targetY - startY
+    const baseAngle = dx === 0 && dy === 0 ? ((caster.direction & 63) / 64) * Math.PI * 2 : Math.atan2(dy, dx)
+    const tx = dx === 0 && dy === 0 ? startX + Math.cos(baseAngle) * 20 : targetX
+    const ty = dx === 0 && dy === 0 ? startY + Math.sin(baseAngle) * 20 : targetY
+    world.spawnMissileByKey('bladefragment2', startX, startY, tx, ty, {
+      ownerType: caster.unitType,
+      ownerId: caster.id,
+      sourceSkillId: 266,
+      skillLevel: Math.max(1, skillLevel),
+      altitude: 15,
+    })
+    caster.bladeFuryCooldownParam1 = 5
+    if (caster.castState?.skillId === 266) {
+      caster.castState.skillParam1 = 5
+    }
+  } else {
+    caster.bladeFuryCooldownParam1 = rem - 1
+    if (caster.castState?.skillId === 266) {
+      caster.castState.skillParam1 = rem - 1
+    }
+  }
+  if (caster.states.has(12) && caster.castState?.skillId === 266) {
+    caster.castState.dwFrame = 11 << 8
+    caster.castState.dwFrameRemain = 0x800
+  }
+  return true
+}
+
 export function applySkillCastToUnitImpl(
   this: ClientWorldInternal,
   unit: ClientUnit,
@@ -5742,10 +8177,46 @@ export function applySkillCastToUnitImpl(
   nowMs?: number,
   itemOrigin = false,
 ): void {
+  const isSelf = unit.unitType === 'player' && (unit.id === this.selfId || this.selfId === 0)
+  // 1.13c sCastSkillClient (0x6FB51D2E..0x6FB51D9E): enforce Skills.txt LineOfSight (1..5 -> masks 0x4/0x1C09/0x180/0x804/0x805).
+  if (!checkSkillLineOfSight0x6FB51D2E(this, unit, targetX, targetY, skillId)) {
+    unit.castState = undefined
+    unit.activeSeqMode = undefined
+    unit.usedSkillFlags = 0
+    if (isSelf) this._self.castState = undefined
+    const neutralMode = unit.unitType === 'player' && isTownLevel(this.areaId) ? 5 : 1
+    unit.mode = neutralMode
+    if (unit.unitType === 'monster') {
+      const npcUnit = this.npcMotion.getUnit(unit.id)
+      if (npcUnit) this.npcMotion.changeAnimMode0x6FADA6C0(npcUnit, 1, true)
+    }
+    return
+  }
+  const prevCastSkillId = unit.castState?.skillId
+  const prevUsedSkillFlags = unit.usedSkillFlags ?? 0
+  // 1.13c SkillCltStFunc[25] (0x6FADBF40, #107/#352), CltSt[29] (0x6FB776C0, #132),
+  // CltSt[30] (0x6FB77550, #143), CltSt[31] (0x6FB77370, #151):
+  // Reject local-player re-entry when already executing the same movement skill (usedSkillFlags & 1).
+  if (
+    (skillId === 107 || skillId === 352 || skillId === 132 || skillId === 143 || skillId === 151) &&
+    isSelf &&
+    prevCastSkillId === skillId &&
+    (prevUsedSkillFlags & 1) !== 0
+  ) {
+    return
+  }
+  // 1.13c CltSt[29/30/31]: reject local player start when STATE_UNINTERRUPTABLE (54) is active.
+  if ((skillId === 132 || skillId === 143 || skillId === 151) && isSelf && unit.states.has(54)) {
+    unit.castState = undefined
+    unit.activeSeqMode = undefined
+    unit.usedSkillFlags = 0
+    this._self.castState = undefined
+    unit.mode = isTownLevel(this.areaId) ? 5 : 1
+    return
+  }
   unit.lastSkillId = skillId
   unit.skillLevel = Math.max(0, skillLevel)
   unit.moveMode = 'stop'
-  const isSelf = unit.unitType === 'player' && (unit.id === this.selfId || this.selfId === 0)
   if (unit.castState?.skillId === 151) {
     this.pushSoundRequest({
       kind: 'unit-sound-stop',
@@ -5764,8 +8235,56 @@ export function applySkillCastToUnitImpl(
       local: isSelf,
     })
   }
+  const now = this.resolveEventNowMs(nowMs)
+  let movementCltStRes:
+    | {
+        readonly destX: number
+        readonly destY: number
+        readonly params: SkillParams1234_113c
+      }
+    | undefined
+  let preValidatedCltSt = false
+  if (skillId === 132 || skillId === 143 || skillId === 151) {
+    const cltStFunc: 29 | 30 | 31 = skillId === 132 ? 29 : skillId === 143 ? 30 : 31
+    const res = runMovementSkillCltSt113c(
+      this,
+      unit,
+      cltStFunc,
+      skillId,
+      targetX,
+      targetY,
+      Math.max(0, skillLevel),
+      prevCastSkillId,
+      prevUsedSkillFlags,
+    )
+    if (!res.ok) {
+      unit.castState = undefined
+      unit.usedSkillFlags = 0
+      unit.states.remove(18)
+      if (skillId === 151) unit.states.remove(174)
+      if (isSelf) {
+        this._self.castState = undefined
+        this._self.states.delete(18)
+        if (skillId === 151) this._self.states.delete(174)
+      }
+      unit.mode = unit.unitType === 'player' && isTownLevel(this.areaId) ? 5 : 1
+      if (unit.unitType === 'monster') {
+        const npcUnit = this.npcMotion.getUnit(unit.id)
+        if (npcUnit) this.npcMotion.changeAnimMode0x6FADA6C0(npcUnit, 1, true)
+      }
+      return
+    }
+    if (res.fallbackAttack) {
+      queueMeleeAttackFallback0x6FB53040(this, unit, res.target, now)
+      return
+    }
+    movementCltStRes = { destX: res.destX, destY: res.destY, params: res.params }
+    targetX = res.destX
+    targetY = res.destY
+    preValidatedCltSt = true
+  }
   const isMovementSkill =
-    skillId === 107 || skillId === 132 || skillId === 143 || skillId === 151
+    skillId === 107 || skillId === 352 || skillId === 132 || skillId === 143 || skillId === 151
   // Turn toward the cast/attack target via D2Common.#10425; movement skills (#107 Charge, #132 Leap,
   // #143 Leap Attack, #151 Whirlwind) snap initial facing to the travel vector (`bInstant = 1`).
   unit.faceToward(targetX, targetY, isMovementSkill)
@@ -5803,13 +8322,13 @@ export function applySkillCastToUnitImpl(
     }
   }
   const castOverlayToken = getSkillCastOverlay(skillId)
-  const now = this.resolveEventNowMs(nowMs)
   let frames = 12
   let baseSpeed = 256
   let effRate = 0
   let stepSpeed256 = 256
   let durationMs = computeOneShotDurationMs(frames, stepSpeed256)
 
+  unit.activeSeqMode = undefined
   if (unit.unitType === 'player') {
     const animParams = this.resolvePlayerAnimSpeed(mode, unit.id, skillId)
     frames = animParams.frames
@@ -5818,13 +8337,12 @@ export function applySkillCastToUnitImpl(
     stepSpeed256 = animParams.stepSpeed256
     durationMs = animParams.durationMs
     if (mode === 18) {
-      const wclass = isSelf
-        ? resolveEquippedWeaponClass(Array.from(this._containers.equipment.values()))
-        : 'hth'
+      const wclass = resolvePlayerWeaponClassForUnit113c(this, unit)
       const seq0 = resolveSkillSequenceFrame(skillId, wclass, 0, stepSpeed256)
       if (seq0) {
         frames = seq0.totalSequenceFrames
         durationMs = computeSequenceDurationMs(frames, stepSpeed256)
+        unit.activeSeqMode = seq0.mode
       }
     }
   } else if (unit.unitType === 'monster') {
@@ -5844,6 +8362,16 @@ export function applySkillCastToUnitImpl(
     } else {
       stepSpeed256 = baseSpeed
     }
+    if (mode === 14) {
+      const monSeq0 = resolveMonsterSequenceFrame113c(unit.classId, 0, stepSpeed256, skillId)
+      if (monSeq0) {
+        const monClipToMode: Record<string, number> = {
+          dt: 0, nu: 1, wl: 2, gh: 3, a1: 4, a2: 5, bl: 6, sc: 7,
+          s1: 8, s2: 9, s3: 10, s4: 11, dd: 12, kb: 13, sq: 14, rn: 15,
+        }
+        unit.activeSeqMode = monClipToMode[monSeq0.clipKey.toLowerCase()]
+      }
+    }
     durationMs =
       mode === 14
         ? computeSequenceDurationMs(frames, stepSpeed256)
@@ -5859,20 +8387,29 @@ export function applySkillCastToUnitImpl(
   let leapParams: LeapTrajectoryParams113c | undefined
   let chargeParams: { dwVelocity: number; stepSpeed: number } | undefined
   let isChargeInPlace = false
+  let chargeTargetType: number | undefined
+  let chargeTargetId: number | undefined
+  let chargeEffTargetX = targetX
+  let chargeEffTargetY = targetY
 
-  if (skillId === 107) {
-    // 1.13c CltSt25 (0x6FADBFD1) & SrvSt31 (0x6FCB96A7):
-    // When Charge is cast on a targetUnit that is already within melee range (UNITS_IsInMeleeRange with rangeBonus=0),
-    // immediately execute an in-place melee attack (Attack1 / mode 7 for player, mode 4 for monster) WITHOUT dashing or state 18!
-    let targetUnit: ClientUnit | undefined
-    if (unit.targetUnit) {
-      targetUnit = this.getUnit(unit.targetUnit.unitType, unit.targetUnit.id)
-    }
-    if (targetUnit && !targetUnit.dead && (targetUnit.x !== 0 || targetUnit.y !== 0)) {
+  let chargeFallbackTarget: ClientUnit | undefined
+  if (skillId === 107 || skillId === 352) {
+    // 1.13c CltSt25 (0x6FADBF40, #107 Charge & #352 SerpentCharge):
+    // - In-melee Attack1 redirect applies to PLAYERS ONLY (`[esi] == 0` at 0x6FADBFC8).
+    // - Target `(type, id)` saved ONLY if `!CheckState(target, 54 UNINTERRUPTABLE)`, else `(6, 0)`.
+    // - Velocity uses `CharStats.RunVelocity` (9) for players or `MonStats.wRun` for monsters;
+    //   Duriel (`hcIdx=211`) uses range 15 vs 7, monster max path clamped to 30 subtiles.
+    const targetUnit = resolveExplicitTargetUnit0x6FB55F70(this, unit)
+    if (
+      unit.unitType === 'player' &&
+      targetUnit &&
+      !isUnitDead0x6FB55440(targetUnit) &&
+      (targetUnit.x !== 0 || targetUnit.y !== 0)
+    ) {
       const targetSizeX =
         targetUnit.unitType === 'monster' ? getMonsterSizeXByHcIdx(targetUnit.classId) : 2
       const rangeAdder =
-        typeof this.getSelfWeaponRangeAdder === 'function' ? this.getSelfWeaponRangeAdder() : 0
+        isSelf && typeof this.getSelfWeaponRangeAdder === 'function' ? this.getSelfWeaponRangeAdder() : 0
       const collisionFn =
         this._collisionChecker !== null || this._blockedSubTiles?.size > 0
           ? (x: number, y: number) => this.isSubTileBlocked(x, y)
@@ -5880,44 +8417,108 @@ export function applySkillCastToUnitImpl(
       const inMelee = isInMeleeRange113c(
         unit.x,
         unit.y,
-        unit.unitType === 'player' ? 2 : 2,
+        2,
         targetUnit.x,
         targetUnit.y,
         targetSizeX,
         rangeAdder,
-        false, // rangeBonus = 0 in CltSt25 / SrvSt31
+        false,
         collisionFn,
         targetUnit.unitType === 'monster' ? targetUnit.classId : undefined,
       )
       if (inMelee) {
         isChargeInPlace = true
+        chargeFallbackTarget = targetUnit
+      }
+    }
+    if (!isChargeInPlace) {
+      if (targetUnit && !isUnitDead0x6FB55440(targetUnit) && !targetUnit.states.has(54)) {
+        chargeTargetType = unitTypeToId(targetUnit.unitType)
+        chargeTargetId = targetUnit.id
+      } else {
+        // 0x6FADC040: state 54 (UNINTERRUPTABLE) or absent target stores sentinel (6, 0).
+        chargeTargetType = 6
+        chargeTargetId = 0
+      }
+      if (unit.unitType === 'monster') {
+        const ddx = chargeEffTargetX - unit.x
+        const ddy = chargeEffTargetY - unit.y
+        const rawDist = Math.hypot(ddx, ddy)
+        // 0x6FADC120..0x6FADC150: monster max charge path = 30 subtiles (#10168); Duriel (211) min range 15 vs 7.
+        if (rawDist > 30) {
+          chargeEffTargetX = unit.x + (ddx / rawDist) * 30
+          chargeEffTargetY = unit.y + (ddy / rawDist) * 30
+        }
+      }
+      if (spawnVisuals) {
+        if (unit.unitType === 'player') {
+          const doSnd = getSkillSoundEntry113c(skillId)?.dosound ?? 0
+          if (doSnd > 0) {
+            this.pushSoundRequest({
+              soundId: doSnd,
+              skillId,
+              unitId: unit.id,
+              unit: { unitType: unit.unitType, id: unit.id, x: unit.x, y: unit.y, ...(isSelf ? { isLocalPlayer: true } : {}) },
+              x: unit.x,
+              y: unit.y,
+              local: isSelf,
+            })
+          }
+        } else {
+          const monSoundRow = resolveUnitMonSoundRow113c(unit)
+          const skillSnd = monSoundRow?.skill1 ?? 0
+          if (skillSnd > 0 && !isUnshippedMonsterSoundId113c(skillSnd)) {
+            this.pushSoundRequest({
+              soundId: skillSnd,
+              skillId,
+              unitId: unit.id,
+              unit: { unitType: 'monster', id: unit.id, x: unit.x, y: unit.y },
+              x: unit.x,
+              y: unit.y,
+              local: false,
+            })
+          }
+        }
       }
     }
   }
 
+  let wwStepSpeed: number | undefined
+  if (skillId === 151) {
+    // 0x6FB77480..0x6FB774BE: CharStats.WalkVelocity (6 -> 0.375 sub-tiles/tick base for all players)
+    // or MonStats.Velocity (e.g. 10 -> 0.625 for Talic) scaled by stat 67 velocityPercent.
+    const stat67 = unit.velocityPercent ?? (isSelf ? this._self.velocityPercent : 0) ?? 0
+    const monRow = unit.unitType === 'monster' ? MONSTATS_113C_ROWS[unit.classId] : undefined
+    const baseWalk =
+      unit.unitType === 'monster'
+        ? Math.max(1, monRow?.velocity || 6)
+        : 6
+    wwStepSpeed = Math.max(0.0625, (baseWalk * Math.max(25, 100 + stat67)) / 100 / 16)
+  }
+
   if (isChargeInPlace) {
-    // 1.13c CltSt25 0x6FADBFE7 / 0x6FB53040: override mode to Attack1 (mode 7 for player, mode 4 for monster)
-    const attackMode = unit.unitType === 'monster' ? 4 : 7
-    unit.mode = attackMode
-    if (unit.unitType === 'player') {
-      const animParams = this.resolvePlayerAnimSpeed(attackMode, unit.id, skillId)
-      frames = animParams.frames
-      baseSpeed = animParams.baseSpeed
-      effRate = animParams.effRate
-      stepSpeed256 = animParams.stepSpeed256
-      durationMs = animParams.durationMs
-    }
-  } else if (skillId === 107 || skillId === 132 || skillId === 143 || skillId === 151) {
-    const dist = Math.hypot(targetX - unit.x, targetY - unit.y)
+    // 1.13c CltSt[25] 0x6FADBFEA -> 0x6FB53040: queue Attack (skillId=0) in-place Attack1.
+    queueMeleeAttackFallback0x6FB53040(this, unit, chargeFallbackTarget, now)
+    return
+  } else if (skillId === 107 || skillId === 352 || skillId === 132 || skillId === 143 || skillId === 151) {
+    const dist = Math.hypot(chargeEffTargetX - unit.x, chargeEffTargetY - unit.y)
     if (skillId === 132 || skillId === 143) {
-      leapParams = computeLeapTrajectoryParams113c(dist)
-    } else if (skillId === 107) {
+      const octDist = Math.max(1, d2OctagonalDistance0x6FDCF5E0(unit.x, unit.y, chargeEffTargetX, chargeEffTargetY))
+      const runVel = resolveLeapRunVelocity0x6FB75F82(unit) ?? 9
+      leapParams = computeLeapTrajectoryParams113c(octDist, runVel > 0 ? runVel : 1)
+    } else if (skillId === 107 || skillId === 352) {
       const stat67 = unit.velocityPercent ?? (isSelf ? this._self.velocityPercent : 0) ?? 0
-      chargeParams = computeChargeVelocity113c(stat67, 9)
+      const monRow = unit.unitType === 'monster' ? MONSTATS_113C_ROWS[unit.classId] : undefined
+      const baseRun =
+        unit.unitType === 'monster'
+          ? Math.max(1, monRow?.run || monRow?.velocity || 9)
+          : 9
+      chargeParams = computeChargeVelocity113c(stat67, baseRun)
+      unit.usedSkillFlags = 0x1001
     }
     const stepSpeed =
       skillId === 151
-        ? 0.5
+        ? (wwStepSpeed ?? 0.375)
         : leapParams !== undefined
           ? leapParams.stepSpeed
           : chargeParams !== undefined
@@ -5940,10 +8541,10 @@ export function applySkillCastToUnitImpl(
   const castState: UnitCastState = {
     skillId,
     skillLevel: Math.max(0, skillLevel),
-    targetX,
-    targetY,
+    targetX: chargeEffTargetX,
+    targetY: chargeEffTargetY,
     ...(unit.targetUnit !== undefined ? { targetUnit: unit.targetUnit } : {}),
-    mode: isChargeInPlace ? (unit.unitType === 'monster' ? 4 : 7) : mode,
+    mode,
     startedAtMs: now,
     untilMs: now + durationMs,
     castOverlayToken,
@@ -5953,14 +8554,38 @@ export function applySkillCastToUnitImpl(
     frames,
     baseSpeed,
     effRate,
-    ...(isChargeInPlace ? { chargeInPlaceAttack: true } : {}),
     ...(chargeParams !== undefined
       ? {
           chargeStepSpeed: chargeParams.stepSpeed,
           chargeVelocity: chargeParams.dwVelocity,
+          chargeDashEndFrame: Math.max(1, Math.min(4, Math.floor(frames / 2))),
+          chargeTotalFrames: frames,
+          chargeFailsafeUntilTick: this.frameCount + 50,
+          chargeTargetType,
+          chargeTargetId,
+          skillParam3: 0,
+          // 0x6FADC066..0x6FADC0B5 -> D2Common.#11031 (SKILLS_SetParam4): 15 for Duriel (hcIdx=211), else 7.
+          skillParam4: unit.unitType === 'monster' && unit.classId === 211 ? 15 : 7,
+          dwFrame: 0,
+          dwFrameRemain: frames << 8,
         }
       : {}),
-    ...(skillId === 151 ? { whirlwindBaseDir64: unit.direction } : {}),
+    ...(movementCltStRes !== undefined
+      ? {
+          skillParam1: movementCltStRes.params.param1,
+          skillParam2: movementCltStRes.params.param2,
+          ...(movementCltStRes.params.param3 !== undefined ? { skillParam3: movementCltStRes.params.param3 } : {}),
+          ...(movementCltStRes.params.param4 !== undefined ? { skillParam4: movementCltStRes.params.param4 } : {}),
+          // 0x6FB53220: 50-tick (0x32) failsafe timer (callback 0x6FB53160).
+          chargeFailsafeUntilTick: this.frameCount + 50,
+        }
+      : {}),
+    ...(skillId === 151
+      ? {
+          whirlwindBaseDir64: unit.direction,
+          chargeStepSpeed: wwStepSpeed ?? 0.375,
+        }
+      : {}),
     ...(leapParams !== undefined
       ? {
           leapStartX: unit.x,
@@ -5974,20 +8599,50 @@ export function applySkillCastToUnitImpl(
           leapPosZ: 0,
           leapVelZ: leapParams.initialVelZ,
           leapAccelZ: leapParams.accelZ,
+          leapPhaseFlags: 0x80,
+          ...(unit.targetUnit !== undefined
+            ? {
+                chargeTargetType: unitTypeToId(unit.targetUnit.unitType),
+                chargeTargetId: unit.targetUnit.id,
+              }
+            : {}),
         }
       : {}),
   }
-  unit.altitude = 0
-  if (skillId === 41) {
-    ;(castState as any).infernoChannelPrimed = false
-    ;(unit as any).infernoChannelPrimed = false
-  } else if (skillId === 230) {
-    // 1.13c SKILLS_DoArcticBlast / CltDoFunc=28: continuous channeling emits 1 missile per tick in stepDiscreteSimulationTick.
+  if (leapParams !== undefined) {
+    unit.altitude = 0
+  }
+  if (skillId === 230) {
+    // 1.13c CltDo[24]: continuous channeling emits 1 missile per tick in stepDiscreteSimulationTick.
     castState.missileSpawned = true
-  } else if (skillId === 164) {
-    // 1.13c SkillCltStFunc[34] (0x6FB07120): locks initial target coordinates into pSkill->nParam1/nParam2.
-    ;(castState as any).andarialSprayTargetX = targetX
-    ;(castState as any).andarialSprayTargetY = targetY
+  } else if (skillId === 198) {
+    // 1.13c SkillCltStFunc[41] (0x6FB066E0) + CltDo[59] (#198 DiabRun @ 0x6FB06790):
+    // frame 5 launch, frame 13 loop -> 6, arrival -> 14; usedSkillFlags cleared to 0 in CltSt[41].
+    castState.dwFrame = 0
+    castState.dwFrameRemain = Math.max(16, frames) << 8
+    castState.diabRunPhase = 0
+    castState.durationMs = Math.max(castState.durationMs ?? 0, 2400)
+    castState.untilMs = now + castState.durationMs
+  } else if (skillId === 216) {
+    // 1.13c SkillCltDoFunc[64] (#216 QueenDeath @ 0x6FB07860): MonSeq seq_queendeath death convulsion machine.
+    castState.dwSeqFrame = 0
+    castState.dwFrame = 0
+    castState.dwFrameRemain = SEQ_QUEENDEATH_FRAMES_113C.length << 8
+    castState.queenDeathConvulsions = 0
+    castState.durationMs = Math.max(castState.durationMs ?? 0, 8000)
+    castState.untilMs = now + castState.durationMs
+  } else if (skillId === 311) {
+    // 1.13c SkillCltStFunc[52] (#311 mon inferno sentry @ 0x6FB74370):
+    // calc2 = par1 (15) + skill('Wake of Fire Sentry' #262).blvl (clamped >= 1); saves expiryTick into Param1 & sets STATE_INFERNO (12).
+    const wofBlvl = resolveOwnerBaseSkillLevel113c(this, unit, 262)
+    const dur = Math.max(1, 15 + wofBlvl)
+    const expiryTick = this.frameCount + dur
+    castState.skillParam1 = expiryTick
+    castState.missileSpawned = true
+    castState.durationMs = Math.max(castState.durationMs ?? 0, (dur + 1) * 40)
+    castState.untilMs = now + castState.durationMs
+    unit.infernoStateUntilTick = expiryTick
+    unit.states.add(12)
   }
   unit.castState = castState
   unit.animStartedAtMs = now
@@ -6001,12 +8656,99 @@ export function applySkillCastToUnitImpl(
     this._self.castState = castState
   }
 
-  // 1.13c SKILLS_ClientStart 0x6FB52037..0x6FB52071: when the SkillCltStFunc fails and Skills.txt `stsuccessonly`
-  // is set, the start returns before stsound / castoverlay / the cast light (cltSt113cSucceeds).
-  const stOk = cltStSucceeds113c(this, unit, skillId)
+  // 1.13c SkillCltStFuncs: initialize multi-swing (#30 Fend, #106 Zeal, #248 Fury, #255 Dragon Talon) and #26 Strafe.
+  if (skillId === 30 || skillId === 106 || skillId === 248 || skillId === 255) {
+    initMultiSwingStart113c(this, unit, skillId, skillLevel)
+  } else if (skillId === 26) {
+    initStrafeStart0x6FAC5500(this, unit, skillLevel)
+  }
+
+  // 1.13c SKILLS_ClientStart 0x6FB52037..0x6FB52071:
+  // When CltStFunc returns 0, unconditionally clear usedSkill/castState and revert player/monster mode
+  // to NU/TN so the Do action frame NEVER executes; also skip stsound/castoverlay/cast-light when stSuccessOnly=1.
+  const preCltStX = unit.x
+  const preCltStY = unit.y
+  const stOk = preValidatedCltSt
+    ? true
+    : cltStSucceeds113c(
+        this,
+        unit,
+        skillId,
+        targetX,
+        targetY,
+        prevCastSkillId,
+        prevUsedSkillFlags,
+        Math.max(0, skillLevel),
+      )
   const stRow = getSkillClientRow113c(skillId)
-  if (!stOk && unit.castState) (unit.castState as any).cltStFailed = true
+  // 1.13c CltSt[32] (0x6FB0724C..0x6FB072B8, #161 MagottUp): spawns sand/dirt pile at the pre-relocation
+  // position before returning (even when #10509 fails to find a free tile).
+  if (stRow?.cltStFunc === 32 && spawnVisuals) {
+    spawnMagottUpPile0x6FB0724C(this, unit, preCltStX, preCltStY, skillLevel)
+    ;(castState as any).cltSt32Spawned = true
+  }
+  if (!stOk) {
+    castState.cltStFailed = true
+    unit.castState = undefined
+    unit.activeSeqMode = undefined
+    unit.usedSkillFlags = 0
+    unit.states.remove(18)
+    if (skillId === 151) unit.states.remove(174)
+    if (isSelf) {
+      this._self.castState = undefined
+      this._self.states.delete(18)
+      if (skillId === 151) this._self.states.delete(174)
+    }
+    const neutralMode = unit.unitType === 'player' && isTownLevel(this.areaId) ? 5 : 1
+    unit.mode = neutralMode
+    if (unit.unitType === 'monster') {
+      const npcUnit = this.npcMotion.getUnit(unit.id)
+      if (npcUnit) this.npcMotion.changeAnimMode0x6FADA6C0(npcUnit, 1, true)
+    }
+    if (stRow?.stSuccessOnly) {
+      return
+    }
+    // D2Client.dll 0x6FB52061..0x6FB520DB: when stsuccessonly == 0 (e.g. #26 Strafe out of ammo),
+    // CltSt failure clears castState & reverts to neutral (skipping CltDo), then falls through to play
+    // stsound and attach castoverlay.
+    if (spawnVisuals) {
+      this.emitSkillCastSound({
+        skillId,
+        ...(unit.unitType === 'player'
+          ? { charclass: (isSelf ? this._self.charClass : unit.classId) ?? unit.classId }
+          : {}),
+        x: unit.x,
+        y: unit.y,
+        unitId: unit.id,
+        unitType: unit.unitType,
+        local: isSelf,
+        itemOrigin,
+      })
+      const castOverlayName =
+        itemOrigin && stRow && stRow.itemCastOverlay !== '' ? stRow.itemCastOverlay : castOverlayToken
+      if (castOverlayName) {
+        const castTok = castOverlayName.trim().toLowerCase()
+        if (!unit.overlays.some((o) => o.token === castTok)) {
+          this.attachUnitOverlay(unit, castOverlayName, false)
+        }
+      }
+    }
+    return
+  }
+  // 1.13c CltSt[24] (0x6FB78620, #95 Revive): spawn revive{small,medium,large} at CAST START (not Do!).
+  if (stRow?.cltStFunc === 24 && spawnVisuals) {
+    const corpse = resolveCorpseForCltSt113c(this, unit, targetX, targetY)
+    if (corpse && isValidReviveCorpse0x6FB784A0(corpse)) {
+      spawnReviveMissile0x6FB78620(this, unit, corpse, skillLevel)
+    }
+  }
   if (itemOrigin && unit.castState) (unit.castState as any).itemOrigin = true
+  // 1.13c CltSt[15] (0x6FB240F0: #41 Inferno, #230 Arctic Blast) & CltSt[8] (0x6FAF0DE0: #266 Blade Fury):
+  // Always update STATE_INFERNO (12), dwFrame/dwFrameRemain, and infernoStateUntilTick even on expired
+  // self-echo casts (spawnVisuals = false), gating only prgoverlay & prgsound on spawnVisuals.
+  if (stRow && (stRow.cltStFunc === 15 || stRow.cltStFunc === 8)) {
+    refreshChannelCltSt15Or8_113c(this, unit, castState, skillId, isSelf, spawnVisuals)
+  }
   if (spawnVisuals && (stOk || !stRow?.stSuccessOnly)) {
     this.emitSkillCastSound({
       skillId,
@@ -6032,15 +8774,9 @@ export function applySkillCastToUnitImpl(
         this.attachUnitOverlay(unit, castOverlayName, false)
       }
     }
-    const skillOverlayRow = getSkillOverlayRow113c(skillId)
-    if (skillOverlayRow?.cltStFunc === 15 && skillOverlayRow.prgOverlay !== '') {
-      // 1.13c SKILLS_CltSt15 (0x6FB784F0): attaches Skills.txt prgoverlay once when channelling starts (#230 Arctic Blast -> arctic_blast_cast).
-      this.attachUnitOverlay(unit, skillOverlayRow.prgOverlay, false)
-    }
     const cltRow = getSkillClientRow113c(skillId)
-    if (cltRow && (cltRow.cltStFunc === 15 || cltRow.cltStFunc === 46) && cltRow.prgSound > 0) {
-      // 1.13c SKILLS_CltSt15 (0x6FB24164) / CltSt46 Baal Taunt (0x6FB75008): Skills.txt prgsound played with a NULL
-      // unit (`PlaySound(prgsound, 0, 0, 0, 0)`, non-positional): #230 druid_windcast, #284 monster_baal_taunt_1.
+    if (cltRow && cltRow.cltStFunc === 46 && cltRow.prgSound > 0) {
+      // 1.13c CltSt46 Baal Taunt (0x6FB75008): non-positional prgsound (`PlaySound(prgsound, 0, 0, 0, 0)`).
       this.pushSoundRequest({ soundId: cltRow.prgSound, skillId, local: isSelf })
     }
     if (skillId === 52) {
@@ -6050,28 +8786,18 @@ export function applySkillCastToUnitImpl(
       applyEnchantStateToTarget113c(this, enchantTarget, true)
     }
     if (CURSE_CLT_MISSILE_A[skillId] !== undefined || CURSE_SKILL_STATES[skillId] !== undefined) {
-      // 1.13c SKILLS_CltSt18_Curse (0x6fb785c0): Skills.txt cltmissilec = cursecast (#147) at the caster on cast start
-      // for all CltSt18 curses (#66..#91 and monster curses #212 MonCurseCast, #309 Defense Curse, #310 Blood Mana, Issue #1166).
-      this.spawnMissileByKey('cursecast', unit.x, unit.y, unit.x, unit.y, {
-        ownerType: unit.unitType,
-        ownerId: unit.id,
-        sourceSkillId: skillId,
-        skillLevel: Math.max(1, skillLevel),
-      })
+      // 1.13c SKILLS_CltSt18_Curse (0x6fb785c0): spawns Skills.txt cltmissilec (#147 cursecast) at caster
+      // aimed toward (tx, ty) via 0x6FB515C0 -> 0x6FB60450 for all 13 CltSt18 curses.
+      spawnCurseCastCltSt18_0x6FB785C0(this, unit, skillId, targetX, targetY, skillLevel)
       if (unit.castState) {
         ;(unit.castState as any).cltSt18Spawned = true
       }
     }
     const cltSt19MissileC = CLT_ST19_MISSILE_C_113C[skillId]
     if (cltSt19MissileC !== undefined) {
-      // 1.13c SkillCltStFunc[19] (0x6FB78F50 -> 0x6FB78980): spawns cltmissilec (#218 bonecast) at caster facing target on cast start.
-      this.spawnMissileByKey(cltSt19MissileC, unit.x, unit.y, targetX, targetY, {
-        ownerType: unit.unitType,
-        ownerId: unit.id,
-        sourceSkillId: skillId,
-        skillLevel: Math.max(1, skillLevel),
-        ...(targetX === unit.x && targetY === unit.y ? { direction: unit.direction } : {}),
-      })
+      // 1.13c SkillCltStFunc[19] (0x6FB78F50 -> 0x6FB78980): spawns cltmissilec (#218 bonecast) at
+      // 2-subtile forward offset facing target on cast start.
+      spawnBoneCastOffset0x6FB78980(this, unit, skillId, targetX, targetY, skillLevel)
       if (unit.castState) {
         ;(unit.castState as any).cltSt19Spawned = true
       }
@@ -6190,13 +8916,11 @@ export function applySkillCastToUnitImpl(
       unit.states.add(159)
       if (isSelf) this._self.states.add(159)
     } else if (skillId === 277) {
-      // Blade Shield (state 158): Skills.txt has no cast overlay — only the persistent
-      // 'bladeshield' state overlay ('blade_shield_cast' was an invented token, #955)
-      // plus 'blade shield attachment' (#553, pCltDoFunc=57).
+      // Blade Shield (state 158): Skills.txt cltmissilea is empty; renders strictly via the persistent
+      // 'bladeshield' state overlay (States.txt #158 has no setfunc/remfunc).
       unit.states.add(158)
       if (isSelf) this._self.states.add(158)
       this.attachUnitOverlay(unit, 'bladeshield', true)
-      ensureBladeShieldAttachment113c(this, unit, skillLevel)
     } else if (skillId === 278) {
       // Venom (state 31 'venomclaws' only; remove bogus state 178 'antidote')
       unit.states.remove(178)
@@ -6284,58 +9008,24 @@ export function applySkillCastToUnitImpl(
       }
     }
 
-    // Martial Arts Finishing moves (Normal Attack 0, Dragon Talon 255, Dragon Claw 260, Dragon Tail 270, Dragon Flight 275)
-    const isFinisher =
-      skillId === 0 || skillId === 255 || skillId === 260 || skillId === 270 || skillId === 275
-    if (isFinisher) {
-      if (skillId === 270) {
-        // Dragon Tail (Skills.txt #270: cltdofunc = 7 @ 0x6FAF0910, cltmissilea = 'dragontail missile' #533; no overlay columns)
-        this.spawnMissileByKey('dragontail missile', targetX, targetY, targetX, targetY, {
-          ownerType: unit.unitType,
-          ownerId: unit.id,
-          sourceSkillId: skillId,
-        })
-      } else if (skillId === 275) {
-        // Dragon Flight (Skills.txt #275: tgtoverlay = 'dragonflight' attached to kick target; caster position is server-authoritative)
-        let bestTarget: ClientUnit | undefined
-        let bestDist = 4
-        for (const m of this._monsters.values()) {
-          if (m.dead || this.isFriendlyOrNonHostileMonster(m)) continue
-          const d = Math.hypot(m.x - targetX, m.y - targetY)
-          if (d <= bestDist) {
-            bestDist = d
-            bestTarget = m
-          }
-        }
-        if (bestTarget) {
-          this.attachUnitOverlay(bestTarget, 'dragonflight', false)
+    // Martial Arts Finishing moves (Normal Attack 0, Dragon Talon 255, Dragon Claw 260, Dragon Tail 270, Dragon Flight 275):
+    // Progressive charge releases & state removal happen strictly on server S2C 0xA3 (0x6FB52950) and S2C 0xA9,
+    // never speculatively at finisher cast start (which caused phantom releases on miss and duplicate FX on hit).
+    // Note: #270 Dragon Tail missile ('dragontail missile') spawns strictly in CltDo[7] (0x6FAF0910) on the Do action frame.
+    if (skillId === 275) {
+      // Dragon Flight (Skills.txt #275: tgtoverlay = 'dragonflight' attached to kick target; caster position is server-authoritative)
+      let bestTarget: ClientUnit | undefined
+      let bestDist = 4
+      for (const m of this._monsters.values()) {
+        if (m.dead || this.isFriendlyOrNonHostileMonster(m)) continue
+        const d = Math.hypot(m.x - targetX, m.y - targetY)
+        if (d <= bestDist) {
+          bestDist = d
+          bestTarget = m
         }
       }
-
-      const chargeCounts: Map<number, number> | undefined = (unit as any).chargeCounts
-      if (chargeCounts && chargeCounts.size > 0) {
-        for (const [cSkill, count] of chargeCounts.entries()) {
-          // 1.13c progressive release (0x6FB52950 / Skills.txt cltprgfunc1..3): with `prgstack` (0x6FB52A97) every
-          // tier up to the charge count runs, otherwise only the charge count's tier.
-          const cRow = getSkillClientRow113c(cSkill)
-          if (!cRow || count <= 0) continue
-          const tiers = cRow.prgStack ? Array.from({ length: count }, (_, i) => i + 1) : [count]
-          for (const tier of tiers) {
-            spawnMartialArtsReleaseTierImpl.call(this, unit, cSkill, tier, targetX, targetY)
-          }
-        }
-        // Clear all charges and overlays
-        for (let st = 122; st <= 127; st++) {
-          unit.states.remove(st)
-          if (isSelf) this._self.states.delete(st)
-        }
-        unit.overlays = unit.overlays.filter(
-          (o) =>
-            !o.token.startsWith('progressive_') &&
-            !o.token.startsWith('tigerstrike') &&
-            !o.token.startsWith('cobrastrike'),
-        )
-        chargeCounts.clear()
+      if (bestTarget) {
+        this.attachUnitOverlay(bestTarget, 'dragonflight', false)
       }
     }
 
@@ -6345,7 +9035,8 @@ export function applySkillCastToUnitImpl(
       skillId !== 223 &&
       skillId !== 228 &&
       skillId !== 258 &&
-      skillId !== 267
+      skillId !== 267 &&
+      skillId !== 314
     ) {
       const wasBuffStateSet = unit.states.has(buffStateId)
       unit.states.add(buffStateId)
@@ -6374,11 +9065,13 @@ export function applySkillCastToUnitImpl(
     )
     if (actionFrameDelayMs > 0) {
       const firstDelayMs =
-        skillId === 140 ? Math.max(40, Math.round((3 / 12) * durationMs)) : actionFrameDelayMs
+        skillId === 140 || skillId === 133 || skillId === 147
+          ? Math.max(40, Math.round((3 / 12) * durationMs))
+          : actionFrameDelayMs
       castState.missileFireDelayMs = firstDelayMs
       castState.missileSkillLevel = effectiveLevel
       castState.missileSpawned = false
-      if (skillId === 140) {
+      if (skillId === 140 || skillId === 133 || skillId === 147) {
         castState.secondMissileFireDelayMs = Math.max(
           firstDelayMs + 40,
           Math.round((8 / 12) * durationMs),
@@ -6386,27 +9079,23 @@ export function applySkillCastToUnitImpl(
         castState.secondMissileSpawned = false
       }
     } else {
-      this.emitSkillKeyframeSound({
-        skillId,
-        flag: 1,
-        x: unit.x,
-        y: unit.y,
-        unitId: unit.id,
-        unitType: unit.unitType,
-        local: isSelf,
-      })
-      this.spawnMissilesForSkill(unit, skillId, targetX, targetY, effectiveLevel)
-    }
-
-    const delayFrames = SKILLS_BY_ID[skillId]?.delay ?? 0
-    if (delayFrames > 0) {
-      const delayMs = delayFrames * 40
-      this._skillDelayUntilMs = now + delayMs
-      this._skillDelayDurationMs = delayMs
-      unit.states.add(121)
-      if (isSelf) {
-        this._self.states.add(121)
+      // 1.13c SKILLS_ClientDo (0x6FB52E4B..0x6FB52E55): gate Do keyframe sound strictly on Do return value.
+      const doOk = this.spawnMissilesForSkill(unit, skillId, targetX, targetY, effectiveLevel)
+      castState.missileSpawned = true
+      if (doOk !== false) {
+        this.emitSkillKeyframeSound({
+          skillId,
+          flag: 1,
+          x: unit.x,
+          y: unit.y,
+          unitId: unit.id,
+          unitType: unit.unitType,
+          local: isSelf,
+        })
       }
+    }
+    if (getSkillClientRow113c(skillId)?.cltDoFunc === 16) {
+      advanceCltDo16JabSeqEvents0x6FAC4F40(this, unit, 0)
     }
   }
 }
@@ -6437,10 +9126,9 @@ export function findHostileMeleeTargetMonster113c(
       !explicit.dead &&
       explicit.id !== caster.id &&
       !world.isFriendlyOrNonHostileMonster(explicit) &&
-      !isMonsterSubmergedMode113c(
-        explicit.classId,
-        explicit.mode,
-        explicit.castState?.skillId ?? explicit.lastSkillId,
+      !isUnitTargetableCleared113c(
+        explicit,
+        world.npcMotion?.getUnit(explicit.id)?.dwFlags,
       ) &&
       Math.hypot(explicit.x - targetX, explicit.y - targetY) <= Math.max(maxDist, 12)
     ) {
@@ -6454,7 +9142,7 @@ export function findHostileMeleeTargetMonster113c(
       m.dead ||
       m.id === caster.id ||
       world.isFriendlyOrNonHostileMonster(m) ||
-      isMonsterSubmergedMode113c(m.classId, m.mode, m.castState?.skillId ?? m.lastSkillId)
+      isUnitTargetableCleared113c(m, world.npcMotion?.getUnit(m.id)?.dwFlags)
     ) {
       continue
     }
@@ -6623,44 +9311,67 @@ export function syncSelfRightHandAuraStateImpl(this: ClientWorldInternal, skillI
 }
 
 /**
- * 1.13c `SKILLS_SrvDo039_FoF_BoI_ProgressiveFn3` (`SkillAss.cpp:621-677` / `SkillCltDoFunc[9]` `0x6FAF1780` -> `0x6FAF1100`):
- * Rolls `nRand = SEED_RollRandomNumber(unitSeed)`, initializes a local `D2SeedStrc` with `SEED_InitLowSeed(seed, nRand)`,
- * and attempts `nRange²` random points `(dx, dy)` where `dx = nRange - SEED_RollLimitedRandomNumber(seed, 2 * nRange)`,
- * spawning the progressive missile whenever `dx² + dy² <= nRange²`.
+ * 1.13c `D2Client.dll 0x6FAF1100` (called by `SkillCltDoFunc[9]` `0x6FAF1780` with `edx = targetX`):
+ * Initializes a local `D2SeedStrc` with `D2Common.#10614(seed, Math.floor(targetX))` (never advancing `unitSeed`),
+ * runs `nRange^2` trials of `nRange - RAND(2 * nRange)`, keeps `dx^2 + dy^2 <= nRange^2`, and filters each
+ * candidate via `hasRoomAt` (`0x6FAB1400`) when supplied. (Legacy export name preserved; delegates to
+ * `computeDiskScatterPoints0x6FAF1100`.)
  */
 export function computeSrvDo039ScatterPoints113c(
   targetX: number,
   targetY: number,
   nRange: number,
-  unitSeed: D2SeedStrc,
+  _unitSeed?: D2SeedStrc,
+  hasRoomAt?: (x: number, y: number) => boolean,
 ): { x: number; y: number }[] {
-  const out: { x: number; y: number }[] = []
-  if (!(nRange > 0)) return out
-  const nRand = SEED_RollRandomNumber(unitSeed)
-  const seed: D2SeedStrc = { lo: 0, hi: 0 }
-  SEED_InitLowSeed(seed, nRand)
-  const nArea = nRange * nRange
-  for (let i = 0; i < nArea; i++) {
-    const dx = nRange - SEED_RollLimitedRandomNumber(seed, 2 * nRange)
-    const dy = nRange - SEED_RollLimitedRandomNumber(seed, 2 * nRange)
-    if (dx * dx + dy * dy <= nArea) {
-      out.push({ x: targetX + dx, y: targetY + dy })
-    }
-  }
-  return out
+  return computeDiskScatterPoints0x6FAF1100(targetX, targetY, nRange, hasRoomAt)
 }
 
 /**
- * One martial-arts release tier (the `SkillCltDoFunc` slot named by Skills.txt `cltprgfunc[tier - 1]`, see
- * kb/skills/player/skills-ass-martial-arts.md):
- * - #259 Fists of Fire: tier 2 `fistsoffireexplode`, tier 3 `fistsoffirefirewall` on the SrvDo039 radius-4 disk
- *   (CltDo9 0x6FAF1780).
- * - #269 Claws of Thunder: tier 2 CltDo10 (0x6FAF07C0) 64-entry `clawsofthundernova` ring, tier 3 CltDo11
- *   (0x6FAF1690) 16 `clawsofthunderbolt`.
- * - #274 Blades of Ice: tier 2 `bladesoficeexplode`, tier 3 `bladesoficecubes` on the radius-3 disk (CltDo9).
- * - #280 Royal Strike: tier 1 CltDo14 (0x6FAF0880) `royalstrikemeteorcenter`, tier 2 CltDo83 (0x6FAF15A0)
- *   7 `royalstrikechainlightning`, tier 3 CltDo15 (0x6FAF14F0) 16 `royalstrikechaosice`.
+ * One martial-arts release tier (`SkillCltDoFunc[9/10/11/14/15/83]`):
+ * - `#259 Fists of Fire`: tier 2 `fistsoffireexplode` (r=4) & tier 3 `fistsoffirefirewall` (r=4) via `0x6FAF1100` disk scatter (`CltDo9 0x6FAF1780`).
+ * - `#269 Claws of Thunder`: tier 2 `CltDo10` (`0x6FAF07C0`) requires explicit `target`, 64-way `clawsofthundernova` ring centered on `target`;
+ *   tier 3 `CltDo11` (`0x6FAF1690` -> `0x6FAF1000`) requires explicit `target`, 16 `clawsofthunderbolt` on radius-30 table with `0x6FAF0130` (`PATHTYPE_CHARGEDBOLT` clamped to 77) & `#10637(1)`.
+ * - `#274 Blades of Ice`: tier 2 `bladesoficeexplode` (r=6) & tier 3 `bladesoficecubes` (r=3) via `0x6FAF1100` disk scatter (`CltDo9 0x6FAF1780`).
+ * - `#280 Royal Strike`: tier 1 `CltDo14` (`0x6FAF0880`) `royalstrikemeteorcenter`;
+ *   tier 2 `CltDo83` (`0x6FAF15A0` -> `0x6FAF0F00`) requires explicit `target`, 7 `royalstrikechainlightning` on radius-30 table with `0x6FAF0200` sinuous path & `#10637(7)`;
+ *   tier 3 `CltDo15` (`0x6FAF14F0` -> `0x6FAF0DF0`) 16 `royalstrikechaosice` with `targetX`-seeded random offsets, `#10637=RAND32`, `#10019=(u16(dy)<<16)|u16(dx)`.
  */
+export function refreshChannelCltSt15Or8_113c(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  castState: UnitCastState,
+  skillId: number,
+  isSelf: boolean,
+  spawnVisuals: boolean,
+): void {
+  const cltRow = getSkillClientRow113c(skillId)
+  if (!cltRow || (cltRow.cltStFunc !== 15 && cltRow.cltStFunc !== 8)) return
+  const skillOverlayRow = getSkillOverlayRow113c(skillId)
+  const wasInfernoActive = unit.states.has(12)
+  if (!wasInfernoActive) {
+    if (spawnVisuals) {
+      if (skillOverlayRow && skillOverlayRow.prgOverlay !== '') {
+        world.attachUnitOverlay(unit, skillOverlayRow.prgOverlay, false)
+      }
+      if (cltRow.prgSound > 0) {
+        world.pushSoundRequest({ soundId: cltRow.prgSound, skillId, local: isSelf })
+      }
+    }
+    unit.states.add(12)
+    if (isSelf) world._self.states.add(12)
+    unit.infernoStateUntilTick = world.frameCount + (cltRow.cltStFunc === 8 ? 20 : 21)
+    if (cltRow.cltStFunc === 8) {
+      unit.bladeFuryCooldownParam1 = 0
+      castState.skillParam1 = 0
+    }
+  } else {
+    castState.dwFrame = (cltRow.cltStFunc === 8 ? 11 : 8) << 8
+    castState.dwFrameRemain = cltRow.cltStFunc === 8 ? 0x800 : 0x500
+    unit.infernoStateUntilTick = world.frameCount + 7
+  }
+}
+
 export function spawnMartialArtsReleaseTierImpl(
   this: ClientWorldInternal,
   unit: ClientUnit,
@@ -6668,95 +9379,586 @@ export function spawnMartialArtsReleaseTierImpl(
   tier: number,
   targetX: number,
   targetY: number,
-): void {
-  const isSelf = unit.unitType === 'player' && (unit.id === this.selfId || this.selfId === 0)
-  const own = { ownerType: unit.unitType, ownerId: unit.id, sourceSkillId: cSkill }
+  explicitTarget?: ClientUnit | null,
+  skillLevel = 1,
+): boolean {
+  const slvl = Math.max(0, skillLevel)
+  const target =
+    explicitTarget === null
+      ? undefined
+      : (explicitTarget ?? resolveExplicitTargetUnit0x6FB55F70(this, unit))
+  const cx = target ? target.x : targetX
+  const cy = target ? target.y : targetY
+  const own = { ownerType: unit.unitType, ownerId: unit.id, sourceSkillId: cSkill, skillLevel: slvl }
+  const ownStationary = { ...own, missileCreateFlags: 1 }
+
   if (cSkill === 259) {
-    if (tier === 2) this.spawnMissileByKey('fistsoffireexplode', targetX, targetY, targetX, targetY, own)
-    if (tier === 3) {
-      for (const pt of computeSrvDo039ScatterPoints113c(targetX, targetY, 4, unit.seed)) {
-        this.spawnMissileByKey('fistsoffirefirewall', pt.x, pt.y, pt.x, pt.y, own)
+    const row = getSkillClientRow113c(259)
+    if (tier === 2 && row && row.cltMissileB !== '') {
+      for (const pt of computeCltDo09DiskScatter0x6FAF1100(this, cx, cy, row.params[0] ?? 4, unit.x, unit.y)) {
+        const m = this.spawnMissileByKey(row.cltMissileB, pt.x, pt.y, pt.x, pt.y, ownStationary)
+        m.vx = 0
+        m.vy = 0
       }
+      return true
     }
+    if (tier === 3 && row && row.cltMissileC !== '') {
+      for (const pt of computeCltDo09DiskScatter0x6FAF1100(this, cx, cy, row.params[1] ?? 4, unit.x, unit.y)) {
+        const m = this.spawnMissileByKey(row.cltMissileC, pt.x, pt.y, pt.x, pt.y, ownStationary)
+        m.vx = 0
+        m.vy = 0
+      }
+      return true
+    }
+    return false
   } else if (cSkill === 269) {
     if (tier === 2) {
-      // SKILLS_SrvDo036_ClawsOfThunder_ProgressiveFn2 (D2Game 0x6FCF6420): sub_6FD14170 from the target unit,
-      // 64 cltmissileb 'clawsofthundernova' on the radius-30 table, velocity = calc1 (empty for #269) + Vel.
-      const cotLevel = Math.max(1, (isSelf ? this._self.skills.get(cSkill) : undefined) ?? 1)
+      // CltDo10 (0x6FAF07C0): strictly requires explicit target unit (#10392, returns false if NULL).
+      if (!target) return false
       const cotNova = getMissileTxtData('clawsofthundernova')
-      spawnCltDo25Ring113c(this, cotNova.name, targetX, targetY, missileTxtVelocity113c(cotNova, cotLevel), {
-        ...own,
-        skillLevel: cotLevel,
-      })
+      spawnCltDo25Ring113c(this, cotNova.name, target.x, target.y, missileTxtVelocity113c(cotNova, slvl), own)
+      return true
     }
     if (tier === 3) {
-      for (let i = 0; i < 16; i++) {
-        const angle = (i / 16) * Math.PI * 2
-        const tx = targetX + Math.cos(angle) * 16
-        const ty = targetY + Math.sin(angle) * 16
-        this.spawnMissileByKey('clawsofthunderbolt', targetX, targetY, tx, ty, own)
-      }
-    }
-  } else if (cSkill === 274) {
-    if (tier === 2) this.spawnMissileByKey('bladesoficeexplode', targetX, targetY, targetX, targetY, own)
-    if (tier === 3) {
-      for (const pt of computeSrvDo039ScatterPoints113c(targetX, targetY, 3, unit.seed)) {
-        this.spawnMissileByKey('bladesoficecubes', pt.x, pt.y, pt.x, pt.y, own)
-      }
-    }
-  } else if (cSkill === 280) {
-    if (tier === 1) {
-      this.spawnMissileByKey('royalstrikemeteorcenter', targetX, targetY, targetX, targetY, own)
-    } else if (tier === 2) {
-      for (let i = 0; i < 7; i++) {
-        const angle = (i * 10 * Math.PI * 2) / 64
-        const tx = targetX + Math.cos(angle) * 16
-        const ty = targetY + Math.sin(angle) * 16
-        this.spawnMissileByKey('royalstrikechainlightning', targetX, targetY, tx, ty, own)
-      }
-    } else if (tier === 3) {
-      // 1.13c SkillCltDoFunc[15] (0x6FAF14F0 -> 0x6FAF0DF0): spawns 16 `royalstrikechaosice` (#569)
-      // rolling dx = RAND(40)-20, dy = RAND(40)-20 (dx=20 if both 0), storing TargetX = lowSeed
-      // and TargetY = (dy << 16) | (dx & 0xFFFF) for CltDo[58] (0x6FB625D0).
+      // CltDo11 (0x6FAF1690 -> 0x6FAF1000): strictly requires explicit target unit (#10392, returns false if NULL),
+      // seeds from unit.initSeed, loops i=0..60 step 4 on 64-entry radius-30 table, pInitFunc=0x6FAF0130, #10637(1).
+      if (!target) return false
       const localSeed: D2SeedStrc = { lo: 0, hi: 666 }
-      SEED_InitLowSeed(localSeed, unit.seed.lo >>> 0)
+      SEED_InitLowSeed(localSeed, (unit.initSeed ?? unit.seed.lo) >>> 0)
+      for (let i = 0; i < 64; i += 4) {
+        const tx = target.x + MARTIAL_RING64_DX_113C[i]!
+        const ty = target.y + MARTIAL_RING64_DY_113C[i]!
+        const boltSeed = SEED_RollRandomNumber(localSeed) >>> 0
+        const bolt = this.spawnMissileByKey('clawsofthunderbolt', target.x, target.y, tx, ty, {
+          ...own,
+          chargedBoltSeed: boltSeed,
+        })
+        bolt.cltCountdown = 1
+      }
+      return true
+    }
+    return false
+  } else if (cSkill === 274) {
+    const row = getSkillClientRow113c(274)
+    if (tier === 2 && row && row.cltMissileB !== '') {
+      for (const pt of computeCltDo09DiskScatter0x6FAF1100(this, cx, cy, row.params[0] ?? 6, unit.x, unit.y)) {
+        const m = this.spawnMissileByKey(row.cltMissileB, pt.x, pt.y, pt.x, pt.y, ownStationary)
+        m.vx = 0
+        m.vy = 0
+      }
+      return true
+    }
+    if (tier === 3 && row && row.cltMissileC !== '') {
+      for (const pt of computeCltDo09DiskScatter0x6FAF1100(this, cx, cy, row.params[1] ?? 3, unit.x, unit.y)) {
+        const m = this.spawnMissileByKey(row.cltMissileC, pt.x, pt.y, pt.x, pt.y, ownStationary)
+        m.vx = 0
+        m.vy = 0
+      }
+      return true
+    }
+    return false
+  } else if (cSkill === 280) {
+    const row = getSkillClientRow113c(280)
+    if (tier === 1) {
+      // CltDo14 (0x6FAF0880 -> 0x6FB51540): enforces x != 0 && y != 0 && distSq(caster, target) <= 10000
+      // before creating stationary (dwFlags = 1) cltmissilea ('royalstrikemeteorcenter' #564) with nSkillLevel = slvl;
+      // returns 1 unconditionally even when 0x6FB51540 drops the spawn (0x6FAF08F6).
+      if (!row || row.cltMissileA === '') return false
+      if (checkStationarySpawnRange0x6FB51540(unit, cx, cy)) {
+        const m = this.spawnMissileByKey(row.cltMissileA, cx, cy, cx, cy, ownStationary)
+        m.vx = 0
+        m.vy = 0
+      }
+      return true
+    } else if (tier === 2) {
+      // CltDo83 (0x6FAF15A0 -> 0x6FAF0F00): strictly requires explicit target unit, seeds from unit.initSeed,
+      // loops i=0..60 step 10 (7 bolts) on 64-entry radius-30 table, pInitFunc=0x6FAF0200 sinuous path, #10637(7).
+      if (!target) return false
+      const localSeed: D2SeedStrc = { lo: 0, hi: 666 }
+      SEED_InitLowSeed(localSeed, (unit.initSeed ?? unit.seed.lo) >>> 0)
+      for (let i = 0; i < 64; i += 10) {
+        const tx = target.x + MARTIAL_RING64_DX_113C[i]!
+        const ty = target.y + MARTIAL_RING64_DY_113C[i]!
+        const sinSeed = SEED_RollRandomNumber(localSeed) >>> 0
+        const bolt = this.spawnMissileByKey('royalstrikechainlightning', target.x, target.y, tx, ty, {
+          ...own,
+          sinuousSeed: sinSeed,
+        })
+        bolt.cltCountdown = 7
+      }
+      return true
+    } else if (tier === 3) {
+      // CltDo15 (0x6FAF14F0 -> 0x6FAF0DF0): seeds localSeed from targetX (#10614), 16 'royalstrikechaosice',
+      // dx/dy = RAND(40)-20 (dx=20 if both 0), #10637 = RAND32(localSeed), #10019 = (u16(dy)<<16)|u16(dx).
+      const localSeed: D2SeedStrc = { lo: 0, hi: 666 }
+      SEED_InitLowSeed(localSeed, Math.floor(cx) >>> 0)
       for (let i = 0; i < 16; i++) {
         let bdx = SEED_RollLimitedRandomNumber(localSeed, 40) - 20
         const bdy = SEED_RollLimitedRandomNumber(localSeed, 40) - 20
         if (bdx === 0 && bdy === 0) bdx = 20
-        const bolt = this.spawnMissileByKey('royalstrikechaosice', targetX, targetY, targetX + bdx, targetY + bdy, own)
-        bolt.cltCountdown = localSeed.lo >>> 0
+        const bolt = this.spawnMissileByKey('royalstrikechaosice', cx, cy, cx + bdx, cy + bdy, own)
+        bolt.cltCountdown = SEED_RollRandomNumber(localSeed) >>> 0
         bolt.cltCountdownY = ((bdy & 0xffff) << 16) | (bdx & 0xffff)
       }
+      return true
+    }
+    return false
+  }
+  return false
+}
+
+function resolveCorpseForCltSt113c(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  targetX?: number,
+  targetY?: number,
+): ClientUnit | undefined {
+  if (caster.targetUnit !== undefined) {
+    return resolveExplicitTargetUnit0x6FB55F70(world, caster)
+  }
+  if (targetX === undefined || targetY === undefined) return undefined
+  let best: ClientUnit | undefined
+  let bestDistSq = 16 // 4 subtiles
+  for (const m of world._monsters.values()) {
+    if (!isUnitDead0x6FB55440(m) && m.lifePct > 0) continue
+    const dSq = (m.x - targetX) ** 2 + (m.y - targetY) ** 2
+    if (dSq <= bestDistSq) {
+      bestDistSq = dSq
+      best = m
     }
   }
+  return best
 }
 
 /**
- * Outcome of the SkillCltStFuncs whose failure paths are verified (`D2Client.dll`):
- * - CltSt20 `0x6FB78410` (Raise Skeleton / Mage): `0x6FABC2DA` target unit NULL → 0; `0x6FABC5E0(target)` == 0 → 0.
- * - CltSt21 `0x6FB78330` (Corpse / Poison Explosion): target unit NULL → 0; for the local player `0x6FABC5F8(target)`
- *   == 0 → 0.
- * - CltSt5 `0x6FAF09B0` (Psychic Hammer / Dragon Flight): target unit NULL → 0; caster or target in a town room → 0;
- *   then the line-of-sight test `0x6FB562A0`.
- * The target is the caster's current target unit; the corpse checks are modelled as "the target is dead".
- * Every other start function is treated as succeeding.
+ * Outcome of ALL `SkillCltStFunc` validation gates (`D2Client.dll 0x6FB51CF0`), covering all 13
+ * `stsuccessonly=1` `Skills.txt` slots (`5, 17, 20, 21, 23, 24, 25, 26, 28, 29, 30, 31, 53`) plus `13` (Strafe ammo):
+ * - `CltSt5`  (`0x6FAF09B0`, #253 Psychic Hammer, #275 Dragon Flight): explicit living target, non-town.
+ * - `CltSt13` (`0x6FAC5500`, #26 Strafe): ammo verification via `0x6FB50A30`.
+ * - `CltSt17` (`0x6FB23C10`, #62 Hydra): non-town, non-zero target coords, unblocked cell.
+ * - `CltSt20` (`0x6FB78410`, #70/#80 Raise Skeleton / Mage): selectable dead monster corpse.
+ * - `CltSt21` (`0x6FB78330`, #74/#83/#351 Corpse / Poison Explosion): selectable dead monster corpse.
+ * - `CltSt23` (`0x6FB782A0`, #90 Iron Golem): ground metallic item target (`unitType === 'item'`).
+ * - `CltSt24` (`0x6FB78620`, #95 Revive): `isValidReviveCorpse0x6FB784A0`.
+ * - `CltSt25` (`0x6FADBF40`, #107/#352 Charge): active local-player re-entry guard.
+ * - `CltSt26` (`0x6FB76400`, #131 Find Potion): selectable dead SOFT monster corpse (`MonStats2.SOFT`).
+ * - `CltSt28` (`0x6FB76350`, #142 Find Item): selectable dead monster corpse (`CORPSESEL`, SOFT checked in Do[40]).
+ * - `CltSt29/30/31` (`#132 Leap`, `#143 Leap Attack`, `#151 Whirlwind`): local `STATE_UNINTERRUPTABLE (54)` & active re-entry guard.
+ * - `CltSt53` (`0x6FAC51B0`, #106 Zeal): valid skill row / non-town.
  */
-export function cltStSucceeds113c(world: ClientWorldInternal, caster: ClientUnit, skillId: number): boolean {
+export function cltStSucceeds113c(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  skillId: number,
+  targetX?: number,
+  targetY?: number,
+  prevCastSkillId: number | undefined = caster.castState?.skillId,
+  prevUsedSkillFlags: number = caster.usedSkillFlags ?? 0,
+  skillLevel: number = caster.castState?.skillLevel ?? caster.skillLevel ?? 1,
+): boolean {
   const row = getSkillClientRow113c(skillId)
   if (!row) return true
   const f = row.cltStFunc
-  if (f !== 20 && f !== 21 && f !== 5) return true
-  const ref = caster.targetUnit
-  const target = ref !== undefined ? (world.getUnit(ref.unitType as any, ref.id) ?? world._monsters.get(ref.id)) : undefined
-  if (!target || target === caster) return false
-  if (f === 20 || f === 21) {
-    const isDead =
-      target.dead === true ||
-      (target.flags & 0x10000) !== 0 ||
-      (target.unitType === 'monster' && (target.mode === 0 || target.mode === 12)) ||
-      (target.unitType === 'player' && (target.mode === 0 || target.mode === 17))
-    return isDead && !target.states.has(118)
+  const isSelf = caster.unitType === 'player' && (caster.id === world.selfId || world.selfId === 0)
+
+  if (f === 1) {
+    // D2Client.dll 0x6FB50EA0 (#0 Attack): bow/xbow calls CheckAmmo (0x6FB50A30); melee rejects tpot (0x26).
+    return checkPlayerAttackWeapon0x6FB50EA0(world, caster)
   }
-  return !isTownLevel(world.areaId)
+  if (f === 2) {
+    // D2Client.dll 0x6FB50E70 (#2 Throw & #4 Left Hand Throw): CheckAmmo (0x6FB50A30) + active weapon != NULL.
+    return checkPlayerThrowStart0x6FB50E70(world, caster, skillId)
+  }
+  if (f === 7) {
+    // D2Client.dll 0x6FAF01A0 (#264 Cloak of Shadows): rejects recast while Skills.txt aurastate (153) is active.
+    const auraState = row.auraState
+    if (auraState < 0 || auraState >= 185) return false
+    return !caster.states.has(auraState)
+  }
+  if (f === 11 || f === 13) {
+    // D2Client.dll 0x6FAC4F30 (CltSt[11], 19 bow/jav/throw skills) & 0x6FAC5500 (CltSt[13], #26 Strafe).
+    return checkPlayerAmmo0x6FB50A30(world, caster, skillId)
+  }
+  if (f === 17 || f === 22) {
+    // D2Client.dll 0x6FB23C10 (CltSt[17] #62 Hydra) & 0x6FB78510 (CltSt[22] #78 Bone Wall / #88 Bone Prison):
+    // 1) pRoom = D2Common.#10331(caster); NULL -> 0;
+    // 2) (x, y) = 0x6FB51340 (target unit / path target, facing point when either coordinate is 0);
+    // 3) pTargetRoom = 0x6FAB1400(pRoom, x, y) — the caster's room or one of its near rooms; NULL -> 0;
+    // 4) unless Skills.txt `InTown` (+0x05 bit 0) is set, a town target room (D2Common.#10057) -> 0.
+    // A world that has received no S2C 0x07 room reveal carries no room partition at all; it is one room of
+    // level `world.areaId` (the convention of CltSt[5] below and of filter bit 0x100 in 0x6FB51620).
+    const coords = resolveSkillTargetCoordinates0x6FB51340(world, caster, targetX, targetY)
+    let targetArea: number
+    if (world._revealedRooms.size > 0) {
+      const rooms = world.resolveNearRoom0x6FAB1400(caster.x, caster.y, coords.x, coords.y) as {
+        readonly fromArea: number
+        readonly targetArea: number
+      }
+      if (rooms.fromArea <= 0 || rooms.targetArea <= 0) return false
+      targetArea = rooms.targetArea
+    } else {
+      targetArea = world.areaId
+    }
+    if (!isSkillAllowedInTown(skillId) && isTownLevel(targetArea)) return false
+    return true
+  }
+  if (f === 25) {
+    if (isSelf && prevCastSkillId === skillId && (prevUsedSkillFlags & 1) !== 0) {
+      return false
+    }
+    return true
+  }
+  if (f === 29 || f === 30 || f === 31) {
+    const res = runMovementSkillCltSt113c(
+      world,
+      caster,
+      f,
+      skillId,
+      targetX,
+      targetY,
+      skillLevel,
+      prevCastSkillId,
+      prevUsedSkillFlags,
+    )
+    if (!res.ok) return false
+    if (res.fallbackAttack) {
+      return queueMeleeAttackFallback0x6FB53040(world, caster, res.target)
+    }
+    return true
+  }
+  if (f === 32) {
+    // D2Client.dll 0x6FB07200 (CltSt[32], #161 MagottUp):
+    // 1) D2Common.#10595 anim init; 2) dwFlags |= 0x0E; 3) pile missile (spawned in applySkillCastToUnitImpl);
+    // 4) D2Common.#10589 size + #10509 free-tile search (mask 0x1c09, radius 50); 5) #10075 relocate;
+    // 6) #10565(room, x, y, pattern=1, mask=0x1000).
+    const npcUnit = caster.unitType === 'monster' ? world.npcMotion?.getUnit(caster.id) : undefined
+    if (npcUnit) {
+      world.npcMotion.initAnimStartFrame10595(npcUnit)
+    }
+    setUnitTargetFlags0x0E113c(world, caster, true)
+    const ox = Math.floor(caster.x)
+    const oy = Math.floor(caster.y)
+    if (world._revealedRooms.size > 0 && world.resolveAreaFromRevealedRooms(ox, oy) <= 0) {
+      return false
+    }
+    const unitSize =
+      caster.unitType === 'monster'
+        ? getMonsterSizeXByHcIdx(caster.classId)
+        : caster.unitType === 'player'
+          ? 2
+          : caster.unitType === 'object'
+            ? (caster.objectMeta?.sizeX ?? 1)
+            : 1
+    const isCellBlocked = (cx: number, cy: number): boolean =>
+      world.isSubTileBlockedByMask113c(cx, cy, 0x1c09, ox, oy)
+    const free = collisionGetFreeCoordinates(
+      (cx, cy) => !isBlockedWithUnitSize(isCellBlocked, cx, cy, unitSize),
+      ox,
+      oy,
+      50,
+      1,
+    )
+    if (!free) return false
+    const pathUnit =
+      caster.unitType === 'monster'
+        ? npcUnit
+        : world.resolvePathUnitForNpcMotion?.(unitTypeToId(caster.unitType), caster.id)
+    const pPath = pathUnit?.pDynamicPath
+    if (!pathUnit || !pPath) return false
+    const destRoom = world.npcMotion?.findOrCreateRoomAt(free.x, free.y, pPath.pRoom) ?? null
+    if (!destRoom) return false
+    if (D2Common_10231(pPath, pathUnit, destRoom, free.x, free.y) === 0) return false
+    caster.x = free.x
+    caster.y = free.y
+    caster.targetX = free.x
+    caster.targetY = free.y
+    world.setSubTileCollisionPattern113c(free.x, free.y, 1, 0x1000, free.x, free.y)
+    return true
+  }
+  if (f === 33) {
+    // D2Client.dll 0x6FB06BB0 (CltSt[33], #162 MagottDown):
+    // clears dwFlags &= ~0x0E and removes pattern-5 collision mask 0x1000 at caster position (#11073).
+    setUnitTargetFlags0x0E113c(world, caster, false)
+    const cx = Math.floor(caster.x)
+    const cy = Math.floor(caster.y)
+    world.clearSubTileCollisionPattern113c(cx, cy, 5, 0x1000, cx, cy)
+    return true
+  }
+  if (f === 34) {
+    // D2Client.dll 0x6FB07120 (CltSt[34], #164 AndrialSpray):
+    // requires confirmed target unit (0x6FADA0B0 + #10392); returns 0 without writing params if NULL.
+    const target = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+    if (!target) return false
+    const tx = Math.floor(target.x)
+    const ty = Math.floor(target.y)
+    caster.usedSkillParams = { skillId, param1: tx, param2: ty }
+    const cs = caster.castState
+    if (cs && cs.skillId === skillId) {
+      cs.skillParam1 = tx
+      cs.skillParam2 = ty
+      ;(cs as any).andarialSprayTargetX = tx
+      ;(cs as any).andarialSprayTargetY = ty
+      ;(cs as any).andarialSprayStep = 0
+      cs.dwFrame = 0
+    }
+    return true
+  }
+  if (f === 35) {
+    // D2Client.dll 0x6FB07060 (CltSt[35], #166 Swarm Move):
+    // requires confirmed target unit (#10392) and dynamic path; sets dist=5 (#10168), pathType=2 (#10647),
+    // computes path (#10334), falls back to pathType=1 when #10800 <= 0, then sets usedSkillFlags=1 (#10137).
+    const target = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+    if (!target) return false
+    const pathUnit =
+      caster.unitType === 'monster'
+        ? world.npcMotion?.getUnit(caster.id)
+        : world.resolvePathUnitForNpcMotion?.(unitTypeToId(caster.unitType), caster.id)
+    const pPath = pathUnit?.pDynamicPath
+    if (!pathUnit || !pPath) return false
+    if (!pPath.pRoom) {
+      pPath.pRoom = world.npcMotion?.findOrCreateRoomAt(Math.floor(caster.x), Math.floor(caster.y), null) ?? null
+    }
+    const targetPathUnit = world.resolvePathUnitForNpcMotion?.(unitTypeToId(target.unitType), target.id) ?? null
+    if (!targetPathUnit) return false
+    world.npcMotion?.findOrCreateRoomAt(Math.floor(target.x), Math.floor(target.y), pPath.pRoom)
+    PATH_SetTargetUnit(pPath, targetPathUnit)
+    PATH_SetNewDistance(pPath, 5)
+    PATH_SetType(pPath, 2)
+    D2Common_10142(pPath, pathUnit, 0)
+    if (PATH_GetNumberOfPathPoints(pPath) <= 0) {
+      PATH_SetType(pPath, 1)
+      D2Common_10142(pPath, pathUnit, 0)
+      if (PATH_GetNumberOfPathPoints(pPath) <= 0) return false
+    }
+    caster.pathType = pPath.dwPathType
+    caster.usedSkillFlags = 1
+    return true
+  }
+  if (f === 36) {
+    // D2Client.dll 0x6FB06A60 (CltSt[36], #167 Nest / #320 EvilHutSpawner):
+    // calls D2Common.#11086(caster, 1, skillId, slvl, &mode, &x, &y) -> MonStats.txt spawn/spawnx/spawny
+    // (returns 0 if spawnId < 0; both #167 and #320 have empty Skills.txt summon for non-monsters).
+    // Stores (x, y) in Param2/Param3 (#10554/#10748) and stamps pattern-1 collision 0x100 (#10565).
+    if (caster.unitType !== 'monster') return false
+    const spawnInfo = getMonsterSpawnInfo113c(caster.classId)
+    if (!spawnInfo || spawnInfo.spawnId < 0) return false
+    const sx = Math.floor(caster.x) + spawnInfo.spawnX
+    const sy = Math.floor(caster.y) + spawnInfo.spawnY
+    const prevP1 =
+      caster.castState?.skillId === skillId && caster.castState.skillParam1 !== undefined
+        ? caster.castState.skillParam1
+        : caster.usedSkillParams?.skillId === skillId
+          ? caster.usedSkillParams.param1
+          : 0
+    caster.usedSkillParams = { skillId, param1: prevP1, param2: sx, param3: sy }
+    if (caster.castState && caster.castState.skillId === skillId) {
+      caster.castState.skillParam2 = sx
+      caster.castState.skillParam3 = sy
+    }
+    caster.nestCollisionX = sx
+    caster.nestCollisionY = sy
+    world.setSubTileCollisionPattern113c(sx, sy, 1, 0x100, caster.x, caster.y)
+    return true
+  }
+  if (f === 37) {
+    // D2Client.dll 0x6FB069C0 (CltSt[37], #176 Submerge): clears dwFlags &= ~0x0E and returns 1.
+    setUnitTargetFlags0x0E113c(world, caster, false)
+    return true
+  }
+  if (f === 38) {
+    // D2Client.dll 0x6FB069A0 (CltSt[38], #180 Emerge / #293 Self-resurrect): sets dwFlags |= 0x0E and returns 1.
+    setUnitTargetFlags0x0E113c(world, caster, true)
+    return true
+  }
+  if (f === 39) {
+    // D2Client.dll 0x6FB07000 (CltSt[39], #181 Resurrect / #327 Resurrect2):
+    // requires confirmed target unit (#10392); clears UNITFLAGEX_NODRAW (0x40000) on caster.
+    const target = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+    if (!target) return false
+    caster.clientNoDraw = false
+    if (caster.unitType === 'monster') {
+      const npcUnit = world.npcMotion?.getUnit(caster.id)
+      if (npcUnit) npcUnit.dwFlagEx = (npcUnit.dwFlagEx & ~0x40000) >>> 0
+    }
+    return true
+  }
+  if (f === 40) {
+    // D2Client.dll 0x6FB06930 (CltSt[40], #193 DiabLight): initializes Param1 = eval(cltcalc1) (#10243).
+    const rawCalc1 = row.cltCalc[0] ?? ''
+    const cadence = rawCalc1 !== '' && Number.isFinite(Number(rawCalc1)) ? Math.trunc(Number(rawCalc1)) : 0
+    writeSkillParam1_113c(caster, skillId, cadence)
+    return true
+  }
+  if (f === 41) {
+    // D2Client.dll 0x6FB066E0 (CltSt[41], #198 DiabRun): clears active skill flags to 0 (#10137) and returns 1.
+    caster.usedSkillFlags = 0
+    return true
+  }
+  if (f === 42) {
+    // D2Client.dll 0x6FB06EE0 (CltSt[42], #206 Mosquito: calc1=4, calc2=7):
+    // requires confirmed target unit (#10392); seeds local RNG with casterGUID + targetGUID (#10936/#10614),
+    // rolls count in [calc1, calc2) clamped >= 1, and stores Param1=count, Param2=targetGUID, Param3=targetType.
+    const target = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+    if (!target) return false
+    const localSeed: D2SeedStrc = { lo: 0, hi: 0 }
+    SEED_InitSeed(localSeed)
+    SEED_InitLowSeed(localSeed, ((caster.id >>> 0) + (target.id >>> 0)) >>> 0)
+    const calc1 = 4
+    const calc2 = 7
+    const count = Math.max(1, calc1 + SEED_RollLimitedRandomNumber(localSeed, calc2 - calc1))
+    const targetGuid = target.id >>> 0
+    const targetTypeId = unitTypeToId(target.unitType)
+    caster.usedSkillParams = { skillId, param1: count, param2: targetGuid, param3: targetTypeId }
+    if (caster.castState && caster.castState.skillId === skillId) {
+      caster.castState.skillParam1 = count
+      caster.castState.skillParam2 = targetGuid
+      caster.castState.skillParam3 = targetTypeId
+    }
+    return true
+  }
+  if (f === 50) {
+    // D2Client.dll 0x6FB74A20 (CltSt[50], #312 mon death sentry):
+    // requires confirmed target unit (0x6FADA0B0 + #10392, NO #10096 corpse check); returns 0 if NULL.
+    // Locks target (x, y) into Param1/Param2 (#10243/#10554) for CltDo[78].
+    const target = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+    if (!target) return false
+    const tx = Math.floor(target.x)
+    const ty = Math.floor(target.y)
+    caster.usedSkillParams = { skillId, param1: tx, param2: ty }
+    const cs = caster.castState
+    if (cs && cs.skillId === skillId) {
+      cs.skillParam1 = tx
+      cs.skillParam2 = ty
+    }
+    return true
+  }
+  if (f === 51) {
+    // D2Client.dll 0x6FB74990 (CltSt[51], #314 fenris rage):
+    // requires confirmed target unit (0x6FADA0B0 + #10392, no proximity fallback) passing D2Common.#10096
+    // (0x6FDA00E0: monster, mode === 12, no udead state, MonStats2 flag 7 corpseSel & flag 12 soft).
+    // Caches (corpseX, corpseY, corpseClassId) into Param1..3 (#10243/#10554/#10748) for CltDo[79].
+    const target = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+    if (!target || target.unitType !== 'monster') return false
+    if (target.mode !== 12) return false
+    if (hasUdeadState113c(target)) return false
+    if (
+      !Number.isInteger(target.classId) ||
+      target.classId < 0 ||
+      target.classId >= MONSTATS_113C_ROWS.length ||
+      !hasMonStats2Flag(target.classId, MONSTATS2_FLAGINDEX.CORPSESEL) ||
+      !hasMonStats2Flag(target.classId, MONSTATS2_FLAGINDEX.SOFT)
+    ) {
+      return false
+    }
+    const tx = Math.floor(target.x)
+    const ty = Math.floor(target.y)
+    caster.usedSkillParams = { skillId, param1: tx, param2: ty, param3: target.classId }
+    const cs = caster.castState
+    if (cs && cs.skillId === skillId) {
+      cs.skillParam1 = tx
+      cs.skillParam2 = ty
+      cs.skillParam3 = target.classId
+    }
+    return true
+  }
+  if (f === 53) {
+    return !isTownLevel(world.areaId)
+  }
+  if (f === 5) {
+    // D2Client.dll 0x6FAF09B0 (CltSt[5], #253 Psychic Hammer / #275 Dragon Flight):
+    // 1) target = D2Common.#10392 after the 0x6FADA0B0 sync (which only drops a target unit that no longer
+    //    exists); NULL -> 0;
+    // 2) caster room in town (#10057(#10331(caster))) -> 0; 3) target room in town -> 0 (a NULL room is not town);
+    // 4) target unit type must be player (0) or monster (1) (0x6FAF0A0D..0x6FAF0A16);
+    // 5) result = 0x6FB562A0(target, caster) != 0. Nothing here tests the target's life: 0x6FB562A0 only has a
+    //    dead-PLAYER branch (0x6FB5644F..0x6FB5646B) and decides monsters by MonStats2 / alignment (#10666).
+    const target = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+    if (!target) return false
+    const roomArea = (u: ClientUnit): number =>
+      world._revealedRooms.size > 0 ? world.resolveAreaFromRevealedRooms(u.x, u.y) : world.areaId
+    if (isTownLevel(roomArea(caster))) return false
+    if ((target as { inTown?: boolean }).inTown === true || isTownLevel(roomArea(target))) return false
+    if (target.unitType !== 'player' && target.unitType !== 'monster') return false
+    return areClientUnitsHostile0x6FB562A0(world, caster, target)
+  }
+  if (f === 23) {
+    // 0x6FB782A0 (#90 Iron Golem): UNIT_ITEM, strict mode===3, metal (bitfield1 & 2),
+    // ITEMFLAG_IDENTIFIED (0x10), valid room, unclaimed (!#11160).
+    let target = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+    if (!target && caster.targetUnit === undefined && targetX !== undefined && targetY !== undefined) {
+      for (const u of world._units.values()) {
+        if (u.unitType === 'item' && !u.dead && Math.hypot(u.x - targetX, u.y - targetY) <= 4) {
+          target = u
+          break
+        }
+      }
+    }
+    return isValidIronGolemItem0x6FB782A0(world, target)
+  }
+  if (f === 24) {
+    const corpse = resolveCorpseForCltSt113c(world, caster, targetX, targetY)
+    return isValidReviveCorpse0x6FB784A0(corpse)
+  }
+  if (f === 20 || f === 21 || f === 26 || f === 28) {
+    // Snapshot written by CltSt[20] / CltSt[21] into the used skill (D2Common.#10243 / #10554 / #10748 ->
+    // Param1 / Param2 / Param3) so the Do function still has the corpse data if the corpse unit is gone.
+    const snapshot = (corpse: ClientUnit, withClassId: boolean): void => {
+      const param1 = Math.floor(corpse.x)
+      const param2 = Math.floor(corpse.y)
+      caster.usedSkillParams = withClassId
+        ? { skillId, param1, param2, param3: corpse.classId }
+        : { skillId, param1, param2 }
+      const cs = caster.castState
+      if (!cs || cs.skillId !== skillId) return
+      cs.skillParam1 = param1
+      cs.skillParam2 = param2
+      if (withClassId) cs.skillParam3 = corpse.classId
+    }
+    // 0x6FB78330 (CltSt[21] #74/#83/#351): only the local player (`caster == gpPlayer`, 0x6FB78387) has its
+    // target validated by D2Common.#11157; every other caster passes with any non-NULL target unit.
+    if (f === 21 && !isSelf) {
+      const target = resolveExplicitTargetUnit0x6FB55F70(world, caster)
+      if (!target) return false
+      snapshot(target, true)
+      return true
+    }
+    const target = resolveCorpseForCltSt113c(world, caster, targetX, targetY)
+    // D2Common.#11157 (0x6FD9FFD0) / #10678 (0x6FDA0090) / #10096 (0x6FDA00E0) / #10444(unit, 0) (0x6FDA0150):
+    // unit type monster, mode exactly 12 (DEAD), no States.txt `udead` state ([sgptDataTables+0x150] mask),
+    // MonStats2 flag 7 (`corpseSel`).
+    if (!target || target.unitType !== 'monster') return false
+    if (target.mode !== 12) return false
+    if (hasUdeadState113c(target)) {
+      return false
+    }
+    if (
+      !Number.isInteger(target.classId) ||
+      target.classId < 0 ||
+      target.classId >= MONSTATS_113C_ROWS.length ||
+      !hasMonStats2Flag(target.classId, MONSTATS2_FLAGINDEX.CORPSESEL)
+    ) {
+      return false
+    }
+    if (f === 20) {
+      // 0x6FDA01A4..0x6FDA01C5: MonStats `Velocity` (+0x32) must be non-zero; 0x6FB7846C..0x6FB78483 then
+      // stores the corpse (x, y) in Param1 / Param2.
+      if ((MONSTATS_113C_ROWS[target.classId]?.velocity ?? 0) === 0) {
+        return false
+      }
+      snapshot(target, false)
+      return true
+    }
+    if (f === 21) {
+      // 0x6FB78399..: corpse (x, y, classId) -> Param1 / Param2 / Param3.
+      snapshot(target, true)
+      return true
+    }
+    if (f === 26) {
+      // 0x6FB76400 -> D2Common.#10096 (#131 Find Potion / #150 Grim Ward): additionally MonStats2 flag 12 (`soft`).
+      return hasMonStats2Flag(target.classId, MONSTATS2_FLAGINDEX.SOFT)
+    }
+    // 0x6FB76350 -> D2Common.#10678 (#142 Find Item).
+    return true
+  }
+  return true
 }

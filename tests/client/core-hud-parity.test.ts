@@ -714,9 +714,10 @@ describe('Core HUD Parity Suite (Issues #636–#641)', () => {
         assets,
         font,
       )
+      // D2Client.dll 0x6FAD6AF3..0x6FAD6B0E: D2gfx#10010(left, y, left + expFill, y) draws inclusive endpoints -> width = expFill + 1 = 60.
       expect(fills).toEqual([
-        { x: 256, y: 562, w: 59, h: 1, color: EXP_BAR_COLOR },
-        { x: 256, y: 563, w: 59, h: 1, color: EXP_BAR_COLOR },
+        { x: 256, y: 562, w: 60, h: 1, color: EXP_BAR_COLOR },
+        { x: 256, y: 563, w: 60, h: 1, color: EXP_BAR_COLOR },
       ])
 
       fills.length = 0

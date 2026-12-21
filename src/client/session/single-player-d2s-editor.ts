@@ -19,6 +19,7 @@
  */
 
 import { CANONICAL_QUESTS_BY_ACT, type CanonicalQuestItem } from '../../common/data/canonical-quest-data.ts'
+import { formatUint32WithCommas113c } from '../../common/ui/d2lang-text-113c.ts'
 import { getInventoryGoldLimit, STASH_GOLD_CAP } from '../../common/items/inventory-model.ts'
 import {
   getExpThreshold113c,
@@ -1360,17 +1361,19 @@ export function applyD2sEditorDraft(draft: D2sEditorDraft): D2sEditorApplyResult
   let gold = Math.max(0, Math.trunc(draft.gold))
   if (gold > invGoldCap) {
     gold = invGoldCap
+    const invGoldCapText = formatUint32WithCommas113c(invGoldCap)
     warnings.push({
-      zh: `背包金币已按 Lv.${level} 原版上限截断为 ${invGoldCap.toLocaleString()}`,
-      en: `Inventory gold clamped to 1.13c Lv.${level} cap (${invGoldCap.toLocaleString()})`,
+      zh: `背包金币已按 Lv.${level} 原版上限截断为 ${invGoldCapText}`,
+      en: `Inventory gold clamped to 1.13c Lv.${level} cap (${invGoldCapText})`,
     })
   }
   let goldBank = Math.max(0, Math.trunc(draft.goldBank))
   if (goldBank > STASH_GOLD_CAP) {
     goldBank = STASH_GOLD_CAP
+    const stashGoldCapText = formatUint32WithCommas113c(STASH_GOLD_CAP)
     warnings.push({
-      zh: `储物箱金币已按 1.13c 上限截断为 ${STASH_GOLD_CAP.toLocaleString()}`,
-      en: `Stash gold clamped to 1.13c cap (${STASH_GOLD_CAP.toLocaleString()})`,
+      zh: `储物箱金币已按 1.13c 上限截断为 ${stashGoldCapText}`,
+      en: `Stash gold clamped to 1.13c cap (${stashGoldCapText})`,
     })
   }
 

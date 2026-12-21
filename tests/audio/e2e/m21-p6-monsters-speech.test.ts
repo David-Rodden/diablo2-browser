@@ -598,8 +598,9 @@ describe('M21-P6 #948 — F24 NPC Speech Opus WebM streams (`pack-speech.ts`, `s
         sampleFacts: oracleSampleFacts,
       })
 
-      // Start a continuous non-solo loop (e.g. rain id 64) at full volume:
-      records.play(64, { volume: 255 })
+      // Start a continuous non-solo loop (e.g. rain id 64, FadeIn=12) at full volume;
+      // pass explicit a2=2 (D2Client:0x6FB392BD) to skip FadeIn rather than relying on volume coercion.
+      records.play(64, { volume: 255, a2: 2 })
       records.update()
       records.endTick()
       const rainStart = voices.starts([64])[0]!

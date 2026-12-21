@@ -26,6 +26,7 @@ import type { MapService } from '../map/map-service.ts'
 import type { RemoteEntityInterpolator } from '../motion/interpolate.ts'
 import type { LocalMovementPredictor, ServerPositionSource } from '../motion/predictor.ts'
 import type { HudManager } from '../ui/hud-manager.ts'
+import { resolveAutomapLayerId113c, type Minimap } from '../ui/minimap.ts'
 import type { HudModel } from '../ui-model/hud-model.ts'
 import type { SceneAmbientState } from '../view/scene-source.ts'
 import type { ClientUnit } from '../world/client-unit.ts'
@@ -52,6 +53,7 @@ export interface SessionLevelNavigationHost {
   readonly hudModel: HudModel
   readonly mapService: MapService | null
   readonly automapView: AutomapView
+  readonly minimap?: Minimap | null | undefined
   readonly predictor: LocalMovementPredictor
   readonly interpolator: RemoteEntityInterpolator
   readonly audioRuntime: AudioRuntime113c
@@ -80,6 +82,12 @@ export interface SessionLevelNavigationHost {
     subX: number,
     subY: number,
     collideType?: number,
+  ): boolean
+  isSubTileCollisionMaskBlockedInView?(
+    activeView: LevelView,
+    subX: number,
+    subY: number,
+    maskBits: number,
   ): boolean
   getCandidateAreaIds(): number[]
   applyViewRetention(primaryView: LevelView, neighbours: readonly LevelView[]): void
@@ -182,6 +190,53 @@ export function isWorldSubTileMissileBlocked(
   return true
 }
 
+function isSubTileWithinLevelViewBounds(view: LevelView, subX: number, subY: number): boolean {
+  const localX = Math.floor(subX - (view.subOriginX ?? 0))
+  const localY = Math.floor(subY - (view.subOriginY ?? 0))
+  return localX >= 0 && localY >= 0 && localX < view.subWidth && localY < view.subHeight
+}
+
+export function isWorldSubTileCollisionMaskBlocked(
+  host: SessionLevelNavigationHost,
+  subX: number,
+  subY: number,
+  maskBits: number,
+): boolean {
+  if (maskBits === 0) return false
+  const activeView = host.resolveCollisionLevelView()
+  if (!activeView) {
+    return false
+  }
+  const checkInView = (v: LevelView): boolean =>
+    host.isSubTileCollisionMaskBlockedInView
+      ? host.isSubTileCollisionMaskBlockedInView(v, subX, subY, maskBits)
+      : isSubTileCollisionMaskBlockedInView(v, subX, subY, maskBits)
+  if (isSubTileWithinLevelViewBounds(activeView, subX, subY)) {
+    return checkInView(activeView)
+  }
+  if (host.levelView === undefined && host.mapService) {
+    const candidates = host.getCandidateAreaIds()
+    if (typeof host.mapService.findAllLevelViewsAtWorldSubTile === 'function') {
+      const matchingViews = host.mapService.findAllLevelViewsAtWorldSubTile(
+        subX,
+        subY,
+        candidates,
+      )
+      for (const v of matchingViews) {
+        if (v !== activeView && checkInView(v)) {
+          return true
+        }
+      }
+    } else if (typeof host.mapService.findLevelViewAtWorldSubTile === 'function') {
+      const v = host.mapService.findLevelViewAtWorldSubTile(subX, subY, candidates)
+      if (v && v !== activeView && checkInView(v)) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
 /**
  * Check an authoritative local-player position with the 1.13c tolerance gate (D2Client
  * 0x6FADA1B0, `LocalMovementPredictor.verifyServerPosition`). The player is never moved toward
@@ -281,11 +336,45 @@ export function isSubTileMissileBlockedInView(
     (activeView as any).collisionMasks) as Uint16Array | undefined
   if (collisionMask) {
     const mask = collisionMask[idx] ?? 0xffff
-    // 1.13c D2Client.dll 0x6FB81340 / D2Game.dll 0x6FD2A5B0:
-    // CollideType 8 (floor-hugging missiles): 0x0805 (COLLIDE_WALL | COLLIDE_MISSILE_BARRIER | COLLIDE_DOOR)
-    // CollideType 1, 3, 6 (flying missiles):  0x0804 (COLLIDE_MISSILE_BARRIER | COLLIDE_DOOR)
-    const missileMask = collideType === 8 ? 0x0805 : 0x0804
+    // 1.13c D2Client.dll 0x6FB81340 / D2Game.dll 0x6FD2A5B0 / 0x6FB63A90:
+    // CollideType 4 (strict missile barrier):  0x0004 (COLLIDE_MISSILE_BARRIER only, no doors)
+    // CollideType 8 (floor-hugging missiles):  0x0805 (COLLIDE_WALL | COLLIDE_MISSILE_BARRIER | COLLIDE_DOOR)
+    // CollideType 1, 3, 6 (flying missiles):   0x0804 (COLLIDE_MISSILE_BARRIER | COLLIDE_DOOR)
+    const missileMask = collideType === 8 ? 0x0805 : collideType === 4 ? 0x0004 : 0x0804
     return (mask & missileMask) !== 0
+  }
+  if (typeof (activeView as any).isWalkableWorldSubTile === 'function') {
+    return !(activeView as any).isWalkableWorldSubTile(subX, subY)
+  }
+  if (activeView.blocked && activeView.blocked[idx] === 1) return true
+  if (activeView.walkable) return activeView.walkable[idx] === 0
+  return false
+}
+
+export function isSubTileCollisionMaskBlockedInView(
+  activeView: LevelView,
+  subX: number,
+  subY: number,
+  maskBits: number,
+): boolean {
+  if (maskBits === 0) return false
+  const localX = Math.floor(subX - (activeView.subOriginX ?? 0))
+  const localY = Math.floor(subY - (activeView.subOriginY ?? 0))
+  if (
+    localX < 0 ||
+    localY < 0 ||
+    localX >= activeView.subWidth ||
+    localY >= activeView.subHeight
+  ) {
+    return false
+  }
+  const idx = localY * activeView.subWidth + localX
+  const collisionMask = ((activeView as any).collision ??
+    (activeView as any).collisionMask ??
+    (activeView as any).collisionMasks) as Uint16Array | undefined
+  if (collisionMask) {
+    const mask = collisionMask[idx] ?? 0
+    return (mask & maskBits) !== 0
   }
   if (typeof (activeView as any).isWalkableWorldSubTile === 'function') {
     return !(activeView as any).isWalkableWorldSubTile(subX, subY)
@@ -519,6 +608,13 @@ export function syncActiveAreaFromPlayerPosition(
       host.automapView.getCurrentAreaId() !== levelView.areaId ||
       host.automapView.getLevelView(levelView.areaId) === undefined
     if (areaChanged) {
+      if (
+        prevAreaId > 0 &&
+        resolveAutomapLayerId113c(prevAreaId) !== resolveAutomapLayerId113c(levelView.areaId)
+      ) {
+        // D2Client.dll 0x6FB12AF0 (`[0x6FBCC204]`): arm post-warp automap reveal delay on layer warp.
+        host.minimap?.setPostWarpRevealDelay113c?.(1)
+      }
       host.world.areaId = levelView.areaId
       host.lastSyncedAreaId = levelView.areaId
       host.world.bumpCollisionRevision()
@@ -773,8 +869,9 @@ export function startNihlathakShowIfNear(host: SessionLevelNavigationHost): void
 export function spawnHoradricStaffIfOrificeNear(host: SessionLevelNavigationHost): void {
   const orifice = host.findObjectNearLocalPlayer(HORADRIC_ORIFICE_OBJECT_CLASS)
   if (orifice !== null) {
+    // D2Client.dll 0x6FB03487: spawnHoradricStaffAtOrifice already pushes stinger 4690 (0x2d5 ticks, ebx=1);
+    // do not double-trigger playQuestStinger(4690) here.
     host.world.spawnHoradricStaffAtOrifice(orifice)
-    host.audioRuntime.playQuestStinger(4690)
   }
 }
 

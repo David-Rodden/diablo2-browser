@@ -16,7 +16,7 @@
  * 4. Integration with HudManager & Canvas.
  */
 
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -24,6 +24,8 @@ import {
   type CursorState,
   type CursorRenderInfo,
 } from '../src/client/ui/cursor.ts'
+import { getGlobalD2rUiAssetsService } from '../src/client/ui/d2r-ui-service.ts'
+import type { UiInventoryItem } from '../src/common/items/inventory-model.ts'
 import {
   BUYSELL_CURSOR_FRAMES,
   CURSOR_METADATA,
@@ -385,6 +387,203 @@ describe('Diablo II v1.13c Dynamic Cursor System (Issue #148 & #491)', () => {
         28,
         84,
       )
+    })
+
+    describe('4x HD held item cursor rendering (Site #10)', () => {
+      afterEach(() => {
+        vi.restoreAllMocks()
+      })
+
+      function createSmoothingTrackingCtx() {
+        const draws: {
+          source: unknown
+          sx: number
+          sy: number
+          sw: number
+          sh: number
+          dx: number
+          dy: number
+          dw: number
+          dh: number
+          smooth: boolean
+          quality: ImageSmoothingQuality
+          alpha: number
+        }[] = []
+        const state = {
+          globalAlpha: 1,
+          imageSmoothingEnabled: false,
+          imageSmoothingQuality: 'low' as ImageSmoothingQuality,
+        }
+        const alphaStack: number[] = []
+        const ctx = {
+          get globalAlpha() {
+            return state.globalAlpha
+          },
+          set globalAlpha(v: number) {
+            state.globalAlpha = v
+          },
+          get imageSmoothingEnabled() {
+            return state.imageSmoothingEnabled
+          },
+          set imageSmoothingEnabled(v: boolean) {
+            state.imageSmoothingEnabled = v
+          },
+          get imageSmoothingQuality() {
+            return state.imageSmoothingQuality
+          },
+          set imageSmoothingQuality(v: ImageSmoothingQuality) {
+            state.imageSmoothingQuality = v
+          },
+          save: vi.fn(() => {
+            alphaStack.push(state.globalAlpha)
+          }),
+          restore: vi.fn(() => {
+            if (alphaStack.length > 0) state.globalAlpha = alphaStack.pop()!
+          }),
+          drawImage: vi.fn(
+            (
+              source: unknown,
+              sx: number,
+              sy: number,
+              sw: number,
+              sh: number,
+              dx: number,
+              dy: number,
+              dw: number,
+              dh: number,
+            ) => {
+              draws.push({
+                source,
+                sx,
+                sy,
+                sw,
+                sh,
+                dx,
+                dy,
+                dw,
+                dh,
+                smooth: state.imageSmoothingEnabled,
+                quality: state.imageSmoothingQuality,
+                alpha: state.globalAlpha,
+              })
+            },
+          ),
+        } as unknown as CanvasRenderingContext2D
+        return { ctx, draws, state }
+      }
+
+      it('draws 4x HD held cursor item at vanilla logical (rect.w, rect.h) dimensions and restores imageSmoothingEnabled = false', () => {
+        const svc = getGlobalD2rUiAssetsService()
+        const hdSwordSource = { tag: 'hd-broad-sword' } as unknown as HTMLImageElement
+        vi.spyOn(svc, 'isItemIconsActive').mockReturnValue(true)
+        const resolveSpy = vi.spyOn(svc, 'resolveHdItemIcon').mockImplementation((baseKey) => {
+          if (baseKey === 'invbsd') {
+            return { source: hdSwordSource, sx: 112, sy: 0, sw: 112, sh: 336 }
+          }
+          return null
+        })
+
+        const cursor = new CursorController(CURSOR_METADATA, 0, '113c')
+        cursor.handleMouseMove(400, 300, 0)
+        const { ctx, draws, state } = createSmoothingTrackingCtx()
+        const mockItemsAtlas = { tag: 'vanilla-atlas' } as unknown as CanvasImageSource
+        const mockCursorAtlas = { tag: 'cursor-atlas' } as unknown as CanvasImageSource
+        const swordItem: UiInventoryItem = {
+          id: 'held-sword-1',
+          code: 'bsd',
+          invFile: 'invbsd',
+          name: 'Broad Sword',
+          nameZh: '阔剑',
+          baseNameZh: '阔剑',
+          quality: 'normal',
+          invWidth: 2,
+          invHeight: 3,
+          allowedSlots: ['weapon1'],
+          stats: [],
+        }
+
+        cursor.render(ctx, mockCursorAtlas, 0, {
+          atlas: mockItemsAtlas,
+          rect: { x: 50, y: 100, w: 28, h: 84 },
+          ethereal: false,
+          item: swordItem,
+        })
+
+        expect(resolveSpy).toHaveBeenCalledWith('invbsd', null)
+        expect(draws).toHaveLength(1)
+        expect(draws[0]).toEqual({
+          source: hdSwordSource,
+          sx: 112,
+          sy: 0,
+          sw: 112,
+          sh: 336,
+          dx: 400 - 14,
+          dy: 300 - 42,
+          dw: 28,
+          dh: 84,
+          smooth: true,
+          quality: 'high',
+          alpha: 1,
+        })
+        // Strictly restored so pixel-art hand/gauntlet cursor never blurs
+        expect(state.imageSmoothingEnabled).toBe(false)
+        expect(state.imageSmoothingQuality).toBe('low')
+
+        // Subsequent normal hand cursor draw keeps imageSmoothingEnabled = false
+        cursor.render(ctx, mockCursorAtlas, 16)
+        expect(draws).toHaveLength(2)
+        expect(draws[1]!.source).toBe(mockCursorAtlas)
+        expect(draws[1]!.smooth).toBe(false)
+      })
+
+      it('supports ethereal hdSource descriptor on held cursor item and falls back cleanly when HD icons are disabled', () => {
+        const svc = getGlobalD2rUiAssetsService()
+        const hdCapSource = { tag: 'hd-cap' } as unknown as HTMLImageElement
+        const activeSpy = vi.spyOn(svc, 'isItemIconsActive').mockReturnValue(true)
+        vi.spyOn(svc, 'resolveHdItemIcon').mockImplementation((baseKey) => {
+          if (baseKey === 'invcap') {
+            return { source: hdCapSource, sx: 0, sy: 0, sw: 224, sh: 224 }
+          }
+          return null
+        })
+
+        const cursor = new CursorController(CURSOR_METADATA, 0, '113c')
+        cursor.handleMouseMove(200, 150, 0)
+        const { ctx, draws, state } = createSmoothingTrackingCtx()
+        const mockItemsAtlas = { tag: 'vanilla-atlas' } as unknown as CanvasImageSource
+        const mockCursorAtlas = { tag: 'cursor-atlas' } as unknown as CanvasImageSource
+
+        cursor.render(ctx, mockCursorAtlas, 0, {
+          atlas: mockItemsAtlas,
+          rect: { x: 10, y: 20, w: 56, h: 56 },
+          ethereal: true,
+          hdSource: { baseKey: 'invcap' },
+        })
+
+        expect(draws).toHaveLength(1)
+        expect(draws[0]!.source).toBe(hdCapSource)
+        expect(draws[0]!.alpha).toBe(0.5)
+        expect(draws[0]!.dw).toBe(56)
+        expect(draws[0]!.dh).toBe(56)
+        expect(state.globalAlpha).toBe(1)
+        expect(state.imageSmoothingEnabled).toBe(false)
+
+        // Disable HD icons -> falls back to vanilla atlas at exact coordinates without enabling smoothing
+        activeSpy.mockReturnValue(false)
+        cursor.render(ctx, mockCursorAtlas, 16, {
+          atlas: mockItemsAtlas,
+          rect: { x: 10, y: 20, w: 56, h: 56 },
+          ethereal: false,
+          hdSource: { baseKey: 'invcap' },
+        })
+        expect(draws).toHaveLength(2)
+        expect(draws[1]!.source).toBe(mockItemsAtlas)
+        expect(draws[1]!.dx).toBe(200 - 28)
+        expect(draws[1]!.dy).toBe(150 - 28)
+        expect(draws[1]!.dw).toBe(56)
+        expect(draws[1]!.dh).toBe(56)
+        expect(draws[1]!.smooth).toBe(false)
+      })
     })
   })
 

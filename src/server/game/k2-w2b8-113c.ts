@@ -1213,7 +1213,7 @@ export function PLAYERLIST_RemoveRelationNode_6FD0FFD0_113c(
   hitD2GameVa113c(0x6FD0FFD0)
   const pPlayerData = UNITS_GetPlayerData113c(m, pOwnerUnit >>> 0) >>> 0
   const targetGuid = pTargetUnit === 0 ? 0xffffffff : m.u32((pTargetUnit + 0x0c) >>> 0)
-  if ((pOwnerUnit >>> 0) === (pTargetUnit >>> 0)) {
+  if ((pOwnerUnit >>> 0) === (pTargetUnit >>> 0) || pPlayerData === 0) {
     return
   }
   let pPrev = 0

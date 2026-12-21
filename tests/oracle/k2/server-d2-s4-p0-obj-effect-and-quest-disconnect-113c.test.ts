@@ -934,15 +934,26 @@ describe('Direction 2 Server Stage 4 P0 Fixes (#2158, #2159, #2164)', () => {
       expect(m.u32(pInv1)).toBe(INVENTORY_SIGNATURE_113C)
       const pScroll = m.alloc(0x100)
       const pScrollData = m.alloc(0x80)
+      const pScrollPath = m.alloc(0x20)
       m.setU32(pScroll, 4)
       m.setU32((pScroll + 0x04) >>> 0, bksClassId >>> 0)
       m.setU32((pScroll + 0x0c) >>> 0, 0x55aa2001)
       m.setU32((pScroll + 0x10) >>> 0, 0)
       m.setU32((pScroll + 0x14) >>> 0, pScrollData)
+      m.setU32((pScroll + 0x2c) >>> 0, pScrollPath)
       m.setU32((pScroll + 0x80) >>> 0, pGame)
       const prevFirst = m.u32((pInv1 + 0x0c) >>> 0) >>> 0
+      m.setU32((pScrollData + 0x5c) >>> 0, pInv1)
+      m.setU32((pScrollData + 0x60) >>> 0, 0)
       m.setU32((pScrollData + 0x64) >>> 0, prevFirst)
+      if (prevFirst !== 0) {
+        const prevData = m.u32((prevFirst + 0x14) >>> 0) >>> 0
+        if (prevData !== 0) m.setU32((prevData + 0x60) >>> 0, pScroll)
+      } else {
+        m.setU32((pInv1 + 0x10) >>> 0, pScroll)
+      }
       m.setU32((pInv1 + 0x0c) >>> 0, pScroll)
+      m.setU32((pInv1 + 0x28) >>> 0, (m.u32((pInv1 + 0x28) >>> 0) + 1) >>> 0)
       SUNIT_InsertServerUnit113c(m, pGame, pScroll)
 
       // Wire A1Q6 Andariel-killed +0xC8 = 0x6FC80A30 with both players' GUIDs in +0x00/+0x84/+0x108

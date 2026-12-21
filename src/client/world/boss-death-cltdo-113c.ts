@@ -83,8 +83,14 @@ function getMonChainPosMap113c(): ReadonlyMap<number, number> {
  * from `MonStats.txt` `BaseId -> NextInClass` chain position (`nChainPos` 0..3 -> `0x6FDE4E78`).
  */
 export function getMonsterChainDirection0x6FD6A330(classId: number): readonly [number, number] {
-  const pos = getMonChainPosMap113c().get(classId) ?? 0
-  return MONSTER_CHAIN_DIR_TABLE_0x6FDE4E78[pos >= 0 && pos < 4 ? pos : 0]!
+  if (!Number.isInteger(classId) || classId < 0 || classId >= MONSTATS_113C_ROWS.length) {
+    return [0, 0]
+  }
+  const pos = getMonChainPosMap113c().get(classId)
+  if (pos === undefined || pos < 0 || pos >= 4) {
+    return [0, 0]
+  }
+  return MONSTER_CHAIN_DIR_TABLE_0x6FDE4E78[pos]!
 }
 
 /** 0x6fb02320: SetTargetX(brdeathcontrol, 0x32). */
@@ -137,21 +143,25 @@ export function overseerControlBallStart(seed: D2Seed, ownerX: number, ownerY: n
  * Projects owner facing vector `(vx, vy)` via `D2Common.#10265` (`isoX = (a - b) * 16`, `isoY = (a + b) * 8`):
  * starts at `(-25*vx, -25*vy, z = 400 px)` and advances by `(vx, vy, vz = -16 px)` per frame toward `(0, 0, 0)`.
  */
-export function catapultBallTraj3d(vx = 0, vy = 0): Traj3dZ {
+export function catapultBallTraj3d(vx = 0, vy = 0, range = 25, cltCalc1 = 16): Traj3dZ {
+  const effRange = Math.max(1, Math.trunc(range))
+  const effCltCalc1 = Math.max(1, Math.trunc(cltCalc1))
+  const posZ = (effCltCalc1 * effRange) << 11
+  const velZ = -(effCltCalc1 << 11)
   if (vx === 0 && vy === 0) {
-    return { z: 0xc8000, vz: -0x8000, az: 0, targetZ: 0, rising: false, stopped: false }
+    return { z: posZ, vz: velZ, az: 0, targetZ: 0, rising: false, stopped: false }
   }
-  const posIsoX = (-25 * vx - -25 * vy) * 16
-  const posIsoY = (-25 * vx + -25 * vy) * 8
+  const posIsoX = (-effRange * vx - -effRange * vy) * 16
+  const posIsoY = (-effRange * vx + -effRange * vy) * 8
   const velIsoX = (vx - vy) * 16
   const velIsoY = (vx + vy) * 8
   return {
     x: posIsoX << 11,
     y: posIsoY << 11,
-    z: 0xc8000,
+    z: posZ,
     vx: velIsoX << 11,
     vy: velIsoY << 11,
-    vz: -0x8000,
+    vz: velZ,
     az: 0,
     targetX: 0,
     targetY: 0,

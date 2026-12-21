@@ -716,8 +716,10 @@ describe('MusicStreamer unit behavior', () => {
     expect(deckA.currentTime).toBe(0)
     expect(streamer.getResumeBlockFrames(4679)).toBe(0)
 
-    // After 125 ticks (5.0 s < block1), saved marker becomes block1 (3457024)
+    // D2Client.dll 0x6FAF58E2..0x6FAF58ED (`cmp ebx, edx; jbe skip`): strictly > 125 (126 ticks)
     streamer.tick(125)
+    expect(streamer.getResumeBlockFrames(4679)).toBe(0)
+    streamer.tick(1)
     expect(streamer.getResumeBlockFrames(4679)).toBe(wildTrack.block1)
 
     // Switch to Rogue Encampment (level 1 -> 4673) after 75-tick debounce, then return to Blood Moor (level 2 -> 4679)
@@ -730,14 +732,14 @@ describe('MusicStreamer unit behavior', () => {
     expect(streamer.getActiveSongId()).toBe(4679)
     expect(deckA.currentTime).toBeCloseTo(wildTrack.block1 / wildTrack.sampleRate, 2)
 
-    // Advance past block1 (e.g. 160 s -> frame 3,528,000 > block1): next 125-tick scan stores block2 (6755328)
+    // Advance past block1 (e.g. 160 s -> frame 3,528,000 > block1): next >125-tick (126) scan stores block2 (6755328)
     deckA.currentTime = 160
-    streamer.tick(125)
+    streamer.tick(126)
     expect(streamer.getResumeBlockFrames(4679)).toBe(wildTrack.block2)
 
-    // Advance past block2 (e.g. 320 s -> frame 7,056,000 > block2): next 125-tick scan wraps saved marker to 0
+    // Advance past block2 (e.g. 320 s -> frame 7,056,000 > block2): next >125-tick (126) scan wraps saved marker to 0
     deckA.currentTime = 320
-    streamer.tick(125)
+    streamer.tick(126)
     expect(streamer.getResumeBlockFrames(4679)).toBe(0)
     void deckB
   })
@@ -795,6 +797,158 @@ describe('MusicStreamer unit behavior', () => {
   })
 })
 
+// -----------------------------------------------------------------------------
+// MusicTick BGM auto-restart (`0x6FAF5849..0x6FAF58A8`) must start a song once, not once per tick,
+// when the browser holds `play()` (autoplay gate before the first gesture, or a still-settling start).
+// -----------------------------------------------------------------------------
 
+type GatedPlayMode = 'allowed' | 'blocked' | 'pending'
 
+class GatedAudioElement extends FakeHTMLAudioElement {
+  static mode: GatedPlayMode = 'allowed'
 
+  override play(): Promise<void> {
+    this.playCalls += 1
+    if (GatedAudioElement.mode === 'allowed') {
+      this.paused = false
+      return Promise.resolve()
+    }
+    // A gated HTMLMediaElement stays `paused` after play().
+    if (GatedAudioElement.mode === 'pending') {
+      return new Promise<void>(() => {})
+    }
+    const err = new Error('play() failed because the user did not interact with the document first')
+    err.name = 'NotAllowedError'
+    return Promise.reject(err)
+  }
+}
+
+describe('MusicStreamer stream starts under a gated play() (MusicTick auto-restart, 0x6FAF5849)', () => {
+  let elements: GatedAudioElement[]
+  let streamer: MusicStreamer
+
+  const flush = async (): Promise<void> => {
+    for (let i = 0; i < 5; i += 1) await Promise.resolve()
+  }
+  const streamStarts = (): number => elements.reduce((n, el) => n + el.playCalls, 0)
+  const sourceLoads = (): number => elements.reduce((n, el) => n + el.srcHistory.length, 0)
+  /** Drives MusicTick the three ways the client does: bulk, per game tick, and a duplicate/jumped game tick. */
+  const runTicks = async (firstGameTick: number): Promise<void> => {
+    streamer.tick(100)
+    await flush()
+    for (let t = firstGameTick; t < firstGameTick + 100; t += 1) {
+      streamer.soundTick(t)
+      streamer.soundTick(t)
+      await flush()
+    }
+    streamer.soundTick(firstGameTick + 300)
+    await flush()
+  }
+
+  beforeEach(() => {
+    GatedAudioElement.mode = 'allowed'
+    elements = []
+    streamer = new MusicStreamer({
+      ctx: new FakeAudioContext() as unknown as AudioContext,
+      createAudioElement: (src?: string) => {
+        const el = new GatedAudioElement(src ?? '')
+        elements.push(el)
+        return el
+      },
+    })
+  })
+
+  it('normal playback: one stream start and one source load for the level song across MusicTick', async () => {
+    expect(streamer.onEnterArea(1)).toBe(true)
+    const song = streamer.getActiveSongId()
+    expect(song).toBe(getSoundEnvironForLevel113c(1).song)
+    await runTicks(1)
+    expect(streamStarts()).toBe(1)
+    expect(sourceLoads()).toBe(1)
+    expect(streamer.getActiveSongId()).toBe(song)
+  })
+
+  it('blocked autoplay: MusicTick does not re-source or re-start the held song; unlock() resumes the same deck', async () => {
+    GatedAudioElement.mode = 'blocked'
+    expect(streamer.onEnterArea(1)).toBe(true)
+    const song = streamer.getActiveSongId()
+    await flush()
+    expect(elements.every((el) => el.paused)).toBe(true)
+
+    await runTicks(1)
+    expect(streamStarts()).toBe(1)
+    expect(sourceLoads()).toBe(1)
+    expect(elements.reduce((n, el) => n + el.pauseCalls, 0)).toBe(0)
+    expect(streamer.getActiveSongId()).toBe(song)
+
+    // First user gesture: the already-sourced deck is resumed in place (no new source load).
+    GatedAudioElement.mode = 'allowed'
+    streamer.unlock()
+    await flush()
+    expect(streamStarts()).toBe(2)
+    expect(sourceLoads()).toBe(1)
+    expect(elements.filter((el) => !el.paused).length).toBe(1)
+
+    await runTicks(1_000)
+    expect(streamStarts()).toBe(2)
+    expect(sourceLoads()).toBe(1)
+  })
+
+  it('a still-settling play() is not treated as a stopped song', async () => {
+    GatedAudioElement.mode = 'pending'
+    expect(streamer.onEnterArea(1)).toBe(true)
+    await runTicks(1)
+    expect(streamStarts()).toBe(1)
+    expect(sourceLoads()).toBe(1)
+  })
+
+  it('keeps the 1.13c auto-restart: a song that really stopped is restarted exactly once', async () => {
+    expect(streamer.onEnterArea(1)).toBe(true)
+    const song = streamer.getActiveSongId()
+    await flush()
+    streamer.tick(10)
+    expect(streamStarts()).toBe(1)
+
+    // curSong != 0 && musicEnabled && !IsSoundPlaying(curSong): the active element stopped on its own.
+    const active = elements.find((el) => !el.paused)!
+    active.paused = true
+    await runTicks(1)
+    expect(streamStarts()).toBe(2)
+    expect(sourceLoads()).toBe(2)
+    expect(streamer.getActiveSongId()).toBe(song)
+    expect(elements.filter((el) => !el.paused).length).toBe(1)
+  })
+
+  it('keeps the 1.13c unmute restart, once per unmute, both when playing and when autoplay is blocked', async () => {
+    for (const mode of ['allowed', 'blocked'] as const) {
+      GatedAudioElement.mode = mode
+      elements = []
+      streamer = new MusicStreamer({
+        ctx: new FakeAudioContext() as unknown as AudioContext,
+        createAudioElement: (src?: string) => {
+          const el = new GatedAudioElement(src ?? '')
+          elements.push(el)
+          return el
+        },
+      })
+      expect(streamer.onEnterArea(1)).toBe(true)
+      const song = streamer.getActiveSongId()
+      await runTicks(1)
+      expect(streamStarts()).toBe(1)
+
+      // Music disabled: BGM is faded out / dropped and nothing is restarted while disabled.
+      streamer.setMuted(true)
+      await runTicks(1_000)
+      expect(streamStarts()).toBe(1)
+      expect(streamer.getActiveSongId()).toBe(0)
+      expect(elements.every((el) => el.paused)).toBe(true)
+
+      // Music re-enabled: curSong is restarted by MusicTick exactly once.
+      streamer.setMuted(false)
+      await runTicks(2_000)
+      expect(streamStarts()).toBe(2)
+      expect(sourceLoads()).toBe(2)
+      expect(streamer.getActiveSongId()).toBe(song)
+    }
+  })
+})

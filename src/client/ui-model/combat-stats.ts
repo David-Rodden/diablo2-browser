@@ -77,6 +77,7 @@ export const COMBAT_STAT = {
   ITEM_LTNG_DAMAGEMAX_PERLEVEL: 228,
   ITEM_POIS_DAMAGEMAX_PERLEVEL: 229,
   ITEM_KICK_DAMAGE_PERLEVEL: 249,
+  PROGRESSIVE_TOHIT: 325,
   POISON_COUNT: 326,
   PASSIVE_FIRE_MASTERY: 329,
   PASSIVE_LTNG_MASTERY: 330,
@@ -335,6 +336,8 @@ export interface CombatSkillInput {
    */
   readonly physToElemConvertPct?: number | undefined
   readonly physToElemConvertType?: string | undefined
+  /** `Skills.txt` `finishing` flag (0 Attack, 255/260/270/275 Assassin finishers; adds stat 325 `progressive_tohit` at `0x6FADC599`). */
+  readonly finishing?: boolean | undefined
 }
 
 export interface CombatShield {
@@ -380,6 +383,8 @@ export interface CombatInput {
   readonly isDamageRelated: (statId: number) => boolean
   /** True when an active state of the unit has the States.txt column set. */
   readonly hasStateColorFlag: (flag: CombatStateColorFlag) => boolean
+  /** Optional state check for v1.13c state-gated formulas (e.g., `state 0x4E = 78` `throwingmastery` at `D2Client.dll 0x6FADC331`). */
+  readonly hasState?: ((stateId: number) => boolean) | undefined
   readonly leftSkill: CombatSkillInput
   readonly rightSkill: CombatSkillInput
 }
@@ -684,19 +689,70 @@ export function selectSkillWeapon(input: CombatInput, skill: CombatSkillInput): 
 }
 
 /**
- * Ground Truth (`D2Client.dll 0x6FAE0B40` & `0x6FADD500`, `descdam = 1, 13, 19, 20`):
- * Returns `[primarySide, secondarySide]` when the player is dual-wielding two valid weapons
- * for a skill that evaluates and displays both weapons separately (`#0 Attack`, `#133 Double Swing`,
- * `#140 Double Throw`, `#147 Frenzy`, `#151 Whirlwind`, `#233 Maul`, `#259 Fists of Fire`,
- * `#260 Dragon Claw`, `#269 Claws of Thunder`, `#274 Blades of Ice`).
+ * `SkillDesc.txt` `descatt == 2` (`D2Client.dll 0x6FAE0DB0` -> `0x6FADD500`): all 16 skills that
+ * display stacked dual-hand Attack Rating whenever `CanDualWield` (`D2Common.#10747`) is true.
  */
-function resolveDualWieldArms(input: CombatInput, skill: CombatSkillInput): readonly [Side, Side] | null {
+const DUAL_WIELD_AR_SKILL_IDS_113C: ReadonlySet<number> = new Set([
+  0, 106, 107, 133, 140, 143, 147, 152, 232, 233, 238, 248, 259, 260, 269, 274,
+])
+
+/**
+ * `Skills.txt` `finishing == 1` (`D2Client.dll 0x6FADC58F..0x6FADC5B5`): skills that consume
+ * Assassin charge-up `progressive_tohit` (stat `325 / 0x145`) into `%AR` and blue AR color.
+ */
+const FINISHING_SKILL_IDS_113C: ReadonlySet<number> = new Set([0, 255, 260, 270, 275])
+
+/** `D2Client.dll 0x6FADD542` / `0x6FADD570` / `0x6FADC31A` / `0x6FADC54E`: `ITEMSIsA(item, 0x26)` (`tpot`). */
+function isThrowingPotionItem(item: CombatArmItem | null): boolean {
+  return Boolean(item && item.isType('tpot'))
+}
+
+function resolveDualWieldPair113c(
+  input: CombatInput,
+  skill: CombatSkillInput,
+): readonly [Side, Side] | null {
   if (!canDualWield(input.charClass)) return null
   const r = input.rightArm
   const l = input.leftArm
-  if (!isWeaponItem(r) || !r.canBeEquipped || !isWeaponItem(l) || !l.canBeEquipped) return null
+  // D2Client.dll 0x6FADD535..0x6FADD580 (`EvalDualWieldPair`): rejects broken/disabled items
+  // (`D2Common.#11006`) AND throwing potions (`ITEMSIsA(item, 0x26)` via `D2Common.#10744`).
+  if (
+    !isWeaponItem(r) ||
+    !r.canBeEquipped ||
+    isThrowingPotionItem(r) ||
+    !isWeaponItem(l) ||
+    !l.canBeEquipped ||
+    isThrowingPotionItem(l)
+  ) {
+    return null
+  }
   const id = skill.id
-  const isDualSkill =
+  if (id === 140) {
+    if (!r.weapon.throwable || !l.weapon.throwable) return null
+  }
+  if (
+    input.charClass === 'ass' ||
+    (input.charClass as unknown) === 6 ||
+    id === 259 ||
+    id === 260 ||
+    id === 269 ||
+    id === 274
+  ) {
+    if (!isClawItem(r) || !isClawItem(l)) return null
+  }
+  const primary = primaryWeaponSide(input) ?? 'right'
+  const secondary: Side = primary === 'right' ? 'left' : 'right'
+  return [primary, secondary]
+}
+
+/**
+ * Ground Truth (`D2Client.dll 0x6FAE0B40` & `0x6FADD500`, `descdam = 1, 13, 19, 20`):
+ * Returns `[primarySide, secondarySide]` when the player is dual-wielding two valid non-potion weapons
+ * for a skill that evaluates and displays both weapons' damage separately.
+ */
+function resolveDualWieldArms(input: CombatInput, skill: CombatSkillInput): readonly [Side, Side] | null {
+  const id = skill.id
+  const isDualDmgSkill =
     id === 0 ||
     id === 133 ||
     id === 140 ||
@@ -707,16 +763,18 @@ function resolveDualWieldArms(input: CombatInput, skill: CombatSkillInput): read
     id === 260 ||
     id === 269 ||
     id === 274
-  if (!isDualSkill) return null
-  if (id === 140) {
-    if (!r.weapon.throwable || !l.weapon.throwable) return null
-  }
-  if (input.charClass === 'ass' || (input.charClass as unknown) === 6 || id === 259 || id === 260 || id === 269 || id === 274) {
-    if (!isClawItem(r) || !isClawItem(l)) return null
-  }
-  const primary = primaryWeaponSide(input) ?? 'right'
-  const secondary: Side = primary === 'right' ? 'left' : 'right'
-  return [primary, secondary]
+  if (!isDualDmgSkill) return null
+  return resolveDualWieldPair113c(input, skill)
+}
+
+/**
+ * Ground Truth (`D2Client.dll 0x6FAE0DB0` -> `0x6FADD500`, `descatt = 2`):
+ * Returns `[primarySide, secondarySide]` for all 16 `SkillDesc.txt descatt=2` skills whenever
+ * `CanDualWield` holds with two valid non-potion weapons.
+ */
+function resolveDualWieldArArms(input: CombatInput, skill: CombatSkillInput): readonly [Side, Side] | null {
+  if (!DUAL_WIELD_AR_SKILL_IDS_113C.has(skill.id)) return null
+  return resolveDualWieldPair113c(input, skill)
 }
 
 /**
@@ -1052,20 +1110,60 @@ export function chanceToBlock(
 
 // ─── Attack rating ────────────────────────────────────────────────────────────────────────────────
 
+function isFinishingSkill113c(skill: CombatSkillInput): boolean {
+  return skill.finishing ?? (skill.kick || FINISHING_SKILL_IDS_113C.has(skill.id))
+}
+
 function attackRatingFor(
   input: CombatInput,
   skill: CombatSkillInput,
   selected: Side | null,
   unit: StatReader,
   dexterity: number,
+  options?: {
+    readonly baseUnit?: StatReader | undefined
+    readonly pctUnit?: StatReader | undefined
+  },
 ): number {
-  // UNITS_GetAttackRate (1.13c D2Common #10621 @ 0x6FD81EA0, Units.cpp:2394-2418).
-  const base = unit(S.TOHIT) + 5 * (dexterity - 7) + input.toHitFactor
-  // SUnitDmg.cpp:2507-2516: mastery (selected weapon) + skill ToHit + item_tohit_percent.
-  const item = selected === null ? null : arm(input, selected)
-  const mastery = isWeaponItem(item) ? weaponMasteryBonus(input, item, skill, 'tohit') : 0
-  const pct = mastery + skill.toHitPercent + unit(S.ITEM_TOHIT_PERCENT)
+  const baseReader = options?.baseUnit ?? unit
+  const pctReader = options?.pctUnit ?? unit
+  const item = !skill.kick && selected !== null ? arm(input, selected) : null
+  // D2Client.dll 0x6FADC31A (`descatt[3]` Throw) & 0x6FADC54E (`descatt[1]`/`descatt[2]`):
+  // throwing potions (`GetItemType(wep) == 0x26`, `tpot`) zero base AR -> total AR is 0.
+  if (isWeaponItem(item) && isThrowingPotionItem(item)) {
+    return 0
+  }
+  // UNITS_GetAttackRate (1.13c D2Common #10621 @ 0x6FD81EA0).
+  const base = baseReader(S.TOHIT) + 5 * (dexterity - 7) + input.toHitFactor
+  // D2Client.dll 0x6FADC330..0x6FADC34C (`descatt[3]` #2 Throw): throwing-mastery AR bonus is gated
+  // on `STATE_THROWINGMASTERY` (`0x4E = 78`). `descatt[4]` (#4 Left Hand Throw, `0x6FADF260 -> 0x6FADC4F0`)
+  // and other weapon attacks call `D2Common.#10804` directly without checking state 78.
+  const isThrowDescAtt = skill.id === 2
+  const allowMastery = !isThrowDescAtt || !input.hasState || input.hasState(78)
+  const mastery = allowMastery && isWeaponItem(item) ? weaponMasteryBonus(input, item, skill, 'tohit') : 0
+  // D2Client.dll 0x6FADC3D0 (descatt[5] kicks) & 0x6FADC58F..0x6FADC5B5:
+  // finishing moves add `stat 325` (`progressive_tohit`) to %AR.
+  const progToHit = isFinishingSkill113c(skill) ? pctReader(S.PROGRESSIVE_TOHIT) : 0
+  const pct = mastery + skill.toHitPercent + pctReader(S.ITEM_TOHIT_PERCENT) + progToHit
   return base + calculatePercentage(base, pct, 100)
+}
+
+function resolveAttackRatingColor113c(
+  input: CombatInput,
+  skill: CombatSkillInput,
+  selected: Side | null,
+  unit: StatReader,
+): CombatColor {
+  const item = !skill.kick && selected !== null ? arm(input, selected) : null
+  let color: CombatColor = 'white'
+  // D2Client.dll 0x6FADC3D0 (0x6FADC494..0x6FADC4E6) & 0x6FADC599..0x6FADC5B5:
+  // finishing skill with non-zero `stat 325` sets AR color to blue (`3`) before `attblue`/`attred` checks.
+  if (!(isWeaponItem(item) && isThrowingPotionItem(item)) && isFinishingSkill113c(skill) && unit(S.PROGRESSIVE_TOHIT) !== 0) {
+    color = 'blue'
+  }
+  if (input.hasStateColorFlag('attblue')) color = 'blue'
+  if (input.hasStateColorFlag('attred')) color = 'red'
+  return color
 }
 
 // ─── Damage ───────────────────────────────────────────────────────────────────────────────────────
@@ -1245,7 +1343,10 @@ function damageFor(
   skill: CombatSkillInput,
   selected: Side | null,
   unit: StatReader,
-  options?: { readonly suppressSkillElem?: boolean | undefined },
+  options?: {
+    readonly suppressSkillElem?: boolean | undefined
+    readonly suppressSkillPhys?: boolean | undefined
+  },
 ): CombatDamageComponents {
   if (skill.level <= 0) return NO_DAMAGE
   if (!isWeaponSkill(skill)) {
@@ -1261,12 +1362,13 @@ function damageFor(
   const selectedItem = selected === null ? null : arm(input, selected)
   const isTwoHandedSelected =
     isWeaponItem(selectedItem) && selectedItem.weapon.twoHanded && wieldType(input) === 2
-  if (isTwoHandedSelected) {
-    if (skill.id === 257 && srcDam === 48) srcDam = 24
-    if (skill.id === 266 && srcDam === 96) srcDam = 48
+  // D2Client.dll 0x6FAE5167 (`descdam[24]` #266 Blade Fury): reads `Skills.txt SrcDam` (`96`) verbatim
+  // and passes it unmodified to `0x6FAE4D70` even for 2-handed weapons (no 2H halving on client LCS).
+  if (isTwoHandedSelected && skill.id === 257 && srcDam === 48) {
+    srcDam = 24
   }
   let phys: { min: number; max: number }
-  const skillPhys256 = effectiveSkillPhys256(skill)
+  const skillPhys256 = options?.suppressSkillPhys ? { min: 0, max: 0 } : effectiveSkillPhys256(skill)
   if (skill.id === 1) {
     // Default #1 Kick (SkillDesc.txt descdam = 2, D2Client.dll 0x6FAE0AE0):
     // reads STATLIST_UnitGetStatValue(pUnit, 137 item_kickdamage, 0) directly and displays val..(val + 1),
@@ -1465,6 +1567,7 @@ function buildFormulaBreakdown(
   unit: StatReader,
   unitWithoutStates: StatReader,
   damage: CombatDamageComponents,
+  options?: { readonly suppressSkillPhys?: boolean; readonly suppressSkillElem?: boolean },
 ): CombatDamageFormulaBreakdown {
   const finalMin = damage.physMin + damage.fireMin + damage.coldMin + damage.lightMin + damage.magicMin + damage.poisonMin
   const finalMax = damage.physMax + damage.fireMax + damage.coldMax + damage.lightMax + damage.magicMax + damage.poisonMax
@@ -1567,9 +1670,9 @@ function buildFormulaBreakdown(
     }
   }
 
-  const skillPhys256 = effectiveSkillPhys256(skill)
-  const skillElemMin = Math.max(0, Math.trunc(skill.skillElemMin ?? 0))
-  const skillElemMax = Math.max(0, Math.trunc(skill.skillElemMax ?? 0))
+  const skillPhys256 = options?.suppressSkillPhys ? { min: 0, max: 0 } : effectiveSkillPhys256(skill)
+  const skillElemMin = options?.suppressSkillElem ? 0 : Math.max(0, Math.trunc(skill.skillElemMin ?? 0))
+  const skillElemMax = options?.suppressSkillElem ? 0 : Math.max(0, Math.trunc(skill.skillElemMax ?? 0))
   const skillElemType = skill.skillElemType
   const elemChannel = resolveSkillElemChannel(skillElemType)
   const eqFireMin = Math.max(0, damage.fireMin - (skillElemMax > 0 && elemChannel === 'fire' ? skillElemMin : 0))
@@ -1796,12 +1899,8 @@ function buildFormulaBreakdown(
     skillPhysMin: skillPhys256.min >> 8,
     skillPhysMax: skillPhys256.max >> 8,
     srcDam:
-      isWeaponItem(item) && item.weapon.twoHanded && wieldType(input) === 2
-        ? skill.id === 257 && effectiveSrcDam(skill) === 48
-          ? 24
-          : skill.id === 266 && effectiveSrcDam(skill) === 96
-            ? 48
-            : effectiveSrcDam(skill)
+      isWeaponItem(item) && item.weapon.twoHanded && wieldType(input) === 2 && skill.id === 257 && effectiveSrcDam(skill) === 48
+        ? 24
         : effectiveSrcDam(skill),
     magicConversionPct: Math.max(0, Math.min(100, skill.magicConversionPct ?? 0)),
     physMin: damage.physMin,
@@ -1866,7 +1965,23 @@ function resolveDamageColor113c(
   skillElemAdded: boolean,
   unit?: StatReader,
 ): CombatColor {
-  if (damage.kind !== 'weapon') return flagColor(input, 'damred', 'damblue')
+  if (damage.kind !== 'weapon') {
+    // D2Client.dll 0x6FAE0810 (`descdam[8]`: #41 Inferno, #230 Arctic Blast, #272 Wake of Inferno)
+    // and 0x6FAE50D7 (`descdam[9]`: #46 Blaze, #51 Fire Wall, #225 Firestorm) color spell damage
+    // directly via `0x6FADC830(EType)`.
+    if (
+      damage.kind === 'spell' &&
+      (skill.id === 41 ||
+        skill.id === 46 ||
+        skill.id === 51 ||
+        skill.id === 225 ||
+        skill.id === 230 ||
+        skill.id === 272)
+    ) {
+      return skillElemTypeColor113c(skill.skillElemType ?? skill.spellBreakdown?.spellType) ?? 'white'
+    }
+    return flagColor(input, 'damred', 'damblue')
+  }
   // #20 Lightning Bolt (`0x6FAE08C0`): the only colour write is `0x6FADE190` at `0x6FAE0AA2`
   // (EType ltng -> 9); neither the poison nor the damblue/damred helpers run on this path.
   if (skill.id === 20) return 'yellow'
@@ -1891,26 +2006,83 @@ function resolveDamageColor113c(
 
 function handStats(input: CombatInput, skill: CombatSkillInput): CombatHandStats {
   const dualArms = isWeaponSkill(skill) && !skill.kick ? resolveDualWieldArms(input, skill) : null
+  const dualArArms = isWeaponSkill(skill) && !skill.kick ? resolveDualWieldArArms(input, skill) : null
   // D2Client.dll 0x6FAE53A0 (`descdam[20]`: #259 Fists of Fire, #269 Claws of Thunder, #274 Blades of Ice):
   // passes `bAddSkillElem = 0` (`push 0x0` at 0x6FAE5420) to 0x6FAE0B40 when dual-wielding.
   const suppressDualSkillElem =
     Boolean(dualArms) && (skill.id === 259 || skill.id === 269 || skill.id === 274)
+  // D2Client.dll 0x6FAE4AB0 (`descdam[19]`: #133 Double Swing, #147 Frenzy, #260 Dragon Claw):
+  // non-dual-wield fallback (`0x6FAE4B60..0x6FAE4BF4`) calls only `0x6FAE3240(..., srcDam=0)`
+  // (weapon physical + gear elemental + `0x6FAE0E30` color) without skill CalcMin/Max or CalcEMin/EMax.
+  const isSingleHandDescdam19 =
+    !dualArms && (skill.id === 133 || skill.id === 147 || skill.id === 260)
   const selected = dualArms
     ? dualArms[0]
-    : isWeaponSkill(skill) && skill.kick
-      ? null
-      : selectSkillWeapon(input, skill)
+    : dualArArms
+      ? dualArArms[0]
+      : isWeaponSkill(skill) && skill.kick
+        ? null
+        : selectSkillWeapon(input, skill)
   const merged = mergedArms(input, skill, skill.kick ? null : selected)
   const unit = makeUnitView(input, merged, true)
   const unitWithoutStates = makeUnitView(input, merged, false)
-  const damage = damageFor(input, skill, selected, unit, { suppressSkillElem: suppressDualSkillElem })
+  const damage = damageFor(input, skill, selected, unit, {
+    suppressSkillElem: suppressDualSkillElem || isSingleHandDescdam19,
+    suppressSkillPhys: isSingleHandDescdam19,
+  })
   const primaryText = composeDamageText(damage)
-  const primaryAr = attackRatingFor(input, skill, selected, unit, input.dexterity)
-  const primaryBaseAr = attackRatingFor(input, skill, selected, unitWithoutStates, input.dexterityWithoutStates)
-  const arColor = flagColor(input, 'attred', 'attblue')
-  const dualSkillElemAdded = Boolean(dualArms) && !suppressDualSkillElem
+  // D2Client.dll 0x6FADC3D0 (descatt[5], skill.kick):
+  // Unmerge primary weapon (`INVENTORY_GetEquippedWeapon` #10061) ONLY around `UNITS_GetAttackRate` (#10621),
+  // then restore primary weapon BEFORE reading `ITEM_TOHIT_PERCENT` (0x77) & `PROGRESSIVE_TOHIT` (0x145).
+  let arBaseUnit = unit
+  let arBaseUnitWithoutStates = unitWithoutStates
+  let arPctUnit = unit
+  let arPctUnitWithoutStates = unitWithoutStates
+  if (skill.kick) {
+    const restPrimary = primaryWeaponSide(input)
+    const restSecondary = secondaryWeaponSide(input, restPrimary)
+    const restMerged: Record<Side, boolean> = { right: true, left: true }
+    if (canDualWield(input.charClass) && restSecondary !== null) {
+      restMerged[restSecondary] = false
+    }
+    const eqSide = equippedWeaponSide(input)
+    const unmergedForBase: Record<Side, boolean> = { ...restMerged }
+    if (eqSide !== null) unmergedForBase[eqSide] = false
+    arBaseUnit = makeUnitView(input, unmergedForBase, true)
+    arBaseUnitWithoutStates = makeUnitView(input, unmergedForBase, false)
+    arPctUnit = makeUnitView(input, restMerged, true)
+    arPctUnitWithoutStates = makeUnitView(input, restMerged, false)
+  }
+  const primaryAr = attackRatingFor(input, skill, selected, unit, input.dexterity, {
+    baseUnit: arBaseUnit,
+    pctUnit: arPctUnit,
+  })
+  const primaryBaseAr = attackRatingFor(
+    input,
+    skill,
+    selected,
+    unitWithoutStates,
+    input.dexterityWithoutStates,
+    {
+      baseUnit: arBaseUnitWithoutStates,
+      pctUnit: arPctUnitWithoutStates,
+    },
+  )
+  const arColor = resolveAttackRatingColor113c(input, skill, selected, arPctUnit)
+  const dualSkillElemAdded = (Boolean(dualArms) && !suppressDualSkillElem) || skill.id === 266
   const dmgColor = resolveDamageColor113c(input, skill, damage, dualSkillElemAdded, unit)
-  let formulaBreakdown = buildFormulaBreakdown(input, skill, selected, unit, unitWithoutStates, damage)
+  let formulaBreakdown = buildFormulaBreakdown(input, skill, selected, unit, unitWithoutStates, damage, {
+    suppressSkillPhys: isSingleHandDescdam19,
+    suppressSkillElem: suppressDualSkillElem || isSingleHandDescdam19,
+  })
+
+  let secArForDual: number | undefined
+  if (dualArArms) {
+    const arSecSide = dualArArms[1]
+    const arSecMerged = mergedArms(input, skill, arSecSide)
+    const arSecUnit = makeUnitView(input, arSecMerged, true)
+    secArForDual = attackRatingFor(input, skill, arSecSide, arSecUnit, input.dexterity)
+  }
 
   if (dualArms && damage.kind !== 'none') {
     const secSide = dualArms[1]
@@ -1919,14 +2091,16 @@ function handStats(input: CombatInput, skill: CombatSkillInput): CombatHandStats
     const secUnitWithoutStates = makeUnitView(input, secMerged, false)
     const secDamage = damageFor(input, skill, secSide, secUnit, { suppressSkillElem: suppressDualSkillElem })
     const secText = composeDamageText(secDamage)
-    const secAr = attackRatingFor(input, skill, secSide, secUnit, input.dexterity)
+    const secAr = secArForDual ?? attackRatingFor(input, skill, secSide, secUnit, input.dexterity)
     const secColor = resolveDamageColor113c(input, skill, secDamage, dualSkillElemAdded, secUnit)
-    const secBreakdown = buildFormulaBreakdown(input, skill, secSide, secUnit, secUnitWithoutStates, secDamage)
+    const secBreakdown = buildFormulaBreakdown(input, skill, secSide, secUnit, secUnitWithoutStates, secDamage, {
+      suppressSkillElem: suppressDualSkillElem,
+    })
     formulaBreakdown = {
       ...formulaBreakdown,
       secondaryWeaponBreakdown: secBreakdown,
     }
-    const usesDualArBox = skill.id !== 151 && skill.id !== 233
+    const usesDualArBox = Boolean(dualArArms)
     return {
       attackRating: primaryAr,
       baseAttackRating: primaryBaseAr,
@@ -1969,6 +2143,13 @@ function handStats(input: CombatInput, skill: CombatSkillInput): CombatHandStats
       damageBottomText: order === 'elem-first' ? weaponHitText : skillElemText,
       damageTopColor: dmgColor,
       damageBottomColor: dmgColor,
+      ...(dualArArms && secArForDual !== undefined
+        ? {
+            secondaryAttackRating: secArForDual,
+            attackRatingTop: primaryAr,
+            attackRatingBottom: secArForDual,
+          }
+        : {}),
       weaponArm: selected,
       formulaBreakdown,
     }
@@ -1981,6 +2162,13 @@ function handStats(input: CombatInput, skill: CombatSkillInput): CombatHandStats
     damage,
     damageText: primaryText,
     damageColor: dmgColor,
+    ...(dualArArms && secArForDual !== undefined
+      ? {
+          secondaryAttackRating: secArForDual,
+          attackRatingTop: primaryAr,
+          attackRatingBottom: secArForDual,
+        }
+      : {}),
     weaponArm: selected,
     formulaBreakdown,
   }

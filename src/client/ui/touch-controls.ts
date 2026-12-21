@@ -14,6 +14,8 @@ import {
   type SkillWheelBankMode,
 } from '../settings/client-settings.ts'
 import { isUsableRightClickItem, type EquipSlotId, type UiInventoryItem } from './inventory.ts'
+import { drawResolvedItemIcon } from './item-icon-renderer.ts'
+import { drawResolvedSkillIcon } from './skill-icon-renderer.ts'
 import { isAutoBeltablePotion } from './belt.ts'
 import type { BaseStatKey } from './character-sheet.ts'
 import {
@@ -2579,7 +2581,6 @@ export class TouchControlsHud {
         skillId === 0 && state.hotkeys.swordImage
           ? state.hotkeys.swordImage
           : state.hotkeys.getSkillIcon?.(skillId)
-      if (!iconImg) return
       ctx.save()
       ctx.beginPath()
       ctx.arc(cx, cy, Math.max(4, r - 2), 0, Math.PI * 2)
@@ -2587,19 +2588,26 @@ export class TouchControlsHud {
         ctx.clip()
       }
       const drawSize = Math.round(r * 1.92)
-      ctx.drawImage(
-        iconImg,
-        Math.round(cx - drawSize / 2),
-        Math.round(cy - drawSize / 2),
-        drawSize,
-        drawSize,
-      )
-      if (lowMana) {
-        ctx.fillStyle = 'rgba(155, 18, 18, 0.52)'
-        ctx.fillRect(cx - r, cy - r, r * 2, r * 2)
-      } else if (onCooldown) {
-        ctx.fillStyle = 'rgba(8, 8, 14, 0.64)'
-        ctx.fillRect(cx - r, cy - r, r * 2, r * 2)
+      const dx = Math.round(cx - drawSize / 2)
+      const dy = Math.round(cy - drawSize / 2)
+      let drewFallback = false
+      const drewHd = drawResolvedSkillIcon(ctx, skillId, dx, dy, drawSize, drawSize, {
+        variant: skillId === 0 ? 'sword' : 'default',
+        fallbackDraw: () => {
+          if (iconImg) {
+            ctx.drawImage(iconImg, dx, dy, drawSize, drawSize)
+            drewFallback = true
+          }
+        },
+      })
+      if (drewHd || drewFallback) {
+        if (lowMana) {
+          ctx.fillStyle = 'rgba(155, 18, 18, 0.52)'
+          ctx.fillRect(cx - r, cy - r, r * 2, r * 2)
+        } else if (onCooldown) {
+          ctx.fillStyle = 'rgba(8, 8, 14, 0.64)'
+          ctx.fillRect(cx - r, cy - r, r * 2, r * 2)
+        }
       }
       ctx.restore()
     }
@@ -2675,11 +2683,25 @@ export class TouchControlsHud {
       pot: { readonly code?: string; readonly invFile?: string } | null | undefined,
     ) => {
       if (!pot?.code) return
-      const rect = pot.invFile ? state.itemRects?.[pot.invFile] : undefined
-      if (itemsAtlas && rect) {
-        const dstX = Math.round(x + (size - rect.w) / 2)
-        const dstY = Math.round(y + (size - rect.h) / 2)
-        ctx.drawImage(itemsAtlas, rect.x, rect.y, rect.w, rect.h, dstX, dstY, rect.w, rect.h)
+      const invFile = pot.invFile ?? ''
+      const rect = invFile ? (state.itemRects?.[invFile] ?? null) : null
+      const scale = rect ? Math.min(size / rect.w, size / rect.h, 1) : 1
+      const dw = rect ? Math.round(rect.w * scale) : Math.max(1, size - 8)
+      const dh = rect ? Math.round(rect.h * scale) : Math.max(1, size - 8)
+      const dstX = Math.round(x + (size - dw) / 2)
+      const dstY = Math.round(y + (size - dh) / 2)
+      if (
+        drawResolvedItemIcon(
+          ctx,
+          { baseKey: invFile },
+          dstX,
+          dstY,
+          dw,
+          dh,
+          itemsAtlas ?? null,
+          rect,
+        )
+      ) {
         return
       }
       // Fallback solely for headless unit tests without loaded itemsAtlas

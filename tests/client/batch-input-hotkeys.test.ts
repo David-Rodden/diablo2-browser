@@ -321,8 +321,13 @@ describe('Batch Input & Hotkeys (#1251, #1254, #1255, #1256, #1257, #1258)', () 
       expect(hudManager.helpOverlayOpen).toBe(false)
       hudManager.toggleRightPanel('inv')
       expect(hudManager.rightPanel).toBe('inv')
+      // D2Client.dll 0x6FAF3870 (2-phase ClearScreen):
+      // Phase 1 closes open panels (inv) and returns early without centering/closing automap;
+      // Phase 2 (2nd Space with no panels open) centers automap and closes Automap (UI 0x0A).
       hudManager.handleKeyDown({ key: ' ', code: 'Space', preventDefault: () => {} })
       expect(hudManager.rightPanel).toBe('none')
+      expect(centerAutomap).toHaveBeenCalledTimes(0)
+      hudManager.handleKeyDown({ key: ' ', code: 'Space', preventDefault: () => {} })
       expect(centerAutomap).toHaveBeenCalledTimes(1)
     })
 

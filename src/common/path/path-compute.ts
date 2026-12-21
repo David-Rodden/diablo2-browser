@@ -2380,3 +2380,44 @@ export function PATH_ComputePathChargedBolt_6FDB6AA0(
   return waypoints
 }
 
+/**
+ * `PATH_ComputePathBlessedHammer` (`D2Common.dll` 1.13c `0x6FDB6920`, `PATHTYPE_BLESSEDHAMMER` = 14).
+ * Generates 77 (`0x4D`) distinct integer sub-tile waypoints along the canonical outward spiral starting
+ * strictly from the missile's center-precision origin `(floor(startX) << 16) + 0x8000` (independent of
+ * click/cursor angle): each iteration increments `radius += 0x2580` (9600/65536 sub-tiles) and
+ * `angle += 0x10` (512 units/turn), computes `origX + trunc(cos512(angle) * f32(radius))` and
+ * `origY + trunc(sin512(angle) * f32(radius))` (`Fog.dll #10083` / `#10084`), and appends `(nx >>> 16, ny >>> 16)`
+ * whenever either 16-bit integer tile coordinate changes.
+ */
+export function PATH_ComputePathBlessedHammer_6FDB6920(
+  startX: number,
+  startY: number,
+  cos512: (angle: number) => number,
+  sin512: (angle: number) => number,
+): { readonly x: number; readonly y: number }[] {
+  const origX = ((Math.floor(startX) << 16) + 0x8000) >>> 0
+  const origY = ((Math.floor(startY) << 16) + 0x8000) >>> 0
+  let prevX = origX
+  let prevY = origY
+  let radius = 0
+  let angle = 0
+  const waypoints: { readonly x: number; readonly y: number }[] = []
+
+  while (waypoints.length < 0x4d) {
+    radius = (radius + 0x2580) | 0
+    angle = (angle + 0x10) | 0
+    const rf = Math.fround(radius)
+    const nx = (origX + Math.trunc(cos512(angle) * rf)) >>> 0
+    const ny = (origY + Math.trunc(sin512(angle) * rf)) >>> 0
+    const tileX = (nx >>> 16) & 0xffff
+    const tileY = (ny >>> 16) & 0xffff
+    if (tileX !== ((prevX >>> 16) & 0xffff) || tileY !== ((prevY >>> 16) & 0xffff)) {
+      waypoints.push({ x: tileX, y: tileY })
+      prevX = nx
+      prevY = ny
+    }
+  }
+
+  return waypoints
+}
+

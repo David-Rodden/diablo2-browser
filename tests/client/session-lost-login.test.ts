@@ -27,6 +27,7 @@ import {
   type OnlineSessionLostEvent,
 } from '../../src/client/session/online-session.ts'
 import { createSettingsStore } from '../../src/client/settings/settings-store.ts'
+import { setGameLang } from '../../src/client/i18n/lang.ts'
 import { createD2OnlineFlow, type D2OnlineFlow } from '../../src/netproto/index.ts'
 import { FakeClock } from '../../src/netproto/core/clock.ts'
 import { BncsOpcode } from '../../src/netproto/bncs/packets.ts'
@@ -207,19 +208,50 @@ describe('OnlineSession session loss -> login screen', () => {
     expectBackOnLogin(h, TBL_BNCS_LOST, 'BNCS connection closed')
   })
 
-  it('D2GS drop in game returns to login with string#5357 and disposes BNCS/MCP/D2GS', async () => {
+  it('D2GS drop in game emits disconnect error (string#5357, 600 frames) and keeps BNCS/MCP alive for lobby (D2Client 0x6FAF3550)', async () => {
     const h = createHarness({ characters: 1 })
-    await logIn(h)
-    await h.session.selectCharacter('d2webbot_sorc')
-    await h.session.enterGame({ mode: 'create', spec: { name: 'loss-game', difficulty: 0 } })
-    h.ui.stage = 'in_game'
-    expect(h.session.phase).toBe('ingame')
+    setGameLang('en')
+    try {
+      const gameErrors: unknown[] = []
+      h.session.onGameDisconnectError((ev) => {
+        gameErrors.push(ev)
+        h.ui.stage = 'disconnect_error'
+        h.ui.sceneReady = false
+        h.ui.disconnectError = {
+          errorCode: ev.errorCode,
+          stringId: ev.stringId,
+          message: ev.message,
+          remainingFrames: ev.remainingFrames,
+          returnTarget: 'lobby',
+        }
+      })
+      await logIn(h)
+      await h.session.selectCharacter('d2webbot_sorc')
+      await h.session.enterGame({ mode: 'create', spec: { name: 'loss-game', difficulty: 0 } })
+      h.ui.stage = 'in_game'
+      expect(h.session.phase).toBe('ingame')
 
-    h.realm.latest('game').server.close()
+      h.realm.latest('game').server.close()
 
-    expectBackOnLogin(h, TBL_INTERRUPTED, 'D2GS game connection closed')
-    expect(h.lost[0]).toMatchObject({ session: 'd2gs', cause: 'closed' })
-    expect(h.ui.sceneReady).toBe(false)
+      expect(h.lost).toHaveLength(0)
+      expect(gameErrors).toEqual([
+        {
+          errorCode: 7,
+          stringId: 5357,
+          message: TBL_INTERRUPTED,
+          remainingFrames: 600,
+          returnToLobby: true,
+        },
+      ])
+      expect(h.session.phase).toBe('lobby')
+      expect(h.ui.stage).toBe('disconnect_error')
+      expect(h.ui.sceneReady).toBe(false)
+      expect(h.realm.latest('game').client.isClosed).toBe(true)
+      expect(h.realm.latest('bnet').client.isClosed).toBe(false)
+      expect(h.realm.latest('realm').client.isClosed).toBe(false)
+    } finally {
+      setGameLang(null)
+    }
   })
 
   it('disconnect() ends the session through the same path with the exact reason', async () => {

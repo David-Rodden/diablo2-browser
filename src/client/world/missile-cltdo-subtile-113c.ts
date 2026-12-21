@@ -22,8 +22,10 @@ export interface SubtileTrailSpawn {
   readonly sub: MissileCltColsRow113c
   /** CltDo3: inherit the missile level; CltDo18: record level 0 (lifetime = Range). */
   readonly inheritLevel: boolean
-  /** CltDo18: create record +0x34 (SubLoop count). */
+  /** SubLoop count (`0x6FB69650` flags |= 0x8 for CltDo3 #245/#246; `0x6FB68960` rec+0x34 for CltDo18). */
   readonly loops: number | undefined
+  /** Optional explicit lifetime override (`0x6FB69650` `flags |= 0x8000` when `rangeOverride > 0`). */
+  readonly rangeOverride?: number | undefined
 }
 
 /** The spawn of MissCltDoFunc 3 / 18 for one frame, or null (any other pCltDoFunc returns null). */
@@ -32,6 +34,7 @@ export function subtileTrailSpawn(
   elapsed: number,
   enteredNewSubtile: boolean,
   skillLevel = 1,
+  rangeOverride = 0,
 ): SubtileTrailSpawn | null {
   const subId = row.cltSubMissile[0]
   if (row.pCltDoFunc === 3) {
@@ -41,7 +44,12 @@ export function subtileTrailSpawn(
     const slvl = Math.max(1, Math.trunc(skillLevel))
     const hasCltCalc1SubLoop = row.id === 245 || row.id === 246
     const loops = hasCltCalc1SubLoop ? Math.max(0, 2 * slvl - 2) : undefined
-    return { sub: missileCltCols113c(subId), inheritLevel: true, loops }
+    return {
+      sub: missileCltCols113c(subId),
+      inheritLevel: true,
+      loops,
+      ...(rangeOverride > 0 ? { rangeOverride: Math.trunc(rangeOverride) } : {}),
+    }
   }
   if (row.pCltDoFunc === 18) {
     if (subId < 0 || elapsed < row.initSteps || !enteredNewSubtile) return null

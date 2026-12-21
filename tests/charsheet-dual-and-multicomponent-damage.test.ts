@@ -69,12 +69,14 @@ describe('Character Sheet Dual-Wield & Multi-Component Skill Damage Audit (D2Cli
     // Barbarian (charClass = 4) dual-wielding two different throwing weapons with Double Throw (#140)
     const world = setupPlayerWithSkills(4, 140, 133, 5)
     // Right arm (slot 4): Javelin (throw 6-14) + +50 Attack Rating (stat 19)
-    equipWeapon(world, 4, 'jav', 'Javelin', [{ statId: 19, value: 50 }])
+    // Stack quantities (stat 70): v1.13c CltSt[11] (0x6FAC4F30 -> 0x6FB50A30) treats an empty stack as unusable.
+    equipWeapon(world, 4, 'jav', 'Javelin', [{ statId: 19, value: 50 }, { statId: 70, value: 60 }])
     // Left arm (slot 5): Balanced Knife (throw 6-11) + +10-20 Fire Damage (stats 48, 49) + +120 Attack Rating (stat 19)
     equipWeapon(world, 5, 'bkf', 'Balanced Knife', [
       { statId: 48, value: 10 },
       { statId: 49, value: 20 },
       { statId: 19, value: 120 },
+      { statId: 70, value: 160 },
     ])
 
     const hud = new HudManager()

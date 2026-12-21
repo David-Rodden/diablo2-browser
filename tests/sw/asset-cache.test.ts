@@ -557,7 +557,9 @@ describe('Client Asset Cache & Per-File Hash Invalidation (Service Worker + Cach
 
   it('includes cursor-pd2/ assets in public/asset-manifest.json and enforces the public/ top-level root anti-leak gate (#1314)', async () => {
     expect(CACHEABLE_PREFIXES).toContain('cursor-pd2/')
-    expect(INTENTIONALLY_UNCACHED_PUBLIC_DIRS).toEqual(['skins/'])
+    expect(INTENTIONALLY_UNCACHED_PUBLIC_DIRS).toEqual(['skins/', 'd2r-ui/', 'd2r-vfx/'])
+    expect(isCacheableAssetPath('d2r-ui/index.json')).toBe(false)
+    expect(isCacheableAssetPath('d2r-vfx/catalog.json')).toBe(false)
     expect(INTENTIONALLY_UNCACHED_PUBLIC_FILES).toContain('asset-manifest.json')
     expect(INTENTIONALLY_UNCACHED_PUBLIC_FILES).toContain('musicbox.html')
 

@@ -189,17 +189,22 @@ describe('C2a #2177 CLI-S2-D2WIN-0x6F8F1880-01: IsPrintableChar', () => {
 
 describe('C2a #2177 CLI-S2-D2WIN-0x6F8F1E60-01: font .tbl header byte 10', () => {
   it('matches d2data.mpq data\\local\\font\\latin\\<font>.tbl byte 10', () => {
+    // D2Win.dll 0x6F8FC588 full 14-slot font table verified against d2data.mpq data\local\font\latin\*.tbl byte 10
     expect(FONT_TBL_NHEIGHT_113C).toEqual({
       font6: 7,
       font8: 14,
+      fontexocet8: 13,
       fontexocet10: 10,
       fontformal10: 15,
       fontformal11: 16,
       fontformal12: 20,
       fontingamechat: 15,
       font16: 10,
+      font24: 15,
       font30: 19,
       font42: 27,
+      fontridiculous: 7,
+      reallythelastsucker: 7,
     })
   })
 })
@@ -2016,6 +2021,66 @@ describe('C2a Gate 2 r2 regression suite', () => {
     expect(drawn.some((d) => d.text === 'Attack Rating')).toBe(true)
   })
 
+  it('A-I1 label split: empty and whitespace-only segments of the per-skill AR label are dropped (0x6FAE001B..0x6FAE0045)', async () => {
+    const { CharacterSheetPanel } = await import('../../src/client/ui/character-sheet.ts')
+    const drawArLabels = (leftSkillName: string, rightSkillName: string): string[] => {
+      const panel = new CharacterSheetPanel()
+      panel.lang = 'ENG'
+      panel.visible = true
+      panel.attrs.leftSkillId = 0
+      panel.attrs.leftSkillName = leftSkillName
+      panel.attrs.rightSkillId = 106
+      panel.attrs.rightSkillName = rightSkillName
+      const drawn: string[] = []
+      const ctx = {
+        fillStyle: '',
+        strokeStyle: '',
+        globalAlpha: 1,
+        save() {},
+        restore() {},
+        fillRect() {},
+        strokeRect() {},
+        drawImage() {},
+      } as unknown as CanvasRenderingContext2D
+      const font = {
+        measureText: () => 20,
+        drawText: (_c: unknown, text: string) => {
+          drawn.push(text)
+        },
+      } as never
+      panel.draw(
+        ctx,
+        { hp: 50, maxHp: 100, mana: 30, maxMana: 60, stamina: 50, maxStamina: 100, leftSkillDmg: '1-2', rightSkillDmg: '3-4' },
+        { borderLeftImg: null, charSheetImg: null, buySellBtnImg: null, levelBtnImg: null, questLastImg: null },
+        font,
+        true,
+      )
+      return drawn
+    }
+    // Baseline: `%s\nRating` (0xFE1) and `%s\nAttack Rating` (0xFDF) each yield exactly two label lines.
+    const base = drawArLabels('Attack', 'Zeal')
+    const count = (drawn: string[], text: string): number => drawn.filter((t) => t === text).length
+    const baseRating = count(base, 'Rating')
+    const baseAttackRating = count(base, 'Attack Rating')
+    expect(baseRating).toBe(1)
+    expect(baseAttackRating).toBe(1)
+    // Whitespace-only middle segment (left) and empty middle segments (right): the second label line is
+    // still the template tail, not the blank segment.
+    const blanks = drawArLabels('Attack\n   ', 'Zeal\n\n')
+    expect(count(blanks, 'Rating')).toBe(1)
+    expect(count(blanks, 'Attack Rating')).toBe(1)
+    expect(count(blanks, 'Attack')).toBe(1)
+    expect(count(blanks, 'Zeal')).toBe(1)
+    expect(blanks.filter((t) => t.trim().length === 0)).toEqual(base.filter((t) => t.trim().length === 0))
+    // Whitespace-only leading segment: the template tail moves up to line 1 and no blank line 2 is drawn.
+    const leading = drawArLabels(' ', ' \n ')
+    expect(count(leading, 'Rating')).toBe(1)
+    expect(count(leading, 'Attack Rating')).toBe(1)
+    expect(leading.filter((t) => t.trim().length === 0 && t !== ' ' && t !== ' \n ')).toEqual(
+      base.filter((t) => t.trim().length === 0),
+    )
+  })
+
   it('A-B3: Classic stash origin 6x4 y=203, footprint preview forwards lastValidPlacement/swapRejected, and tint options work', async () => {
     const { getStashGridOrigin113c } = await import('../../src/client/ui/panels/panel-layout-constants.ts')
     const {
@@ -2499,10 +2564,13 @@ describe('C2a Gate 2 r2 regression suite', () => {
     renderChatOverlay(hud, {} as never, 800, 2000)
     expect(fpsLines.some((l) => l.includes('Skip'))).toBe(true)
     expect(fpsLines.some((l) => l.includes('Video:'))).toBe(true)
+    expect(fpsLines.some((l) => l.startsWith('GFX Memory->'))).toBe(true)
     fpsLines.length = 0
     hud.fpsMode = 'compact'
     renderChatOverlay(hud, {} as never, 800, 2000)
-    expect(fpsLines).toEqual(['FPS: 0   Ping: 0'])
+    // D2Client.dll 0x6FB0AA21..0x6FB0ABD8: both /fps and /framerate render the top-row trio
+    // (`%d FPS  %d Skip`, `Ping: %d`, `Video: %s`); only /framerate (`full`) emits extended rows.
+    expect(fpsLines).toEqual(['0 FPS  0 Skip', 'Ping: 0', 'Video: WebGL2'])
 
     // B-R2-I3: soundchaosdebug fires strictly on gameTick % 3 === 0 in 0xB76..0x1230 (2934..4656),
     // and toggle-off stops only speech records + speechStreamer (leaving unrelated SFX untouched).
@@ -2643,6 +2711,7 @@ describe('C2a Gate 2 r2 regression suite', () => {
     // B-I11 & A-I7: npcSpeech suppresses only 'npc'/'object', not 'player'/'warp'; non-overlapping HP bar; multi-line waypoint
     const labelCalls: { text: string }[] = []
     const rectFills: string[] = []
+    const ovNoop = (): void => {}
     const ovBase: Record<string, unknown> = {
       fillStyle: '',
       strokeStyle: '',
@@ -2653,10 +2722,33 @@ describe('C2a Gate 2 r2 regression suite', () => {
       createLinearGradient: () => ({ addColorStop() {} }),
       createRadialGradient: () => ({ addColorStop() {} }),
       getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
+      // Explicit no-op stubs for every other 2D-context member renderHudFrame reads in this scenario.
+      // A member missing from this list is `undefined`, so a new context call fails the test loudly.
+      arc: ovNoop,
+      beginPath: ovNoop,
+      clearRect: ovNoop,
+      clip: ovNoop,
+      closePath: ovNoop,
+      drawImage: ovNoop,
+      fill: ovNoop,
+      fillText: ovNoop,
+      lineTo: ovNoop,
+      moveTo: ovNoop,
+      rect: ovNoop,
+      resetTransform: ovNoop,
+      restore: ovNoop,
+      rotate: ovNoop,
+      save: ovNoop,
+      scale: ovNoop,
+      setLineDash: ovNoop,
+      setTransform: ovNoop,
+      stroke: ovNoop,
+      strokeRect: ovNoop,
+      strokeText: ovNoop,
+      transform: ovNoop,
+      translate: ovNoop,
     }
-    const ovCtx = new Proxy(ovBase, {
-      get: (target, prop) => (typeof prop === 'string' && prop in target ? target[prop] : () => {}),
-    }) as unknown as CanvasRenderingContext2D
+    const ovCtx = ovBase as unknown as CanvasRenderingContext2D
     const ovHud = new HudManager()
     ovHud.enableIdleThrottle = false
     ovHud.tradeHallMode = true
@@ -2868,10 +2960,14 @@ describe('C2a Gate 2 r2 regression suite', () => {
     })) as any)
     const runStairsFrame = (automapObjects: any[]): number => {
       let invalidations = 0
-      const stubRenderer = new Proxy(
-        { pixelScale: 1 },
-        { get: (t, p) => (p in t ? (t as any)[p] : () => {}) },
-      )
+      // Explicit no-op stubs for every renderer member renderSceneSourceFrame reads in this scenario.
+      const stubRenderer = {
+        pixelScale: 1,
+        begin() {},
+        end() {},
+        flush() {},
+        setLighting() {},
+      }
       renderSceneSourceFrame({
         source: stairsSource,
         renderer: stubRenderer,

@@ -89,6 +89,11 @@ export interface Ds1Wall {
    * from POPS style-matching fade (`DRLGPRESET_TogglePopsVisibility` `0x6fd5a25b: test ah, 1`).
    */
   readonly popLinkage?: boolean
+  /**
+   * DRLG walls only: raw `D2DrlgTileDataStrc.dwFlags` (`+0x14`), read by `D2Client 0x6FB2A715`:
+   * when `(tileFlags & 0x1c000) === 0`, the tile routes into the floor/shadow pass ahead of roof/wall splitting.
+   */
+  readonly tileFlags?: number
 }
 
 /** One floor or shadow cell. */
@@ -116,6 +121,11 @@ export interface Ds1Floor {
    * fill (D2Common `0x6FD9CA90`: `0x02 -> 0x10`, `0x40 -> 0x01`, `0x80 -> 0x04`, #1702). Absent = 0.
    */
   readonly collisionFlags?: number
+  /**
+   * DRLG floors only: full `D2DrlgTileDataStrc::dwFlags` (`0x408` = `MAPTILE_HIDDEN | MAPTILE_PITCH_BLACK`
+   * skipped by `DrawFloorTile` `0x6FAC3CED`; bits `14..16` = 1-based floor layer read by `DrawFloors` `0x6FAC4253`).
+   */
+  readonly tileFlags?: number
 }
 
 /** One substitution cell (raw value; its meaning is map-specific). */

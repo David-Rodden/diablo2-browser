@@ -98,6 +98,7 @@ export interface FontGlyphMetric {
   readonly y: number
   readonly frameW: number
   readonly frameH: number
+  readonly frameIdx?: number
 }
 
 export interface FontAtlasMeta {
@@ -107,6 +108,7 @@ export interface FontAtlasMeta {
   readonly atlasWidth: number
   readonly atlasHeight: number
   readonly glyphs: readonly FontGlyphMetric[]
+  readonly sparseCodes?: boolean
 }
 
 /**
@@ -223,19 +225,28 @@ export function buildFontAtlas(name: string, dc6: SpriteSheet, tblBytes: Uint8Ar
   if (magic !== 'Woo!') {
     throw new Error(`Invalid font tbl header for ${name}: ${magic}`)
   }
+  const glyphCount = tblBytes.length >= 10 ? (tblBytes[8]! | (tblBytes[9]! << 8)) : 256
+  const effectiveCount = glyphCount > 0 ? glyphCount : 256
   const lineHeight = tblBytes[10] || 14
   const capHeight = tblBytes[11] || 16
   const frames = dc6.groups[0]!.frames
   const cellW = Math.max(16, ...frames.map(f => f.width))
   const cellH = Math.max(16, ...frames.map(f => f.height))
-  const atlasWidth = cellW * 16
-  const atlasHeight = cellH * 16
+  const cols = 16
+  const rows = Math.max(16, Math.ceil(effectiveCount / cols))
+  const atlasWidth = cellW * cols
+  const atlasHeight = cellH * rows
 
   const placements: BlitPlacement[] = []
   const glyphs: FontGlyphMetric[] = []
+  let sparseCodes = effectiveCount > 256
 
-  for (let i = 0; i < 256; i++) {
+  for (let i = 0; i < effectiveCount; i++) {
     const recOff = 12 + i * 14
+    const code = recOff + 1 < tblBytes.length
+      ? (tblBytes[recOff]! | (tblBytes[recOff + 1]! << 8))
+      : i
+    if (code !== i) sparseCodes = true
     const metricWidth = recOff + 3 < tblBytes.length ? tblBytes[recOff + 3]! : 0
     const metricHeight = recOff + 4 < tblBytes.length ? tblBytes[recOff + 4]! : lineHeight
     const frameIdx = recOff + 9 < tblBytes.length
@@ -244,19 +255,20 @@ export function buildFontAtlas(name: string, dc6: SpriteSheet, tblBytes: Uint8Ar
         ? tblBytes[recOff + 8]!
         : i
     const frame: SpriteFrame | undefined = frames[frameIdx] ?? frames[i]
-    const gx = (i % 16) * cellW
-    const gy = Math.floor(i / 16) * cellH
+    const gx = (i % cols) * cellW
+    const gy = Math.floor(i / cols) * cellH
     if (frame && frame.width > 0 && frame.height > 0) {
       placements.push({ frame, x: gx, y: gy })
     }
     glyphs.push({
-      code: i,
+      code,
       width: metricWidth,
       height: metricHeight,
       x: gx,
       y: gy,
       frameW: frame?.width ?? 0,
       frameH: frame?.height ?? 0,
+      frameIdx,
     })
   }
 
@@ -270,12 +282,13 @@ export function buildFontAtlas(name: string, dc6: SpriteSheet, tblBytes: Uint8Ar
       atlasWidth,
       atlasHeight,
       glyphs,
+      ...(sparseCodes ? { sparseCodes: true } : {}),
     },
     pixels,
   }
 }
 
-// D2Win.dll 0x6F9AA380 font table: all 10 in-game fonts referenced by D2Client.dll SetFont(n)
+// D2Win.dll 0x6F8FC588 font table: all 10 in-game fonts referenced by D2Client.dll SetFont(n)
 export const IN_GAME_FONT_NAMES = [
   'font6',
   'font8',
@@ -287,6 +300,15 @@ export const IN_GAME_FONT_NAMES = [
   'fontformal12',
   'fontexocet10',
   'fontingamechat',
+] as const
+
+// D2Win.dll 0x6F8FC588 full 14-slot font table (adds font24, fontridiculous, fontexocet8, reallythelastsucker)
+export const ALL_D2WIN_FONT_NAMES = [
+  ...IN_GAME_FONT_NAMES,
+  'font24',
+  'fontridiculous',
+  'fontexocet8',
+  'reallythelastsucker',
 ] as const
 
 export async function bakeUi(mpqDir = 'samples/d2', outBaseDir = 'public'): Promise<void> {
@@ -389,10 +411,28 @@ export async function bakeUi(mpqDir = 'samples/d2', outBaseDir = 'public'): Prom
   ])
   savePng('border-right.png', 400, 553, rightBorderPixels)
 
-  // 4. Character Sheet & Inventory Sheet (`Panel/invchar6.dc6` & `Panel/invchar6Tab.dc6`)
+  // 4. Character Sheet & Inventory Sheet (`Panel/invchar6.dc6` Expansion, `Panel/InvChar.dc6` Classic, `Panel/invchar6Tab.dc6`)
   const invchar6 = await decodeUiDc6('data/global/ui/Panel/invchar6.dc6')
   savePng('char-sheet.png', 320, 432, stitch320x432Panel(invchar6, 0), false)
   savePng('inv-sheet.png', 320, 432, stitch320x432Panel(invchar6, 4), false)
+
+  // D2Client.dll 0x6FAD7D60 (`LoadPanelImages`): Classic `Panel/InvChar.dc6` (8 frames: 0..3 char sheet, 4..7 inv sheet)
+  // plus `Panel/DuroIcon.dc6` (33 frames), `Panel/Invwarn.dc6` (24 frames), and `Panel/hostilepic.dc6` (1 frame).
+  const invcharClassic = await decodeUiDc6('data/global/ui/Panel/InvChar.dc6')
+  savePng('char-sheet-classic.png', 320, 432, stitch320x432Panel(invcharClassic, 0), false)
+  savePng('inv-sheet-classic.png', 320, 432, stitch320x432Panel(invcharClassic, 4), false)
+
+  const duroIconDc6 = await decodeUiDc6('data/global/ui/Panel/DuroIcon.dc6')
+  const duroStrip = stitchHorizontalStrip(duroIconDc6.groups[0]!.frames)
+  savePng('duroicon.png', duroStrip.width, duroStrip.height, duroStrip.pixels)
+
+  const invWarnDc6 = await decodeUiDc6('data/global/ui/Panel/Invwarn.dc6')
+  const invWarnStrip = stitchHorizontalStrip(invWarnDc6.groups[0]!.frames)
+  savePng('invwarn.png', invWarnStrip.width, invWarnStrip.height, invWarnStrip.pixels)
+
+  const hostilePicDc6 = await decodeUiDc6('data/global/ui/Panel/hostilepic.dc6')
+  const hpFrame = hostilePicDc6.groups[0]!.frames[0]!
+  savePng('hostilepic.png', hpFrame.width, hpFrame.height, hpFrame.indices)
 
   const invTab = await decodeUiDc6('data/global/ui/Panel/invchar6Tab.dc6')
   const itf = invTab.groups[0]!.frames
@@ -745,6 +785,11 @@ export async function bakeUi(mpqDir = 'samples/d2', outBaseDir = 'public'): Prom
   const ewtStrip = stitchHorizontalStrip(expWpTabs.groups[0]!.frames)
   savePng('waypoint-tabs.png', ewtStrip.width, ewtStrip.height, ewtStrip.pixels)
 
+  // D2Client.dll 0x6FB5A447: Classic 4-act waypoint tabs (`waygatetabs.dc6`, 8 frames of 78x30).
+  const classicWpTabs = await decodeUiDc6('data/global/ui/MENU/waygatetabs.dc6')
+  const cwtStrip = stitchHorizontalStrip(classicWpTabs.groups[0]!.frames)
+  savePng('waypoint-tabs-classic.png', cwtStrip.width, cwtStrip.height, cwtStrip.pixels)
+
   const wpIcons = await decodeUiDc6('data/global/ui/Menu/waygateicons.dc6')
   const wpiStrip = stitchHorizontalStrip(wpIcons.groups[0]!.frames)
   savePng('waypoint-icons.png', wpiStrip.width, wpiStrip.height, wpiStrip.pixels)
@@ -839,16 +884,26 @@ export async function bakeUi(mpqDir = 'samples/d2', outBaseDir = 'public'): Prom
   console.log('Extracting authentic dynamic cursor atlas (Issue #148)...')
   await packCursorAssets(process.cwd())
 
-  // 7. Extract Bitmap Fonts (`data/local/font/latin/*.dc6 + *.tbl`)
+  // 7. Extract Bitmap Fonts (`data/local/font/latin/*.dc6 + *.tbl`) & `MonsterIndicators.dc6` (`D2Win:0x6F8F331B`)
   console.log('Extracting bitmap fonts...')
   const fontMetas: Record<string, FontAtlasMeta> = {}
-  for (const fn of IN_GAME_FONT_NAMES) {
+  for (const fn of ALL_D2WIN_FONT_NAMES) {
     const fDc6 = await decodeUiDc6(`data/local/font/latin/${fn}.dc6`)
     const fTbl = await archives.read(`data/local/font/latin/${fn}.tbl`)
     const built = buildFontAtlas(fn, fDc6, fTbl)
     fontMetas[fn] = built.meta
     savePng(`fonts/${fn}.png`, built.meta.atlasWidth, built.meta.atlasHeight, built.pixels)
   }
+  const monsterIndicatorsDc6 = await decodeUiDc6('data/global/ui/font/MonsterIndicators.dc6')
+  const miFrames = monsterIndicatorsDc6.groups[0]!.frames
+  const miCellW = Math.max(15, ...miFrames.map(f => f.width))
+  const miCellH = Math.max(15, ...miFrames.map(f => f.height))
+  const miPixels = stitchFrames(
+    miCellW * miFrames.length,
+    miCellH,
+    miFrames.map((frame, i) => ({ frame, x: i * miCellW, y: 0 })),
+  )
+  savePng('fonts/monster-indicators.png', miCellW * miFrames.length, miCellH, miPixels)
   writeFileSync(join(fontsDir, 'metrics.json'), JSON.stringify(fontMetas, null, 2))
 
   // 7b. Generate authentic local TrueType WebFonts (`D2Exocet.ttf` & `D2Formal436.ttf`) from 1.13c DC6 font sheets
@@ -1255,6 +1310,15 @@ export async function bakeUi(mpqDir = 'samples/d2', outBaseDir = 'public'): Prom
 
   for (const invName of sortedInvNames) {
     const dc6 = await decodeUiDc6(`data/global/items/${invName}.dc6`)
+    if (invName === 'invgld' && dc6.groups.length > 1) {
+      // Lockstep with `D2Client.dll 0x6FB1B5C0..0x6FB1B5ED`: retail `invgld.dc6` has 1 group x 1 frame,
+      // but emit `invgld_0..3` whenever a multi-group gold inventory DC6 is supplied.
+      for (let g = 0; g < dc6.groups.length; g++) {
+        const gf = dc6.groups[g]?.frames[0]
+        if (!gf) continue
+        itemRects[`invgld_${g}`] = placeFrameInAtlas(gf, false)
+      }
+    }
     const frame = dc6.groups[0]?.frames[0]
     if (!frame) continue
     decodedBaseFrames.set(invName, frame)
@@ -1764,7 +1828,12 @@ export async function bakeUi(mpqDir = 'samples/d2', outBaseDir = 'public'): Prom
     borderLeft: '/ui/border-left.png',
     borderRight: '/ui/border-right.png',
     charSheet: '/ui/char-sheet.png',
+    charSheetClassic: '/ui/char-sheet-classic.png',
     invSheet: '/ui/inv-sheet.png',
+    invSheetClassic: '/ui/inv-sheet-classic.png',
+    duroIcon: '/ui/duroicon.png',
+    invWarn: '/ui/invwarn.png',
+    hostilePic: '/ui/hostilepic.png',
     invTab0: '/ui/inv-tab-0.png',
     invTab1: '/ui/inv-tab-1.png',
     questBg: '/ui/quest-bg.png',
@@ -1805,6 +1874,7 @@ export async function bakeUi(mpqDir = 'samples/d2', outBaseDir = 'public'): Prom
     questSockets: '/ui/questsockets.png',
     questLast: '/ui/questlast.png',
     waypointTabs: '/ui/waypoint-tabs.png',
+    waypointTabsClassic: '/ui/waypoint-tabs-classic.png',
     waypointIcons: '/ui/waypoint-icons.png',
     itemsAtlas: '/ui/items-atlas.png',
     questsAtlas: '/ui/quests-atlas.png',
@@ -1828,6 +1898,7 @@ export async function bakeUi(mpqDir = 'samples/d2', outBaseDir = 'public'): Prom
     partyButtons: '/ui/partybuttons.png',
     partyBoxes: '/ui/partyboxes.png',
     partyBar: '/ui/partybar.png',
+    monsterIndicators: '/ui/fonts/monster-indicators.png',
   }
 
   const manifest = {

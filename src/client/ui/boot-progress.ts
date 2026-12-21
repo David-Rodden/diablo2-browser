@@ -220,7 +220,7 @@ export function extractAssetResourceType(urlOrPath: string): string {
   if (
     normPath.includes('/ui/frontend/') ||
     normPath.startsWith('ui/frontend/') ||
-    /^(?:bg-main-menu|bg-char-create|bg-char-select|bg-waiting-room|loading-door-strip|create-game-bg|join-game-bg|charselectbox|realmselect|popup-|logo-|gembutton|textbox|clickbox|joingameclickbox|radiobutton|grey-level-box|btn-)/i.test(
+    /^(?:bg-main-menu|bg-char-create|bg-char-select|bg-waiting-room|loading-door(?:-local)?-strip|create-game-bg|join-game-bg|charselectbox|realmselect|popup-|logo-|gembutton|textbox|clickbox|joingameclickbox|radiobutton|grey-level-box|btn-)/i.test(
       fileName,
     )
   ) {

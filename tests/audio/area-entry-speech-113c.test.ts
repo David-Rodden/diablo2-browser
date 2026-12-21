@@ -32,10 +32,19 @@ describe('1.13c Area-Entry Class Monologues (0x6fad3e20, Issue #1746)', () => {
     ])
   })
 
+  // D2Client.dll 0x6FACD740..0x6FACD7D2 requires synced S2C 0x5E availability + 0x28 playerWords + 0x29 gameWords.
+  const syncedQuestCtx = () => ({
+    questAvailability: new Uint8Array(37).fill(1),
+    hasQuestAvailability: true,
+    playerWords: new Uint16Array(48),
+    gameWords: new Uint16Array(48),
+    statusBytes: new Uint8Array(41),
+  })
+
   it('0x6faf58aa..0x6faf58de + 0x6fad3e20: waits 62 ticks in the room and marks all group levels visited', () => {
     const played: number[] = []
     const ctl = new AreaEntrySpeechController113c({
-      getContext: () => ({ charClass: 0, unitId: 1 }),
+      getContext: () => ({ charClass: 0, unitId: 1, ...syncedQuestCtx() }),
       onPlaySpeech: (req) => {
         if (req.speechSoundId !== undefined) played.push(req.speechSoundId)
       },
@@ -62,7 +71,7 @@ describe('1.13c Area-Entry Class Monologues (0x6fad3e20, Issue #1746)', () => {
 
   it('0x6fad3eff: requires strict (now - playerSpawnTick) > 62 and 0x6fb37b30 == 0', () => {
     const ctl = new AreaEntrySpeechController113c({
-      getContext: () => ({ charClass: 1, unitId: 1 }),
+      getContext: () => ({ charClass: 1, unitId: 1, ...syncedQuestCtx() }),
     })
     ctl.setPlayerSpawnTick(0)
     ctl.enterLevel(8, 0) // Den of Evil at tick 0
@@ -72,7 +81,7 @@ describe('1.13c Area-Entry Class Monologues (0x6fad3e20, Issue #1746)', () => {
 
     // When speech is already active (0x6fb37b30 != 0), 0x6fad3e20 suppresses the monologue.
     const ctlBusy = new AreaEntrySpeechController113c({
-      getContext: () => ({ charClass: 1, unitId: 1 }),
+      getContext: () => ({ charClass: 1, unitId: 1, ...syncedQuestCtx() }),
       isSpeechPlaying: () => true,
     })
     ctlBusy.enterLevel(17, 10)
@@ -86,32 +95,34 @@ describe('1.13c Area-Entry Class Monologues (0x6fad3e20, Issue #1746)', () => {
     expect(row1).toBe(1)
     expect(row2).toBe(2)
 
-    expect(isAreaSpeechQuestActive113c(2, {})).toBe(true)
+    // D2Client.dll 0x6FACD740..0x6FACD7D2: missing availability/gameWords/playerWords strictly return false.
+    expect(isAreaSpeechQuestActive113c(2, {})).toBe(false)
+    expect(isAreaSpeechQuestActive113c(2, syncedQuestCtx())).toBe(true)
 
     const avail = new Uint8Array(37).fill(1)
     avail[2] = 0
-    expect(isAreaSpeechQuestActive113c(2, { questAvailability: avail })).toBe(false)
+    expect(isAreaSpeechQuestActive113c(2, { ...syncedQuestCtx(), questAvailability: avail })).toBe(false)
 
     const gameWords = new Uint16Array(48)
     gameWords[row2] = 0x2000
-    expect(isAreaSpeechQuestActive113c(2, { gameWords })).toBe(false)
+    expect(isAreaSpeechQuestActive113c(2, { ...syncedQuestCtx(), gameWords })).toBe(false)
 
     for (const bit of [0x0001, 0x0002, 0x4000]) {
       const playerWords = new Uint16Array(48)
       playerWords[row2] = bit
-      expect(isAreaSpeechQuestActive113c(2, { playerWords })).toBe(false)
+      expect(isAreaSpeechQuestActive113c(2, { ...syncedQuestCtx(), playerWords })).toBe(false)
     }
 
     const statusBytes = new Uint8Array(41)
     statusBytes[row1] = 4
-    expect(isAreaSpeechQuestActive113c(1, { statusBytes })).toBe(true)
+    expect(isAreaSpeechQuestActive113c(1, { ...syncedQuestCtx(), statusBytes })).toBe(true)
     statusBytes[row1] = 5
-    expect(isAreaSpeechQuestActive113c(1, { statusBytes })).toBe(false)
+    expect(isAreaSpeechQuestActive113c(1, { ...syncedQuestCtx(), statusBytes })).toBe(false)
   })
 
   it('AudioRuntime113c.enterLevel + soundTick triggers area-entry speech after 62 ticks', () => {
     const runtime = new AudioRuntime113c({
-      areaSpeechContext: () => ({ charClass: 2, unitId: 1 }), // Necromancer
+      areaSpeechContext: () => ({ charClass: 2, unitId: 1, ...syncedQuestCtx() }), // Necromancer
     })
     const spy = vi.spyOn(runtime, 'playSpeech').mockReturnValue(true)
 

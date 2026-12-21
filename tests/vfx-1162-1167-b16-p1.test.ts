@@ -305,7 +305,8 @@ describe('Diablo II v1.13c Monster Skills VFX Parity — Work Unit B16-p1 (#1162
           unit: { unitType: 1, id: 302, classId: 411, x: 100, y: 100, lifePct: 128, mode: 1 },
         })
         const sentry = world.getUnit('monster', 302)!
-        sentry.stats.set(256, 6)
+        // 1.13c Skill_GetBaseSkillLevel(owner, 256) reads baseSkillLevels, NOT stat 256 (item_slash_damage).
+        sentry.baseSkillLevels = new Map([[256, 6]])
         ;(world as any).spawnMissilesForSkill(sentry, 306, 120, 100, 5)
         const bolts = Array.from(world.units.values()).filter(
           (u) => u.unitType === 'missile' && u.ownerId === 302,
@@ -458,13 +459,37 @@ describe('Diablo II v1.13c Monster Skills VFX Parity — Work Unit B16-p1 (#1162
         const ally = world.getUnit('monster', 602)!
 
         ;(world as any).applySkillCastToUnit(caster, skillId, 100, 100, 5)
-        ;(world as any).spawnMissilesForSkill(caster, skillId, 100, 100, 5)
+        // Monster casts execute their first CltDo immediately during applySkillCastToUnit
+        // (resolveCastActionFrameDelayMsImpl returns 0 for non-players, setting missileSpawned=true).
+        // Calling spawnMissilesForSkill a second time without stepping traj3d triggers CltDo[43]/[44]'s
+        // landing branch (0x6FB76ED0/0x6FB76D00 -> 0x6FB76AA0) while z>>11 == 0.
+        if (!caster.castState?.missileSpawned) {
+          ;(world as any).spawnMissilesForSkill(caster, skillId, 100, 100, 5)
+        }
 
         expect(Array.from(ally.states.values()), `skill #${skillId} ally states`).toEqual([])
         expect(ally.overlays, `skill #${skillId} ally overlays`).toEqual([])
         expect(ally.x, `skill #${skillId} ally x`).toBe(101)
         expect(ally.y, `skill #${skillId} ally y`).toBe(100)
-        expect(caster.overlays, `skill #${skillId} monster caster overlays`).toEqual([])
+        expect(caster.overlays, `skill #${skillId} monster caster overlays at takeoff`).toEqual([])
+
+        if (skillId === 132 || skillId === 143) {
+          // 1.13c D2Client.dll 0x6FB76AA0 (0x6FB76C61..0x6FB76C7B): both CltDo[43] (0x6FB76EF2) and
+          // CltDo[44] (0x6FB76D39) pass bLandingDust=1 and unconditionally attach Overlay.txt 0x50
+          // ('dust', BAJumpLandPuff01) on touchdown for both players and monsters (isMon is checked
+          // afterward at 0x6FB76C8B only to skip sound 0x9D5 and run sandleaper1 retreat 0x6FB76150).
+          for (let t = 0; t < 30 && caster.castState !== undefined; t += 1) {
+            ;(world as any).stepDiscreteSimulationTick(40)
+          }
+          expect(
+            caster.overlays.map((o) => o.token),
+            `skill #${skillId} monster caster landing overlay`,
+          ).toEqual(['dust'])
+          expect(Array.from(ally.states.values()), `skill #${skillId} ally states after landing`).toEqual([])
+          expect(ally.overlays, `skill #${skillId} ally overlays after landing`).toEqual([])
+          expect(ally.x, `skill #${skillId} ally x after landing`).toBe(101)
+          expect(ally.y, `skill #${skillId} ally y after landing`).toBe(100)
+        }
       }
     })
   })

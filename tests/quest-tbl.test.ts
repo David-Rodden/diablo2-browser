@@ -219,13 +219,13 @@ describe('Diablo II v1.13c Quest TBL Ground Truth (Issue #381)', () => {
       font,
     )
 
-    // Parchment title should be drawn around oy + 282 (60 + 282 = 342)
-    const titleCall = drawCalls.find(c => c.y === 60 + 282 && c.text.includes('洞穴'))
+    // D2Client.dll 0x6FACF65D..0x6FACF6A2: Parchment title centered at (ox + 160, oy + 248) (`[0x6FBAA3F0] = 0xF8`) in white.
+    const titleCall = drawCalls.find(c => c.y === 60 + 248 && c.text.includes('洞穴'))
     expect(titleCall).toBeDefined()
-    expect(titleCall!.y).toBe(60 + 282)
+    expect(titleCall!.y).toBe(60 + 248)
 
-    // Body should start around oy + 300 (60 + 300 = 360)
-    const bodyCall = drawCalls.find(c => c.y >= 60 + 300 && c.y <= 60 + 380)
+    // D2Client.dll 0x6FACF6A7..0x6FACF73A: Body starts at (ox + 16, oy + 270) (`[0x6FBAA3EC] = 270`) with lineH = 20.
+    const bodyCall = drawCalls.find(c => c.y >= 60 + 270 && c.y <= 60 + 380)
     expect(bodyCall).toBeDefined()
 
     // No text should be drawn below oy + 380 into the close button zone

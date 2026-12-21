@@ -83,6 +83,8 @@ export interface WeatherScenePassOptions {
   readonly worldDrawn: () => boolean
   /** FPS counter `[0x6fbcc2ac]` (`FpsCounter113c.fps`). */
   readonly fps: () => number
+  /** `D2gfx #10047` (`IsLowQuality`, `0x6fb2fe83`): skips rain/snow particle lines (not lightning flash or splashes). */
+  readonly lowQuality?: (() => boolean) | undefined
 }
 
 type Rgba = readonly [number, number, number, number]
@@ -93,6 +95,7 @@ export class WeatherScenePass implements SceneWeatherPass {
   private readonly panelOf: () => WeatherPanel
   private readonly worldDrawnOf: () => boolean
   private readonly fpsOf: () => number
+  private readonly lowQualityOf: () => boolean
   private active = false
   private panel: WeatherPanel = 0
   private atlas: AtlasHandle | null = null
@@ -106,6 +109,7 @@ export class WeatherScenePass implements SceneWeatherPass {
     this.panelOf = options.panel
     this.worldDrawnOf = options.worldDrawn
     this.fpsOf = options.fps
+    this.lowQualityOf = options.lowQuality ?? (() => false)
   }
 
   beginFrame(frame: SceneWeatherFrame): void {
@@ -161,6 +165,7 @@ export class WeatherScenePass implements SceneWeatherPass {
       }
       return
     }
+    if (this.lowQualityOf()) return
     const ox = c.originX
     const oy = c.originY
     rasterizeWeatherLineSpans(

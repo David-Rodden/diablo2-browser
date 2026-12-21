@@ -486,6 +486,13 @@ export interface DetailedDamageResult {
   readonly withSynergyMax: number
   readonly withSynergyMin256?: number | undefined
   readonly withSynergyMax256?: number | undefined
+  /**
+   * For `descdam = 8` (`D2Client.dll 0x6FAE07B0`: `25 * (ddamCalc1 || 1) / (ddamCalc2 || 1)`)
+   * and `descdam = 9` (`0x6FAE5070`: `75 / 1`), the numerator/denominator applied to 256ths
+   * post-mastery elemental damage BEFORE the final `>> 8` shift.
+   */
+  readonly streamFramesFactor?: number | undefined
+  readonly streamDivisor?: number | undefined
   readonly masteryMultiplier: number
   readonly masteryBonusPct: number
   readonly finalMin: number
@@ -631,6 +638,8 @@ export function calculateDetailedDamage(
   let withSynergyMax = 0
   let withSynergyMin256: number | undefined
   let withSynergyMax256: number | undefined
+  let streamFramesFactor: number | undefined
+  let streamDivisor: number | undefined
   // D2Common #10121 (0x6FDA04C7..0x6FDA04D3): the skill's elemental min is synergised only when
   // `min256 > 256 || EMinLev1 != 0` — the flat 1-point lightning minimum stays 1 (#1681).
   const minSynPct =
@@ -653,24 +662,36 @@ export function calculateDetailedDamage(
     const maxRateSyn256 = Math.trunc((maxRate256 * (100 + primarySynPct)) / 100)
     withSynergyMin = Math.floor((minRateSyn256 * durationFrames) / 256)
     withSynergyMax = Math.floor((maxRateSyn256 * durationFrames) / 256)
-  } else if ((skill.descdam === '8' || skill.descdam === '9') && (skill.hitshift ?? 8) < 8) {
-    // 1.13c Per-Second Stream Display (SkillDesc.txt descdam=8 for Arctic Blast/Inferno/Wake of Inferno, descdam=9 for Firestorm):
-    // descdam=8 (0x6FAE07B0) scales per-frame 256ths bitrate by 25 * max(1, ddamCalc1) / (256 * max(1, ddamCalc2));
-    // descdam=9 (0x6FAE5070) scales by 3 trails * 25 = 75 frames/sec.
+  } else if (skill.descdam === '8' || (skill.descdam === '9' && (skill.hitshift ?? 8) < 8)) {
+    // 1.13c Per-Second Stream Display:
+    // - `descdam = 8` (`D2Client.dll 0x6FAE07B0`: #41 Inferno, #230 Arctic Blast, #272 Wake of Inferno):
+    //   calls `D2Common.#10121/#11091` (synergy + mastery/equip %elem in 256ths fixed-point),
+    //   evaluates `ddamCalc1`/`ddamCalc2` via calc engine (`0x6fabcee0`, replacing 0 with 1),
+    //   computes `idiv(val256 * c1 * 25, c2) >> 8` (`0x6fae0883..0x6fae08a4`).
+    // - `descdam = 9` (`D2Client.dll 0x6FAE5070`: #225 Firestorm): scales 256ths by `75` (`0x4b`) then `>> 8`.
     const hitShift = skill.hitshift ?? 8
     const descRec = SKILL_DESC_BY_SKILL_ID[skill.id]
-    const c1 = skill.descdam === '8' && descRec?.ddamCalc1 ? Math.max(1, Number(descRec.ddamCalc1) || 1) : 1
-    const c2 = skill.descdam === '8' && descRec?.ddamCalc2 ? Math.max(1, Number(descRec.ddamCalc2) || 1) : 1
+    const rawC1 =
+      skill.descdam === '8' && descRec?.ddamCalc1
+        ? Math.trunc(evalSkillDescFormula(descRec.ddamCalc1, synEvalCtx))
+        : 0
+    const rawC2 =
+      skill.descdam === '8' && descRec?.ddamCalc2
+        ? Math.trunc(evalSkillDescFormula(descRec.ddamCalc2, synEvalCtx))
+        : 0
+    const c1 = rawC1 !== 0 ? rawC1 : 1
+    const c2 = rawC2 !== 0 ? rawC2 : 1
     const framesFactor = skill.descdam === '9' ? 75 : 25 * c1
-    const denom = 256 * c2
-    const minRate256 = rawBaseMin * (2 ** hitShift)
-    const maxRate256 = rawBaseMax * (2 ** hitShift)
-    baseMin = Math.floor((minRate256 * framesFactor) / denom)
-    baseMax = Math.floor((maxRate256 * framesFactor) / denom)
-    const minRateSyn256 = Math.trunc((minRate256 * (100 + minSynPct)) / 100)
-    const maxRateSyn256 = Math.trunc((maxRate256 * (100 + primarySynPct)) / 100)
-    withSynergyMin = Math.floor((minRateSyn256 * framesFactor) / denom)
-    withSynergyMax = Math.floor((maxRateSyn256 * framesFactor) / denom)
+    streamFramesFactor = framesFactor
+    streamDivisor = c2
+    const minRate256 = Math.trunc(rawBaseMin * (2 ** hitShift))
+    const maxRate256 = Math.trunc(rawBaseMax * (2 ** hitShift))
+    baseMin = Math.trunc((minRate256 * framesFactor) / c2) >> 8
+    baseMax = Math.trunc((maxRate256 * framesFactor) / c2) >> 8
+    withSynergyMin256 = minRate256 + Math.trunc((minRate256 * minSynPct) / 100)
+    withSynergyMax256 = maxRate256 + Math.trunc((maxRate256 * primarySynPct) / 100)
+    withSynergyMin = Math.trunc((withSynergyMin256 * framesFactor) / c2) >> 8
+    withSynergyMax = Math.trunc((withSynergyMax256 * framesFactor) / c2) >> 8
   } else {
     const hitShift = skill.hitshift ?? 8
     const min256 = Math.trunc(rawBaseMin * (2 ** hitShift))
@@ -685,11 +706,21 @@ export function calculateDetailedDamage(
 
   const finalMin =
     withSynergyMin256 !== undefined
-      ? Math.floor((withSynergyMin256 + Math.trunc((withSynergyMin256 * masteryPct) / 100)) / 256)
+      ? streamFramesFactor !== undefined
+        ? Math.trunc(
+            ((withSynergyMin256 + Math.trunc((withSynergyMin256 * masteryPct) / 100)) * streamFramesFactor) /
+              (streamDivisor ?? 1),
+          ) >> 8
+        : Math.floor((withSynergyMin256 + Math.trunc((withSynergyMin256 * masteryPct) / 100)) / 256)
       : Math.floor(withSynergyMin * masteryMult)
   const finalMax =
     withSynergyMax256 !== undefined
-      ? Math.floor((withSynergyMax256 + Math.trunc((withSynergyMax256 * masteryPct) / 100)) / 256)
+      ? streamFramesFactor !== undefined
+        ? Math.trunc(
+            ((withSynergyMax256 + Math.trunc((withSynergyMax256 * masteryPct) / 100)) * streamFramesFactor) /
+              (streamDivisor ?? 1),
+          ) >> 8
+        : Math.floor((withSynergyMax256 + Math.trunc((withSynergyMax256 * masteryPct) / 100)) / 256)
       : Math.floor(withSynergyMax * masteryMult)
 
   let physBaseMin: number | undefined
@@ -728,6 +759,7 @@ export function calculateDetailedDamage(
     withSynergyMax,
     withSynergyMin256,
     withSynergyMax256,
+    ...(streamFramesFactor !== undefined ? { streamFramesFactor, streamDivisor } : {}),
     masteryMultiplier: masteryMult,
     masteryBonusPct: masteryPct,
     finalMin,

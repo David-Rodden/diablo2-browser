@@ -33,6 +33,10 @@ import { BAKED_UI_MANIFEST } from '../../common/items/baked-ui-meta.ts'
 import { prepareDynamicItemsAtlas } from '../../common/items/item-palette-dyer.ts'
 import { resolveHirelingName } from '../../common/units/hireling-table.ts'
 import {
+  computeVisibleEndgameCountdownSec113c,
+  type EndgameQuestHudState113c,
+} from '../world/quest-log-state.ts'
+import {
   InventoryPanel,
   canPlayerUseUiItem,
   isUiItemUnidentified,
@@ -231,6 +235,25 @@ const LEFT_PANEL_UI_113C: Partial<Record<Exclude<LeftPanelType, 'none'>, number>
   add_sockets: UI_113C.anvil,
   personalize: UI_113C.anvil,
   orifice: UI_113C.anvil,
+}
+
+/**
+ * `D2Client.dll 0x6FB727D0..0x6FB727F8` (`SetUIState`):
+ * In Classic (`!expansion`), UIs `0x23` (merc portrait icon), `0x24` (`MERCINV`), and `0x25` (`recipescroll`)
+ * are unconditionally blocked and return `0`.
+ */
+export function isUiBlockedInClassic113c(uiId: number, expansion: boolean): boolean {
+  if (expansion) return false
+  return uiId === 0x23 || uiId === 0x24 || uiId === 0x25
+}
+
+/**
+ * `D2Client.dll 0x6FB71590..0x6FB715BE` (`LoadingsScreen`):
+ * Non-English locales (`langCode !== 0`) select `DATA\LOCAL\UI\LoadingScreen`,
+ * while English (`langCode === 0`) selects `DATA\GLOBAL\UI\Loading\Loadingscreen`.
+ */
+export function resolveLoadingScreenPath113c(langCode: number): string {
+  return langCode !== 0 ? 'DATA\\LOCAL\\UI\\LoadingScreen' : 'DATA\\GLOBAL\\UI\\Loading\\Loadingscreen'
 }
 
 /** Left windows that carry the inventory grid as their right half. */
@@ -457,7 +480,19 @@ export class HudManager {
 
   /** Sync D2Client.dll 0x6FB13880 (left panel) & 0x6FB137B0 (right panel) state into ControlBarHud. */
   syncControlBarPanels(): void {
-    this.controlBar.leftPanelOpen = this._leftPanel !== 'none' && this._leftPanel !== 'hire'
+    // D2Client.dll 0x6FB13880 (`IsLeftSideBlockingMiniPanel`): includes UI 0x03 (`hotkeys.openPopup !== null`, 0x6FB138D6)
+    // and EXCLUDES UI 0x0E (anvil/use-item: `imbue`/`add_sockets`/`personalize`/`orifice`), `hire`, and UI 0x25 (`recipescroll`).
+    const isUseItemAnvil =
+      this._leftPanel === 'imbue' ||
+      this._leftPanel === 'add_sockets' ||
+      this._leftPanel === 'personalize' ||
+      this._leftPanel === 'orifice'
+    this.controlBar.leftPanelOpen =
+      (this._leftPanel !== 'none' &&
+        this._leftPanel !== 'hire' &&
+        this._leftPanel !== 'recipescroll' &&
+        !isUseItemAnvil) ||
+      this.hotkeys.openPopup !== null
     // D2Client.dll 0x6FB137B0: includes UI 0x03 (skill speedbar, 0x6FB137F8) and expanded multi-row belt (0x6FB13807..0x6FB1382D).
     this.controlBar.rightPanelOpen =
       this._rightPanel !== 'none' ||
@@ -486,7 +521,10 @@ export class HudManager {
   /** Server-authoritative vitals (`0x18`/`0x95` + stats 6..11); 0 until the server sends them. */
   stamina = 0
   maxStamina = 0
+  /** Bar blue state mask (`136 | 180`: Stamina Shrine or Stamina Potion, `D2Client.dll 0x6FAD7927`). */
   isStaminaBlue = false
+  /** Tooltip blue state (`136` ONLY: Stamina Shrine, `D2Client.dll 0x6FAD79C7`). */
+  isStaminaShrine: boolean | undefined = undefined
   hp = 0
   maxHp = 0
   healableHp = 0
@@ -563,6 +601,7 @@ export class HudManager {
     readonly speaker?: string | undefined
     readonly text: string
     readonly color?: number | undefined
+    readonly font?: number | import('./font.ts').D2FontName | undefined
     readonly createdAtMs?: number | undefined
   }[] = []
   /**
@@ -640,6 +679,21 @@ export class HudManager {
   autoCombatBadge: { readonly on: boolean; readonly key: string } | null = null
   potionShortage: PotionShortageKind | null = null
   currentFps = 0
+  /** `D2Client.dll [0x6FBC9810]`: average skipped frames/sec over the last 3000 ms window. */
+  skippedFps = 0
+  /** `D2Client.dll 0x6FB0AB2A`: renderer label displayed by `Video: %s`. */
+  videoMode = 'WebGL2'
+  /** Optional extended `/framerate` (`[0x6FBCC2C8] == 0`) memory/cache counters (`0x6FB0AB4B..0x6FB0ABD3`). */
+  fpsExtendedStats: {
+    readonly gfxMemory?: number | undefined
+    readonly cofMemory?: number | undefined
+    readonly cofMemoryMax?: number | undefined
+    readonly spriteCacheMemory?: number | undefined
+    readonly spriteCacheMemoryMax?: number | undefined
+    readonly asyncFiles?: number | undefined
+    readonly celDataCacheMemory?: number | undefined
+    readonly celDataCacheMemoryMax?: number | undefined
+  } | null = null
   pingMs = 0
   trade: any = null
   pendingIdentifyScrollId: number | null = null
@@ -693,6 +747,10 @@ export class HudManager {
   } | null = null
 
   private images = new Map<string, HTMLImageElement>()
+  private loadingDoorFrames: {
+    loadingDoor?: readonly { readonly x: number; readonly y: number; readonly w: number; readonly h: number }[]
+    loadingDoorLocal?: readonly { readonly x: number; readonly y: number; readonly w: number; readonly h: number }[]
+  } = {}
   private itemRects: Record<string, { x: number; y: number; w: number; h: number }> = {}
   private portraitRects: Record<string, { x: number; y: number; w: number; h: number }> =
     (BAKED_UI_MANIFEST as any).portraitRects ?? {}
@@ -1007,6 +1065,9 @@ export class HudManager {
     onToggleAutomapParty?: () => void
     onToggleAutomapNames?: () => void
     onResetAutomapPan?: () => void
+    onClearScreenAutomapCenter?: () => void
+    onCloseAutomap?: () => void
+    onSetAutomapCenter?: (enabled: boolean) => void
     onPanAutomap?: (dx: number, dy: number) => boolean
     onRenderAutomapOverlay?: (
       ctx: CanvasRenderingContext2D,
@@ -1030,6 +1091,9 @@ export class HudManager {
       onToggleAutomapParty?: () => void
       onToggleAutomapNames?: () => void
       onResetAutomapPan?: () => void
+      onClearScreenAutomapCenter?: () => void
+      onCloseAutomap?: () => void
+      onSetAutomapCenter?: (enabled: boolean) => void
       onPanAutomap?: (dx: number, dy: number) => boolean
       onRenderAutomapOverlay?: (
         ctx: CanvasRenderingContext2D,
@@ -1104,7 +1168,15 @@ export class HudManager {
       } else if (rowId === 'automapFade') {
         this.callbacks.onCycleAutomapFade?.()
       } else if (rowId === 'automapCenter') {
-        this.callbacks.onResetAutomapPan?.()
+        const enabled =
+          this.worldPanels.getEscapeMenuSettings?.().automapCenter ??
+          this.worldPanels.escapeMenuFallbackSettings.automapCenter ??
+          true
+        if (this.callbacks.onSetAutomapCenter) {
+          this.callbacks.onSetAutomapCenter(enabled)
+        } else {
+          this.callbacks.onResetAutomapPan?.()
+        }
       } else if (rowId === 'automapParty') {
         this.callbacks.onToggleAutomapParty?.()
       } else if (rowId === 'automapNames') {
@@ -1299,6 +1371,7 @@ export class HudManager {
   toggleHelpOverlay(): boolean {
     if (this.isSelfDeadUiLocked113c()) return this.helpOverlayOpen
     if (this.helpOverlayOpen) {
+      this.armUiReopenGuard113c()
       this.helpOverlayOpen = false
       this.syncPublishedState()
       return false
@@ -1310,6 +1383,7 @@ export class HudManager {
       this.syncPublishedState()
       return false
     }
+    this.armUiReopenGuard113c()
     this.helpOverlayOpen = true
     this.syncPublishedState()
     return true
@@ -1378,19 +1452,39 @@ export class HudManager {
       // Keep default manifest metadata
     }
 
+    const pool = SharedAssetPool.getGlobal()
+    let loadingDoorLocalFile: string | undefined
     try {
-      const feRes = await fetch(`${baseUrl}/frontend/manifest.json`)
-      if (feRes.ok) {
-        const feManifest = (await feRes.json()) as {
-          assets?: { mediumButtonBlank?: { width: number; height: number; frameCount: number } }
-        }
-        const mbb = feManifest?.assets?.mediumButtonBlank
-        if (mbb) {
-          this.worldPanels.mediumButtonBlankMeta = {
-            frameW: mbb.width,
-            frameH: mbb.height,
-            frames: mbb.frameCount,
+      const feManifest = (await pool.fetchJson(`${baseUrl}/frontend/manifest.json`)) as {
+        assets?: { mediumButtonBlank?: { width: number; height: number; frameCount: number } }
+        animStrips?: {
+          loadingDoor?: {
+            file?: string
+            frames?: readonly { x: number; y: number; w: number; h: number }[]
           }
+          loadingDoorLocal?: {
+            file?: string
+            frames?: readonly { x: number; y: number; w: number; h: number }[]
+          }
+        }
+      }
+      const mbb = feManifest?.assets?.mediumButtonBlank
+      if (mbb) {
+        this.worldPanels.mediumButtonBlankMeta = {
+          frameW: mbb.width,
+          frameH: mbb.height,
+          frames: mbb.frameCount,
+        }
+      }
+      const globalDoorFrames = feManifest?.animStrips?.loadingDoor?.frames
+      if (globalDoorFrames && globalDoorFrames.length > 0) {
+        this.loadingDoorFrames.loadingDoor = globalDoorFrames
+      }
+      const localDoorStrip = feManifest?.animStrips?.loadingDoorLocal
+      if (localDoorStrip?.file) {
+        loadingDoorLocalFile = localDoorStrip.file
+        if (localDoorStrip.frames && localDoorStrip.frames.length > 0) {
+          this.loadingDoorFrames.loadingDoorLocal = localDoorStrip.frames
         }
       }
     } catch {
@@ -1431,7 +1525,26 @@ export class HudManager {
       borderLeft: `${baseUrl}/border-left.png`,
       borderRight: `${baseUrl}/border-right.png`,
       charSheet: `${baseUrl}/char-sheet.png`,
+      ...(BAKED_UI_MANIFEST.images.charSheetClassic
+        ? { charSheetClassic: `${baseUrl}/char-sheet-classic.png` }
+        : {}),
       invSheet: `${baseUrl}/inv-sheet.png`,
+      ...(BAKED_UI_MANIFEST.images.invSheetClassic
+        ? { invSheetClassic: `${baseUrl}/inv-sheet-classic.png` }
+        : {}),
+      ...(BAKED_UI_MANIFEST.images.duroIcon
+        ? { duroIcon: `${baseUrl}/duroicon.png` }
+        : {}),
+      ...(BAKED_UI_MANIFEST.images.invWarn
+        ? { invWarn: `${baseUrl}/invwarn.png` }
+        : {}),
+      ...(BAKED_UI_MANIFEST.images.hostilePic
+        ? { hostilePic: `${baseUrl}/hostilepic.png` }
+        : {}),
+      loadingDoor: `${baseUrl}/frontend/loading-door-strip.png`,
+      ...(loadingDoorLocalFile
+        ? { loadingDoorLocal: `${baseUrl}/frontend/${loadingDoorLocalFile}` }
+        : {}),
       invTab0: `${baseUrl}/inv-tab-0.png`,
       invTab1: `${baseUrl}/inv-tab-1.png`,
       questBg: `${baseUrl}/quest-bg.png`,
@@ -1456,6 +1569,9 @@ export class HudManager {
       skillPoints: `${baseUrl}/skillpoints.png`,
       skillTabs: `${baseUrl}/skill-tree-tabs.png`,
       waypointTabs: `${baseUrl}/waypoint-tabs.png`,
+      ...(BAKED_UI_MANIFEST.images.waypointTabsClassic
+        ? { waypointTabsClassic: `${baseUrl}/waypoint-tabs-classic.png` }
+        : {}),
       waypointIcons: `${baseUrl}/waypoint-icons.png`,
       questTabs: `${baseUrl}/quest-tabs.png`,
       ...(BAKED_UI_MANIFEST.images.questTabsClassic
@@ -1497,13 +1613,18 @@ export class HudManager {
       btnMedium: `${baseUrl}/frontend/btn-medium.png`,
       mediumButtonBlank: `${baseUrl}/frontend/btn-medium.png`,
       levelEntryTitles: `${baseUrl}/${LEVEL_ENTRY_TITLE_ATLAS.image}`,
+      ...(BAKED_UI_MANIFEST.images.monsterIndicators
+        ? { monsterIndicators: `${baseUrl}/fonts/monster-indicators.png` }
+        : {}),
     }
 
-    const pool = SharedAssetPool.getGlobal()
     await Promise.all(
       Object.entries(imageFiles).map(async ([key, src]) => {
         const img = await pool.loadImage(src)
         if (img) {
+          if (key === 'monsterIndicators') {
+            this.font.setMonsterIndicatorsImage(img)
+          }
           this.images.set(
             key,
             key === 'itemsAtlas'
@@ -1662,6 +1783,8 @@ export class HudManager {
     const menu = this.worldPanels.npcMenu
     const speech = this.worldPanels.npcSpeech
     if (!menu && !speech) return
+    // D2Client.dll 0x6FB6E2E0: closing NPC menu / speech arms the 100ms reopen guard.
+    this.armUiReopenGuard113c()
     const npcId =
       menu?.npcId ??
       (menu as any)?.npcUnitId ??
@@ -1684,7 +1807,10 @@ export class HudManager {
     // The panel is closing through another path (hotkey / ESC): a close `X` that is
     // still held down must not fire on the eventual mouse-up.
     this.worldPanels.cancelCloseButton()
-    if (target === 'vendor') {
+    if (target === 'quest') {
+      // D2Client.dll 0x6FACED42 (`[0x6FBD3399]`): record Quest Log close timestamp for 250ms (`0xFA`) reopen debounce.
+      this.questLogClosedAtMs = performance.now()
+    } else if (target === 'vendor') {
       const npcId = this.worldPanels.vendorNpcId
       this.worldPanels.clearVendorShop()
       if (npcId !== null) this.requireSink('closeVendor').closeNpc(npcId)
@@ -1776,24 +1902,169 @@ export class HudManager {
     drawGoldDialog(this, ctx)
   }
 
+  /** `D2Client.dll 0x6FACED42` (`[0x6FBD3399]`): last Quest Log close timestamp for 250ms (`0xFA`) reopen cooldown. */
+  questLogClosedAtMs = Number.NEGATIVE_INFINITY
+  /** `D2Client.dll 0x6FAF5E69` (`SetUIState(0x23, 0, 0)`): mercenary portrait icon UI state. */
+  mercPortraitIconOpen113c = false
+  /** `D2Client.dll 0x6FAF5EA1` (`[0x6FBCC29C]`): first-time hireling tutorial popup active flag. */
+  hirelingTutorialPopupVisible113c = false
+  /** Optional persistence callback when the player dismisses the hireling tutorial popup (`PopupHireling = 1`). */
+  onDismissHirelingPopup: (() => void) | null = null
+  /** `D2Client.dll 0x6FACE160` (`0x6FB021A0` / `0x6FB02420` / `0x6FB02600` / `0x6FAF2BD0`): live A4Q3/Baal endgame countdown & title state. */
+  endgameQuestState113c: EndgameQuestHudState113c = {
+    countdownDeadlineSec: 0,
+    countdownSec: 0,
+    classicEndgameCompleted: false,
+    classicEndgameTitleFlag: false,
+    classicEndgameTitleBits: 0,
+    expansionDiabloCompleted: false,
+    baalQuestCompletedFlag: false,
+    diabloDeathUnitId: -1,
+    diabloStillDying: false,
+  }
+
+  /** `D2Client.dll 0x6FAF5E65..0x6FAF5E78` & `0x6FB727D0..0x6FB727F8`: open/close expansion merc portrait icon UI `0x23`. */
+  setMercPortraitIconOpen113c(open: boolean): boolean {
+    if (open && (isUiBlockedInClassic113c(0x23, this.worldPanels.gameExpansion !== false) || this.isSelfDeadUiLocked113c())) {
+      return false
+    }
+    this.mercPortraitIconOpen113c = open
+    this.syncPublishedState()
+    return true
+  }
+
+  /** `D2Client.dll 0x6FB71580` (`LoadingsScreen`): in-game Wanderer-door act transition overlay state (`frames 0..9`). */
+  actLoadingOverlay113c: {
+    active: boolean
+    frame: number
+    progress: number
+    act: number
+  } = {
+    active: false,
+    frame: 0,
+    progress: 0,
+    act: 0,
+  }
+
+  beginActLoadingScreen113c(act: number): void {
+    this.actLoadingOverlay113c = {
+      active: true,
+      frame: 0,
+      progress: 0,
+      act: Math.trunc(act),
+    }
+    this.syncPublishedState()
+  }
+
+  advanceActLoadingProgress113c(progress: number): void {
+    if (!this.actLoadingOverlay113c.active) return
+    const clamped = Math.max(0, Math.min(1, progress))
+    this.actLoadingOverlay113c.progress = clamped
+    this.actLoadingOverlay113c.frame = Math.min(9, Math.floor(clamped * 9))
+    this.syncPublishedState()
+  }
+
+  finishActLoadingScreen113c(): void {
+    if (!this.actLoadingOverlay113c.active) return
+    this.actLoadingOverlay113c.progress = 1
+    this.actLoadingOverlay113c.frame = 9
+    this.actLoadingOverlay113c.active = false
+    this.syncPublishedState()
+  }
+
+  /** `D2Client.dll 0x6FAF5EA1`: show the first-time hireling tutorial popup (`[0x6FBCC29C] = 1`). */
+  showHirelingTutorialPopup113c(): void {
+    this.hirelingTutorialPopupVisible113c = true
+    this.syncPublishedState()
+  }
+
+  /** Dismiss the first-time hireling tutorial popup and notify settings persistence (`PopupHireling = 1`). */
+  dismissHirelingTutorialPopup113c(): void {
+    if (!this.hirelingTutorialPopupVisible113c) return
+    this.hirelingTutorialPopupVisible113c = false
+    this.onDismissHirelingPopup?.()
+    this.syncPublishedState()
+  }
+
+  /** Hit-test the first-time hireling tutorial banner (`D2Client.dll 0x6FB0CAB0`). */
+  isPointInHirelingTutorialPopup113c(logicalX: number, logicalY: number): boolean {
+    if (!this.hirelingTutorialPopupVisible113c) return false
+    const cx = Math.trunc(this.viewportProfile.width / 2)
+    return logicalX >= cx - 180 && logicalX <= cx + 180 && logicalY >= 72 && logicalY <= 104
+  }
+
+  /** Consume endgame countdown & Diablo/Baal victory flags (`D2Client.dll 0x6FACE160` / `0x6FB02420` / `0x6FB02600`). */
+  syncEndgameQuestState113c(state: {
+    readonly countdownDeadlineSec: number
+    readonly countdownSec: number
+    readonly classicEndgameCompleted: boolean
+    readonly classicEndgameTitleFlag: boolean
+    readonly classicEndgameTitleBits: number
+    readonly expansionDiabloCompleted: boolean
+    readonly baalQuestCompletedFlag: boolean
+    readonly diabloDeathUnitId?: number | undefined
+    readonly diabloStillDying?: boolean | undefined
+  }): void {
+    this.endgameQuestState113c = {
+      countdownDeadlineSec: state.countdownDeadlineSec,
+      countdownSec: state.countdownSec,
+      classicEndgameCompleted: state.classicEndgameCompleted,
+      classicEndgameTitleFlag: state.classicEndgameTitleFlag,
+      classicEndgameTitleBits: state.classicEndgameTitleBits,
+      expansionDiabloCompleted: state.expansionDiabloCompleted,
+      baalQuestCompletedFlag: state.baalQuestCompletedFlag,
+      diabloDeathUnitId: state.diabloDeathUnitId ?? -1,
+      diabloStillDying: state.diabloStillDying ?? false,
+    }
+    this.syncPublishedState()
+  }
+
+  /**
+   * Returns visible remaining endgame countdown seconds (`0` when inactive, expired, or deferred
+   * while Diablo `[0x6FBA2134]` is still dying and `deadline - 70 > now`, per `0x6FB02D90`).
+   */
+  getEndgameCountdownRemainingSec113c(nowSec: number = Math.floor(Date.now() / 1000)): number {
+    const st = this.endgameQuestState113c
+    return computeVisibleEndgameCountdownSec113c(
+      st.countdownDeadlineSec,
+      nowSec,
+      st.diabloDeathUnitId,
+      st.diabloStillDying,
+    )
+  }
+
   /**
    * Toggle a Left-Half Panel (`char`, `quest`, `waypoint`, `stash`, `cube`, `vendor`, `merc`, `hire`, `party`, `trade`, `imbue`, `add_sockets`, `personalize`, `orifice`, `barkscroll`, `recipescroll`).
    * Strictly follows D2Client.dll mutual exclusion on the Left Dock (`0..400`).
    */
-  toggleLeftPanel(kind: Exclude<LeftPanelType, 'none'>): void {
+  toggleLeftPanel(kind: Exclude<LeftPanelType, 'none'>, nowMs: number = performance.now()): void {
     if (this.isSelfDeadUiLocked113c()) return
-    this.armUiReopenGuard113c()
     const prev = this.leftPanel
     if (prev === kind) {
+      this.armUiReopenGuard113c(nowMs)
       this.leftPanel = 'none'
       ;(this.worldPanels as any).activePanel = 'none'
       this.charSheet.visible = false
       this.worldPanels.vendorTradeState = 'idle'
       this.worldPanels.releaseMomentaryVendorButton()
       this.leaveLeftPanel(prev)
+      if (prev === 'quest') {
+        this.questLogClosedAtMs = nowMs
+      }
     } else {
-      // D2Client.dll 0x6FAEAEE0: hireling screen UI[0x24] requires bExpansion ([0x6FBC9854] != 0).
-      if (kind === 'merc' && this.worldPanels.gameExpansion === false) {
+      // D2Client.dll 0x6FACE940..0x6FACEAAD (Quest Log open):
+      // - Refuses while scrolling NPC speech (`[0x6FBC3A68] != 0`) is active.
+      // - Enforces 250ms (`0xFA`) close-to-reopen cooldown against `[0x6FBD3399]` unless opening from `alertState == 1`.
+      if (kind === 'quest') {
+        if (this.worldPanels.npcSpeech) return
+        const hasPendingAlert = Boolean(this.questAlert?.alertVisible)
+        if (!hasPendingAlert && nowMs - this.questLogClosedAtMs < 0xfa) {
+          return
+        }
+      }
+      // D2Client.dll 0x6FB727D0..0x6FB727F8 (`SetUIState`): Classic blocks UI 0x23, 0x24 (`merc`), and 0x25 (`recipescroll`).
+      const targetUiId = LEFT_PANEL_UI_113C[kind]
+      if (targetUiId !== undefined && isUiBlockedInClassic113c(targetUiId, this.worldPanels.gameExpansion !== false)) {
         return
       }
       if (kind === 'vendor' && !this.worldPanels.activeVendorDescriptor) {
@@ -1803,7 +2074,7 @@ export class HudManager {
       // which open UIs close first. Left-dock UIs being replaced are handled by the replacement below.
       const newUi = LEFT_PANEL_UI_113C[kind]
       if (newUi !== undefined) {
-        const decision = decideUiOpen113c(this.getOpenUiIds113c(), newUi, this.getUiOpenContext113c())
+        const decision = decideUiOpen113c(this.getOpenUiIds113c(), newUi, this.getUiOpenContext113c(nowMs))
         this.applyUiPolicyCloses113c(decision.close, false)
         if (decision.cancelNpc) this.dismissNpcMenu()
         if (!decision.allowed) {
@@ -1822,9 +2093,18 @@ export class HudManager {
       ) {
         this.dismissNpcMenu()
       }
+      this.armUiReopenGuard113c(nowMs)
       this.leftPanel = kind
       ;(this.worldPanels as any).activePanel = kind === 'char' ? 'none' : kind
       if (prev !== 'none') this.leaveLeftPanel(prev)
+      if (kind === 'quest') {
+        // D2Client.dll 0x6FACEA9B -> 0x6FACDCC0/0x6FACCCD0: clamp initial Quest Log act tab via quest bits 7/15/23/26.
+        this.worldPanels.selectedActTab = this.worldPanels.clampQuestActTab113c(this.worldPanels.selectedActTab)
+      }
+      if (kind === 'merc') {
+        // D2Client.dll 0x6FB0CAB0..0x6FB0CAE7: opening Mercenary Inventory dismisses the tutorial popup & persists PopupHireling = 1.
+        this.dismissHirelingTutorialPopup113c()
+      }
       this.charSheet.visible = kind === 'char'
       if (kind === 'msg' && this.rightPanel !== 'none') {
         this.rightPanel = 'none'
@@ -1876,11 +2156,11 @@ export class HudManager {
    */
   toggleRightPanel(kind: 'inv' | 'skill'): void {
     if (this.isSelfDeadUiLocked113c()) return
-    this.armUiReopenGuard113c()
     // While a composite trade/stash/cube/shop/anvil window is open its inventory half is not the
     // inventory UI (1): pressing I is an *open* request that the policy matrix refuses.
     const composite = COMPOSITE_INVENTORY_LEFT_PANELS.has(this.leftPanel)
     if (this.rightPanel === kind && !composite) {
+      this.armUiReopenGuard113c()
       this.rightPanel = 'none'
       this.inventory.visible = false
       this.skillTree.visible = false
@@ -1893,6 +2173,7 @@ export class HudManager {
         this.syncPublishedState()
         return
       }
+      this.armUiReopenGuard113c()
       this.setRightPanelRaw(kind)
     }
     this.syncPublishedState()
@@ -1908,13 +2189,18 @@ export class HudManager {
     if (!this.belt.hasEquippedBelt()) return
     if (this.isSelfDeadUiLocked113c()) return
     if (this.belt.lockedOpen) {
+      this.armUiReopenGuard113c()
       this.belt.lockedOpen = false
     } else {
       const decision = decideUiOpen113c(this.getOpenUiIds113c(), UI_113C.belt, this.getUiOpenContext113c())
       this.applyUiPolicyCloses113c(decision.close, true)
       if (decision.cancelNpc) this.dismissNpcMenu()
-      if (decision.allowed) this.belt.lockedOpen = true
+      if (decision.allowed) {
+        this.armUiReopenGuard113c()
+        this.belt.lockedOpen = true
+      }
     }
+    this.syncControlBarPanels()
     this.syncPublishedState()
   }
 
@@ -1922,6 +2208,7 @@ export class HudManager {
   toggleSkillSpeedBar113c(side: 'left' | 'right' = 'right'): void {
     if (this.isSelfDeadUiLocked113c()) return
     if (this.hotkeys.openPopup) {
+      this.armUiReopenGuard113c()
       this.hotkeys.openPopup = null
     } else {
       const decision = decideUiOpen113c(
@@ -1931,8 +2218,12 @@ export class HudManager {
       )
       this.applyUiPolicyCloses113c(decision.close, true)
       if (decision.cancelNpc) this.dismissNpcMenu()
-      if (decision.allowed) this.hotkeys.openPopup = side
+      if (decision.allowed) {
+        this.armUiReopenGuard113c()
+        this.hotkeys.openPopup = side
+      }
     }
+    this.syncControlBarPanels()
     this.syncPublishedState()
   }
 
@@ -1985,6 +2276,38 @@ export class HudManager {
       isHardcore: this.isHardcore,
       speechActive: Boolean(this.worldPanels.npcSpeech),
     }
+  }
+
+  /**
+   * `D2Client.dll 0x6FB73540` (`InitUI`, tail-called by `S2C 0x01 GameFlags` handler `0x6FB5FA90`):
+   * Resets all HUD panels, Help overlay, MiniPanel open default, 3-slot vital smoothers,
+   * UI reopen guard & Quest Log cooldown, act loading overlay, hireling tutorial flag,
+   * and reloads persistent `Show HP Text` / `Show MP Text` preferences (`0x6FAD7D60`).
+   */
+  resetForInitUi(): void {
+    this.closeAllPanels()
+    this.helpOverlayOpen = false
+    this.controlBar.miniPanelOpen = true
+    this.resetVitalSmoothers()
+    this.uiReopenGuardUntilMs = -Infinity
+    this.questLogClosedAtMs = Number.NEGATIVE_INFINITY
+    this.hirelingTutorialPopupVisible113c = false
+    this.mercPortraitIconOpen113c = false
+    this.actLoadingOverlay113c = { active: false, frame: 0, progress: 0, act: 0 }
+    this.endgameQuestState113c = {
+      countdownDeadlineSec: 0,
+      countdownSec: 0,
+      classicEndgameCompleted: false,
+      classicEndgameTitleFlag: false,
+      classicEndgameTitleBits: 0,
+      expansionDiabloCompleted: false,
+      baalQuestCompletedFlag: false,
+      diabloDeathUnitId: -1,
+      diabloStillDying: false,
+    }
+    this.globes.restorePersistedTextPins113c()
+    this.syncControlBarPanels()
+    this.syncPublishedState()
   }
 
   /** D2Client.dll `0x6FB73540` (`InitUI`): reset life/mana/stamina vital smoothers on game join/reset. */
@@ -2105,6 +2428,7 @@ export class HudManager {
         }
       } else if (id === UI_113C.automap) {
         this.automapOpen = false
+        this.callbacks.onCloseAutomap?.()
       } else if (id === UI_113C.showItems) {
         this.showGroundLabels = false
       } else if (id === UI_113C.questAlert) {
@@ -2193,14 +2517,21 @@ export class HudManager {
    * Opening the Escape menu closes any open panels and resets the default selection to row 2 (`Return to Game`).
    * When inside an Options submenu (`'options' | 'sound' | 'video' | 'controls'`), steps back one menu level.
    */
-  toggleEscapeMenu(): boolean {
+  toggleEscapeMenu(options?: { readonly respectReopenGuard?: boolean; readonly nowMs?: number }): boolean {
     if (this.worldPanels.escapeMenuOpen) {
       const stillOpen = navigateEscapeMenuBack(this.worldPanels)
+      if (!stillOpen) {
+        // D2Client.dll 0x6FB72269 -> 0x6FB6E2E0: closing Escape Menu arms the 100ms reopen guard.
+        this.armUiReopenGuard113c(options?.nowMs)
+      }
       this.onPlayUiSound?.(2)
       this.syncPublishedState()
       return stillOpen
     }
     if ((this.worldPanels as any).itemAcceptWaiting) {
+      return false
+    }
+    if (options?.respectReopenGuard && this.isChatOrMenuOpenBlocked113c(options.nowMs)) {
       return false
     }
     // D2Client.dll 0x6FB16200..0x6FB1622B (mini-panel Menu button / direct Escape Menu toggle):
@@ -2352,17 +2683,32 @@ export class HudManager {
     return false
   }
 
-  closeAllPanels(): boolean {
+  /**
+   * Port of `D2Client.dll 0x6FB6E350` (`__stdcall CloseCancelableUI(BOOL bCloseAutomap, BOOL bSetUiArg)`):
+   * Closes every open cancelable UI (`0x6FB809D8[id] == 1`, including `0x05` Chat Input, `0x0D` ShowItems
+   * ground labels, `0x21` Help Overlay, side panels, NPC menus, Escape menu), plus Automap (`0x0A`) when
+   * `options.closeAutomap === true`. Resets Inventory/Stash hover & grid slot state (`0x6FB6E38D..0x6FB6E3D5`)
+   * whenever Inventory (`0x01`) or Stash (`0x19`) was closed.
+   */
+  closeAllPanels(options?: {
+    readonly closeAutomap?: boolean | undefined
+    readonly setUiArg?: boolean | undefined
+  }): boolean {
     // D2Client.dll 0x6FB4FD70..0x6FB4FD82 (`UI_CloseItemAccept`): state 3 (`Waiting for confirmation...`)
     // blocks closing the item-accept panel or emitting `C2S 0x30 NpcCancel` until `S2C 0x58` resolves it.
     if ((this.worldPanels as any).itemAcceptWaiting) {
       return false
     }
+    const closeAutomap = options?.closeAutomap === true
     const anyOpen =
       this.leftPanel !== 'none' ||
       this.rightPanel !== 'none' ||
       this.belt.lockedOpen ||
       this.hotkeys.openPopup !== null ||
+      this.helpOverlayOpen ||
+      this.showGroundLabels ||
+      this.chatInputOpen ||
+      (closeAutomap && this.automapOpen) ||
       this.worldPanels.npcMenu !== null ||
       this.worldPanels.npcSpeech !== null ||
       this.worldPanels.escapeMenuOpen ||
@@ -2372,8 +2718,14 @@ export class HudManager {
       this.worldPanels.replaceMercConfirmOpen ||
       this.inventory.isIdentifyMode() ||
       this.pendingIdentifyScrollId !== null ||
-      this.cursorTargetMode === 6
+      this.cursorTargetMode === 6 ||
+      this.hirelingTutorialPopupVisible113c
     const prevLeft = this.leftPanel
+    const prevRight = this.rightPanel
+    const prevChatOpen = this.chatInputOpen
+    if (this.hirelingTutorialPopupVisible113c) {
+      this.dismissHirelingTutorialPopup113c()
+    }
     this.goldDialog = null
     this.worldPanels.dismissNpcConfirmDialogs()
     this.worldPanels.npcTransactionErrorModal = null
@@ -2389,6 +2741,23 @@ export class HudManager {
     this.skillTree.visible = false
     this.belt.lockedOpen = false
     this.hotkeys.openPopup = null
+    this.helpOverlayOpen = false
+    // D2Client.dll 0x6FB809D8[0x0d] == 1 (ShowItems) and [0x05] == 1 (Chat Input)
+    this.showGroundLabels = false
+    if (prevChatOpen) {
+      this.chatInputOpen = false
+      this.chatInputText = ''
+      this.onCloseChatInput?.()
+    }
+    if (closeAutomap) {
+      this.automapOpen = false
+      this.callbacks.onCloseAutomap?.()
+    }
+    // D2Client.dll 0x6FB6E38D..0x6FB6E3D5: closing Inventory (0x01) or Stash (0x19) resets 6 hover/grid dwords = -1 & 4 flags = 0.
+    if (prevRight === 'inv' || prevLeft === 'stash') {
+      this.inventory.resetHoverAndGridState113c()
+      this.worldPanels.resetContainerHoverState113c()
+    }
     this.worldPanels.npcMenu = null
     this.worldPanels.closeNpcSpeech()
     this.worldPanels.npcSpeech = null
@@ -2407,6 +2776,12 @@ export class HudManager {
     this.worldPanels.controlsDraftBindings = null
     this.worldPanels.vendorTradeState = 'idle'
     this.worldPanels.releaseMomentaryVendorButton()
+    if (anyOpen && options?.setUiArg !== false) {
+      // D2Client.dll 0x6FB6E2E0: closing open panels with bSetUiArg != 0 (Escape / ClearScreen Phase 1)
+      // arms the 100ms reopen guard; bSetUiArg == 0 (ClearScreen Phase 2 / S2C 0x62) does not.
+      this.armUiReopenGuard113c()
+    }
+    this.syncControlBarPanels()
     this.syncPublishedState()
     return anyOpen
   }
@@ -2681,6 +3056,7 @@ export class HudManager {
       unspentStatPoints: this.charSheet.attrs.statPoints,
       unspentSkillPoints: this.skillTree.unspentSkillPoints,
       isStaminaBlue: this.isStaminaBlue,
+      ...(this.isStaminaShrine !== undefined ? { isStaminaShrine: this.isStaminaShrine } : {}),
       ...(this.simFrame !== undefined ? { frame: this.simFrame } : {}),
     }
   }
@@ -2728,6 +3104,7 @@ export class HudManager {
   }
 
   syncPublishedState(): void {
+    this.syncControlBarPanels()
     syncHudPublishedState(this)
   }
 

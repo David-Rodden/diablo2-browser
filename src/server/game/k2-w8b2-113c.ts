@@ -79,7 +79,7 @@ import {
   UNITS_SetInteractItem113c,
   UNITS_SetTargetUnitForDynamicUnitEx113c,
 } from '../common/unit.js';
-import type { SparseMemory113c } from '../mem/sparse-memory.js';
+import type { Memory113c, SparseMemory113c } from '../mem/sparse-memory.js';
 import { seedRoll } from '../prng.js';
 import {
   DATATBLS_GetItemsTxtRecordByCode113c,
@@ -1691,7 +1691,7 @@ export function PETS_OnPetOrMercKilled_6FCB8120_113c(
  * @ordinalOrName PARTY_LeavePartyForPlayer_6FCBC840
  */
 export function PARTY_LeavePartyForPlayer_6FCBC840_113c(
-  m: SparseMemory113c,
+  m: Memory113c,
   pPlayerUnit: number,
   pGame: number,
 ): void {

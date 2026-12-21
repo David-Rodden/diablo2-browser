@@ -17,6 +17,7 @@
  */
 
 import { resolveTblKey } from '../data/canonical-tbl-strings.ts'
+import { isLineBreak113c, KINSOKU_NO_LINE_START_113C } from '../ui/d2lang-text-113c.ts'
 
 const STORM_WIN1252_CODEPOINT_TO_BYTE: ReadonlyMap<number, number> = new Map<number, number>([
   [0x20ac, 0x80],
@@ -864,11 +865,9 @@ export function parseInGameChatInput(
     return { kind: 'local_nopickup' }
   }
   if (/^\/players/i.test(trimmed)) {
-    // D2Client.dll 0x6FB20A4D..0x6FB20AA7: `/players` is allowed only for gameType ∈ {0, 1, 6, 8}
+    // D2Client.dll 0x6FB20A4B..0x6FB20AA7: `/players` is allowed only for gameType ∈ {0, 1, 6, 8}
     // (Single Player / Open / TCP-IP). On Battle.net (3) it falls through to normal chat/slash dispatch.
-    const playersAllowed =
-      gameType === undefined || gameType === 0 || gameType === 1 || gameType === 6 || gameType === 8
-    if (playersAllowed) {
+    if (isLocalPlayersAllowed113c(gameType)) {
       return { kind: 'local_players', count: clampPlayersCount113c(atoiC(trimmed.slice(8))), valid: true }
     }
   }
@@ -976,6 +975,22 @@ export function clampPlayersCount113c(n: number): number {
   return n <= 1 ? 1 : n >= 8 ? 8 : n
 }
 
+/**
+ * `D2Client.dll 0x6FB20A4B..0x6FB20AA7` (gate at `0x6FB20A5F..0x6FB20A75`): local `/players` is
+ * active only when `[0x6FBCC394]` (client `gameType`) is `0`, `1` (Single Player), `6`, or `8`
+ * (host with in-process server). `undefined` stays allowed for standalone callers without an
+ * attached game server.
+ */
+export function isLocalPlayersAllowed113c(gameType: number | undefined): boolean {
+  return (
+    gameType === undefined ||
+    gameType === 0 ||
+    gameType === 1 ||
+    gameType === 6 ||
+    gameType === 8
+  )
+}
+
 /** Chat line the 1.13c client sends for `/players N` (`0x6fb20aa2` sprintf "players set to %d"). */
 export function playersSetChatText113c(count: number): string {
   return `players set to ${count}`
@@ -983,10 +998,10 @@ export function playersSetChatText113c(count: number): string {
 
 /**
  * Extracts a valid `/players N` (`1..8`) count from an in-game chat command string,
- * or returns `null` if the string is not a valid `/players 1..8` command.
+ * or returns `null` if the string is not a valid `/players 1..8` command for `gameType`.
  */
-export function extractPlayersCommandCount(rawInput: string): number | null {
-  const parsed = parseInGameChatInput(rawInput)
+export function extractPlayersCommandCount(rawInput: string, gameType?: number): number | null {
+  const parsed = parseInGameChatInput(rawInput, undefined, gameType)
   if (parsed.kind === 'local_players' && parsed.valid && parsed.count !== null) {
     return parsed.count
   }
@@ -1293,15 +1308,35 @@ function tokenizePreservingColorCodes(paragraph: string): string[] {
       continue
     }
 
-    // CJK ideographs / fullwidth punctuation: each character can wrap independently
-    if (code >= 0x2e80) {
-      tokens.push(pendingColor + ch)
+    // CJK ideographs / fullwidth punctuation: obey D2Lang #10027 (0x6FC08630) kinsoku rules so
+    // wrapped lines never start with the 9 forbidden marks or split fullwidth alphanumerics mid-word.
+    if (code >= 0x2e80 || KINSOKU_NO_LINE_START_113C.has(code)) {
+      let chunk = pendingColor + ch
       pendingColor = ''
       i++
+      while (i < paragraph.length) {
+        if (
+          paragraph.charCodeAt(i) === 0xff &&
+          i + 2 < paragraph.length &&
+          paragraph.charCodeAt(i + 1) === 0x63
+        ) {
+          // Peek past inline color escape to see if following char is kinsoku-attached
+          if (i + 3 < paragraph.length && !isLineBreak113c(paragraph, i + 3, 'CHI')) {
+            chunk += paragraph.slice(i, i + 3)
+            i += 3
+            continue
+          }
+          break
+        }
+        if (isLineBreak113c(paragraph, i, 'CHI')) break
+        chunk += paragraph[i]!
+        i++
+      }
+      tokens.push(chunk)
       continue
     }
 
-    // ASCII / Latin word run (consuming any embedded \xffcX codes inside the word)
+    // ASCII / Latin word run (consuming embedded \xffcX codes and any trailing kinsoku punctuation)
     let word = pendingColor
     pendingColor = ''
     while (i < paragraph.length) {
@@ -1316,7 +1351,8 @@ function tokenizePreservingColorCodes(paragraph: string): string[] {
       }
       const c = paragraph[i]!
       const cc = paragraph.charCodeAt(i)
-      if (c === ' ' || c === '\t' || cc >= 0x2e80) break
+      if (c === ' ' || c === '\t') break
+      if (cc >= 0x2e80 && isLineBreak113c(paragraph, i, 'CHI')) break
       word += c
       i++
     }
@@ -1718,9 +1754,26 @@ function rectsOverlap(a: OverheadSpeechRect113c, b: OverheadSpeechRect113c): boo
 }
 
 /**
- * Adjusts `candidate` vertically to avoid overlapping up to 16 previously placed overhead
- * speech bubble rectangles (`D2Client.dll` `0x6fb2af20` `MSG_AvoidOverheadRectOverlap`),
- * then registers the adjusted rectangle in `placedRects`.
+ * `D2Client.dll 0x6FB913DC..0x6FB913FF` (count `8` at `0x6FB913FC`): sign table read by
+ * `0x6FB2AFE1` (`mov eax, [ebp*4 + 0x6fb913dc]`) for both `dx` and `dy` in the overhead
+ * speech-bubble de-overlapper (`0x6FB2AF20`).
+ */
+export const OVERHEAD_BUBBLE_SIGN_TABLE_113C: readonly number[] = [1, 1, -1, 1, 1, -1, -1, -1]
+/** `D2Client.dll 0x6FB2AFA2` / `0x6FB2AFB0`: X/Y search step sizes (`50`, `35`). */
+export const OVERHEAD_BUBBLE_SEARCH_STEP_X_113C = 0x32
+export const OVERHEAD_BUBBLE_SEARCH_STEP_Y_113C = 0x23
+/** `D2Client.dll 0x6FB2AFFC` / `0x6FB2B002` / `0x6FB2B07A` / `0x6FB2B091`: search limit & test rect size (`400x280`). */
+export const OVERHEAD_BUBBLE_SEARCH_LIMIT_X_113C = 0x190
+export const OVERHEAD_BUBBLE_SEARCH_LIMIT_Y_113C = 0x118
+
+/**
+ * Resolves overhead speech-bubble rectangle overlap per `D2Client.dll 0x6FB2AF20..0x6FB2B11D`:
+ * - Caps tracked rects at `16` (`0x10`, `0x6FB2AF28`), returning `null` when full.
+ * - Accepts `candidate` immediately when `placedRects` is empty (`0x6FB2AF36`) or no tracked rect
+ *   intersects it (`USER32!IntersectRect`, `0x6FB2AF8B`).
+ * - On collision, runs the bounded 2D offset search (`dx = 50..350` step `50`, `dy = 35..245`
+ *   step `35`, `i = 0..7` indexing `OVERHEAD_BUBBLE_SIGN_TABLE_113C[i]`) with a `400x280` test
+ *   rect inside `[0, screenWidth] x [0, screenHeight]`, returning `null` if none fits.
  */
 export function resolveOverheadBubbleOverlap113c(
   candidate: {
@@ -1747,31 +1800,64 @@ export function resolveOverheadBubbleOverlap113c(
     right?: number
     bottom?: number
   }>,
+  screenWidth = 800,
+  screenHeight = 600,
 ): OverheadSpeechRect113c | null {
-  const cur = normalizeOverheadRect(candidate)
-  const tracked = placedRects.slice(0, OVERHEAD_BUBBLE_MAX_TRACKED_RECTS).map(normalizeOverheadRect)
-  let guard = 0
-  let placed = false
-  while (guard < OVERHEAD_BUBBLE_MAX_TRACKED_RECTS) {
-    const colliding = tracked.find((other) => rectsOverlap(cur, other))
-    if (!colliding) {
-      placed = true
-      break
-    }
-    cur.bottom = colliding.top - 2
-    cur.top = cur.bottom - cur.height
-    cur.y = cur.top
-    guard++
-  }
-  // D2Client.dll 0x6FB2CB02..0x6FB2CB2C: if 0x6FB2AF20 returns 0 (no non-overlapping slot found),
-  // free the bubble and return WITHOUT drawing.
-  if (!placed) {
+  // 0x6FB2AF28: cmp ebp, 0x10; jge return 0
+  if (placedRects.length >= OVERHEAD_BUBBLE_MAX_TRACKED_RECTS) {
     return null
   }
-  if (placedRects.length < OVERHEAD_BUBBLE_MAX_TRACKED_RECTS) {
+  const cur = normalizeOverheadRect(candidate)
+  // 0x6FB2AF36: first bubble stores unconditionally.
+  if (placedRects.length === 0) {
     placedRects.push({ ...cur })
+    return cur
   }
-  return cur
+  const tracked = placedRects.map(normalizeOverheadRect)
+  if (!tracked.some((other) => rectsOverlap(cur, other))) {
+    placedRects.push({ ...cur })
+    return cur
+  }
+  // 0x6FB2AFA2..0x6FB2B0A0: bounded 2D search with 400x280 (`0x190 x 0x118`) test rect.
+  for (
+    let dx = OVERHEAD_BUBBLE_SEARCH_STEP_X_113C;
+    dx < OVERHEAD_BUBBLE_SEARCH_LIMIT_X_113C;
+    dx += OVERHEAD_BUBBLE_SEARCH_STEP_X_113C
+  ) {
+    for (
+      let dy = OVERHEAD_BUBBLE_SEARCH_STEP_Y_113C;
+      dy < OVERHEAD_BUBBLE_SEARCH_LIMIT_Y_113C;
+      dy += OVERHEAD_BUBBLE_SEARCH_STEP_Y_113C
+    ) {
+      for (let i = 0; i < OVERHEAD_BUBBLE_SIGN_TABLE_113C.length; i += 1) {
+        const sign = OVERHEAD_BUBBLE_SIGN_TABLE_113C[i]!
+        const left = cur.left + sign * dx
+        const top = cur.top + sign * dy
+        const right = left + OVERHEAD_BUBBLE_SEARCH_LIMIT_X_113C
+        const bottom = top + OVERHEAD_BUBBLE_SEARCH_LIMIT_Y_113C
+        if (left < 0 || right > screenWidth || top < 0 || bottom > screenHeight) {
+          continue
+        }
+        const testRect: OverheadSpeechRect113c = {
+          x: left,
+          y: top,
+          w: OVERHEAD_BUBBLE_SEARCH_LIMIT_X_113C,
+          h: OVERHEAD_BUBBLE_SEARCH_LIMIT_Y_113C,
+          width: OVERHEAD_BUBBLE_SEARCH_LIMIT_X_113C,
+          height: OVERHEAD_BUBBLE_SEARCH_LIMIT_Y_113C,
+          left,
+          top,
+          right,
+          bottom,
+        }
+        if (!tracked.some((other) => rectsOverlap(other, testRect))) {
+          placedRects.push({ ...testRect })
+          return testRect
+        }
+      }
+    }
+  }
+  return null
 }
 
 /**

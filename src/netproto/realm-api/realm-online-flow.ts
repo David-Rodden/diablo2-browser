@@ -207,6 +207,7 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
   const stateEmitter = new Emitter<D2OnlineState>()
   const chatEmitter = new Emitter<ChatEvent>()
   const lostEmitter = new Emitter<D2OnlineSessionLost>()
+  const gameDisconnectedEmitter = new Emitter<D2OnlineSessionLost>()
 
   let currentState: D2OnlineState = 'idle'
   let sessionToken: string | null = null
@@ -692,23 +693,30 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
   }
 
   function watchGameConnection(session: D2gsSession): void {
+    const handleGameDrop = (info: SessionLostInfo): void => {
+      if (lost || d2gsSession !== session) return
+      const prevState = currentState
+      d2gsSession = undefined
+      const earlier = pendingLost
+      if (earlier) {
+        declareLost({ ...info, message: `${info.message}; earlier: ${earlier.message}` })
+        return
+      }
+      if (sessionToken !== null) {
+        // D2Client.dll 0x6FAF3550 (`SetDisconnectError`): keep the authenticated realm session alive.
+        setState('realm_ready')
+        gameDisconnectedEmitter.emit({ ...info, flowState: prevState })
+        return
+      }
+      declareLost(info)
+    }
     const unsubClose = session.onClose((reason) => {
       unsubErr()
-      if (lost || d2gsSession !== session) return
-      const info = describeClose('d2gs', reason)
-      const earlier = pendingLost
-      declareLost(
-        earlier ? { ...info, message: `${info.message}; earlier: ${earlier.message}` } : info,
-      )
+      handleGameDrop(describeClose('d2gs', reason))
     })
     const unsubErr = session.onError((err) => {
       unsubClose()
-      if (lost || d2gsSession !== session) return
-      const info = describeClose('d2gs', { kind: 'error', error: err })
-      const earlier = pendingLost
-      declareLost(
-        earlier ? { ...info, message: `${info.message}; earlier: ${earlier.message}` } : info,
-      )
+      handleGameDrop(describeClose('d2gs', { kind: 'error', error: err }))
     })
   }
 
@@ -753,6 +761,10 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
 
     onSessionLost(cb: (ev: D2OnlineSessionLost) => void): () => void {
       return lostEmitter.on(cb)
+    },
+
+    onGameDisconnected(cb: (ev: D2OnlineSessionLost) => void): () => void {
+      return gameDisconnectedEmitter.on(cb)
     },
 
     async connectBnet(): Promise<void> {

@@ -17,8 +17,8 @@
  * `mode == 0`; class 0x16e (366) calls 0x6fb030d0:
  * 1. D2Common #10754(#10331(orb monster), UNIT_OBJECT, 0x182) looks for objects.txt 386 in the monster's room or its
  *    near rooms.
- * 2. Found: song override 0x6faf5570(0x124f = Sounds.txt 4687, 0x15e) (not ported: there is no song override system)
- *    and target = the stairs' position; not found: target = (monster.x - 15, monster.y - 15).
+ * 2. Found: song override 0x6faf5570(0x124f = Sounds.txt 4687, 0x15e = 350 ticks, ebx = 0) and target = the stairs'
+ *    position; not found: skips the song override and targets (monster.x - 15, monster.y - 15).
  * 3. 0x6fb630f0 {flags 0x420, owner = source = the orb monster, missile 0x170 = 368 `orbmist`, target, level 1}: flag 1
  *    clear, so the missile starts at the source unit's position; flag 0x20, so it heads for the target. When it is
  *    created and the stairs exist, D2Common #10637 stores the stairs' unit id at missile data +0x28.
@@ -45,8 +45,10 @@ export const MONUMOD_QUESTCOMPLETE = 22
 /** Target offset when the stairs are not found (0x6fb03192 / 0x6fb031bf: `lea reg, [eax - 0xf]`). */
 export const ORB_MIST_FALLBACK_DX = -15
 export const ORB_MIST_FALLBACK_DY = -15
-/** Sounds.txt 4687, the song override 0x6fb030d0 starts when it finds the stairs (not ported, see report). */
+/** Sounds.txt 4687 (`music_quest_compelling`), started by 0x6fb03103 only when stairs 386 are found. */
 export const ORB_MIST_SONG_SOUND = 0x124f
+/** Override duration in 25 Hz ticks passed to 0x6faf5570 by 0x6fb030f5 (`push 0x15e`). */
+export const ORB_MIST_SONG_DURATION_TICKS = 0x15e
 
 /** Missiles.txt ids of the show. */
 export const ORB_MIST_MISSILE = 0x170

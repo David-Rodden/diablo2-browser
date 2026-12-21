@@ -25,22 +25,34 @@ export function lightningStrikeHits113c(slvl: number): number {
   return 2 + (Math.max(1, slvl) - 1) * 1
 }
 
-/** Skills.txt aurarangecalc of the skills whose missiles use CltHitFunc 16 with cHitPar1 = 0 (both `par1`, Param1 = 20). */
-const CLTHIT16_SKILL_AURARANGE_113C: Readonly<Record<number, number>> = Object.freeze({ 34: 20, 53: 20 })
+/**
+ * Skills.txt aurarangecalc of skills whose missiles use CltHitFunc 16 with cHitPar1 = 0:
+ * - #34 Lightning Strike (`par1` = 20)
+ * - #53 Chain Lightning (`par1` = 20)
+ * - #280 Royal Strike (`par1` = 8)
+ */
+const CLTHIT16_SKILL_AURARANGE_113C: Readonly<Record<number, number>> = Object.freeze({
+  34: 20,
+  53: 20,
+  280: 8,
+})
 
-/** Non-throwing bounce search radius for live 25 Hz missile hits (0x6fb66878-b9): returns `0` (no bounce) when unmapped. */
+/**
+ * Non-throwing bounce search radius for live 25 Hz missile hits (`D2Client.dll 0x6fb66878..0x6fb668be`):
+ * - `cHitPar1 > 0` -> `cHitPar1`
+ * - else looks up `Skills.txt aurarangecalc` for `sourceSkillId` -> `max(1, val)`
+ * - missing `SkillsTxt` row (`0x6fb6689a: test eax, eax; je 0x6fb66974`) -> returns `0` cleanly (no throw, no bounce).
+ */
 export function tryCltHit16Radius113c(cHitPar1: number, sourceSkillId: number | undefined): number {
   if (cHitPar1 > 0) return cHitPar1
   const r = sourceSkillId === undefined ? undefined : CLTHIT16_SKILL_AURARANGE_113C[sourceSkillId]
   return r === undefined ? 0 : Math.max(1, r)
 }
 
-/** Bounce search radius in sub-tiles (0x6fb66878-b9). An unknown skill with cHitPar1 = 0 throws (no invented radius). */
+/**
+ * Bounce search radius in sub-tiles (`0x6fb66878..0x6fb668be`).
+ * Mirrors 1.13c `0x6fb6689a`: returns `0` (cleanly skips bounce without throwing) when `SkillsTxt(sourceSkillId)` is absent.
+ */
 export function cltHit16Radius113c(cHitPar1: number, sourceSkillId: number | undefined): number {
-  if (cHitPar1 > 0) return cHitPar1
-  const r = sourceSkillId === undefined ? undefined : CLTHIT16_SKILL_AURARANGE_113C[sourceSkillId]
-  if (r === undefined) {
-    throw new Error(`CltHitFunc 16: no Skills.txt aurarangecalc known for skill ${String(sourceSkillId)}`)
-  }
-  return Math.max(1, r)
+  return tryCltHit16Radius113c(cHitPar1, sourceSkillId)
 }

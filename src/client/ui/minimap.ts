@@ -50,6 +50,8 @@ import { lookupTbl } from '../i18n/lang.ts'
 import { DRLG_GetActNoFromLevelId } from '../../common/drlg/drlg-drlg.ts'
 import { reportMissingArt } from '../../client/scene/world-renderer.ts'
 import type { D2ColorCode, D2FontRenderer } from './font.ts'
+import { getGlobalD2rUiAssetsService } from './d2r-ui-service.ts'
+import { CAMERA_Y_OFFSET, computePanelCameraShift } from '../view/viewport-profile.ts'
 
 export type AutomapCrosshairSegment = {
   readonly x0: number
@@ -285,15 +287,22 @@ export const AUTOMAP_SHEET_NAMES: Readonly<
 
 /**
  * Resolves the exact automap sprite sheet name (`MaxiMap`, `MaxiMapS`, etc.)
- * for an `AutomapAtlasSlot` (`0..3`), sheet name, or special level ID (`47..49`, `52`, `103`, `>= 109`)
- * and viewport mode (`bMinimap`).
+ * per `D2Client.dll 0x6FB0FB50` (`LoadDC6Sprites`):
+ * - Slot 0: `MaxiMap` / `MaxiMapS` (standard default for all non-town & dungeon levels)
+ * - Slot 1: `Act2Map` / `Act2MapS` (Act 2 town — level `40` ONLY; NOT Sewers `47..49` or Palace `52`)
+ * - Slot 2: `Act4Map` / `Act4MapS` (Act 4 town — level `103`)
+ * - Slot 3: `ExTnMap` / `ExTnMapS` (Act 5 town — level `109`, gated on `expansion !== false` per `Fog.#10227`)
  */
 export function resolveAutomapSheetName(
   slotOrSheet: AutomapAtlasSlot | AutomapSpriteKey | undefined,
   bMinimap: boolean,
   levelId?: number,
+  expansion = true,
 ): AutomapSpriteKey {
   if (typeof slotOrSheet === 'number' && slotOrSheet in AUTOMAP_SHEET_NAMES) {
+    if (slotOrSheet === 3 && !expansion) {
+      return bMinimap ? 'MaxiMapS' : 'MaxiMap'
+    }
     if (slotOrSheet !== 0) {
       const entry = AUTOMAP_SHEET_NAMES[slotOrSheet]
       return bMinimap ? entry.half : entry.full
@@ -306,17 +315,18 @@ export function resolveAutomapSheetName(
       return bMinimap ? 'Act4MapS' : 'Act4Map'
     }
     if (slotOrSheet === 'ExTnMap' || slotOrSheet === 'ExTnMapS') {
+      if (!expansion) return bMinimap ? 'MaxiMapS' : 'MaxiMap'
       return bMinimap ? 'ExTnMapS' : 'ExTnMap'
     }
   }
-  if (levelId === 47 || levelId === 48 || levelId === 49) {
+  if (levelId === 40) {
     return bMinimap ? 'Act2MapS' : 'Act2Map'
-  }
-  if (levelId === 52 || (levelId !== undefined && levelId >= 109)) {
-    return bMinimap ? 'ExTnMapS' : 'ExTnMap'
   }
   if (levelId === 103) {
     return bMinimap ? 'Act4MapS' : 'Act4Map'
+  }
+  if (levelId === 109 && expansion) {
+    return bMinimap ? 'ExTnMapS' : 'ExTnMap'
   }
   const entry = AUTOMAP_SHEET_NAMES[0]
   return bMinimap ? entry.half : entry.full
@@ -424,15 +434,11 @@ export function computeAutomapViewport(
   const vpY = 0
   const vpW = safeW
   const vpH = safeH
-  const shiftAmount = safeW >> 2
-  const centerShiftX =
-    leftPanelOpen && !rightPanelOpen
-      ? shiftAmount
-      : rightPanelOpen && !leftPanelOpen
-        ? -shiftAmount
-        : 0
+  const dockWidth = safeW === 640 && safeH === 480 ? 320 : 400
+  const rawPanelShift = computePanelCameraShift(leftPanelOpen, rightPanelOpen, dockWidth)
+  const centerShiftX = rawPanelShift === 0 ? 0 : -rawPanelShift
   const centerX = Math.trunc(safeW / 2) + centerShiftX
-  const centerY = Math.trunc((safeH - 40) / 2)
+  const centerY = Math.trunc(safeH / 2) - CAMERA_Y_OFFSET
   const effPanX = Math.trunc(panX)
   const effPanY = Math.trunc(panY)
 
@@ -617,6 +623,526 @@ export interface AutomapShrineDescriptor {
 }
 
 /** What the minimap needs to know about the level under it. */
+/**
+ * Single DRLG room descriptor for `D2Client.dll 0x6FB12AF0` (`UpdateAutomapReveal`):
+ * adjacent rooms from `D2Common.#10383` are filtered to rooms matching the player's
+ * `automapLayerId` (`D2Common.#10749(levelId)->+0x8`) before calling `0x6FB12580`.
+ */
+export interface AutomapDrlgRoom113c {
+  readonly id: number | string
+  readonly x: number
+  readonly y: number
+  readonly w: number
+  readonly h: number
+  readonly automapLayerId: number
+  readonly adjacentRoomIds: readonly (number | string)[]
+}
+
+/**
+ * Tile seen-flag (`0x20000`, `D2Client.dll 0x6FB12580`) mask used when `force === false`
+ * in `UpdateAutomapReveal` (`0x6FB12AF0`).
+ */
+export const AUTOMAP_TILE_SEEN_FLAG_113C = 0x20000
+
+/**
+ * Single-player automap persistence storage interface (`localStorage`-compatible)
+ * backing `D2Client.dll 0x6FB0F3E0` (`.map` 4-slot seed index), `0x6FB11140` (`.ma0..ma3` save),
+ * and `0x6FB11E70` (`.ma0..ma3` load with frame-bounds & `nMapType` validation).
+ */
+export interface AutomapPersistenceStorage113c {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+  removeItem(key: string): void
+}
+
+/** `D2Client.dll 0x6FB0F520`: 24-byte `.map` index header magic (`0x0C`) and 4-slot `nInitSeed` ring buffer. */
+export const AUTOMAP_MAP_INDEX_MAGIC_113C = 0x0c
+export const AUTOMAP_MAP_INDEX_SLOTS_113C = 4
+export const AUTOMAP_MAP_INDEX_BYTES_113C = 0x18
+/** `D2Client.dll 0x6FB11EBA`: 100-entry (`0x190`-byte) layer offset table at the start of `.ma0..ma3`. */
+export const AUTOMAP_LAYER_OFFSET_TABLE_COUNT_113C = 100
+export const AUTOMAP_LAYER_OFFSET_TABLE_BYTES_113C = 0x190
+/** `D2Client.dll 0x6FB11150..0x6FB111C3`: 32-byte (8 DWORD) `D2AutomapFileEntryStrc` header. */
+export const AUTOMAP_FILE_ENTRY_HEADER_BYTES_113C = 0x20
+
+export interface AutomapMapIndexHeader113c {
+  readonly magic: number
+  readonly nextSlot: number
+  readonly seeds: readonly [number, number, number, number]
+}
+
+export interface AutomapPersistedCellRecord113c {
+  readonly cellNo: number
+  readonly xPixel: number
+  readonly yPixel: number
+}
+
+export interface AutomapPersistedLayerData113c {
+  readonly layerNo: number
+  readonly fSaved: number
+  readonly mapType: number
+  readonly floors: readonly AutomapPersistedCellRecord113c[]
+  readonly walls: readonly AutomapPersistedCellRecord113c[]
+  readonly objects: readonly AutomapPersistedCellRecord113c[]
+  readonly extras: readonly AutomapPersistedCellRecord113c[]
+}
+
+export interface AutomapLoadedLayerResult113c {
+  readonly layerNo: number
+  readonly floors: AutomapPersistedCellRecord113c[]
+  readonly walls: AutomapPersistedCellRecord113c[]
+  readonly objects: AutomapPersistedCellRecord113c[]
+  readonly extras: AutomapPersistedCellRecord113c[]
+  readonly invalidatedEntries: number
+  readonly skippedObjectEntries: number
+}
+
+const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+
+function encodeBytesBase64(bytes: Uint8Array): string {
+  if (typeof btoa === 'function') {
+    let bin = ''
+    for (let i = 0; i < bytes.length; i += 1) {
+      bin += String.fromCharCode(bytes[i]!)
+    }
+    return btoa(bin)
+  }
+  let out = ''
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i]!
+    const has1 = i + 1 < bytes.length
+    const has2 = i + 2 < bytes.length
+    const b1 = has1 ? bytes[i + 1]! : 0
+    const b2 = has2 ? bytes[i + 2]! : 0
+    const n = (b0 << 16) | (b1 << 8) | b2
+    out += BASE64_CHARS[(n >>> 18) & 63]!
+    out += BASE64_CHARS[(n >>> 12) & 63]!
+    out += has1 ? BASE64_CHARS[(n >>> 6) & 63]! : '='
+    out += has2 ? BASE64_CHARS[n & 63]! : '='
+  }
+  return out
+}
+
+function decodeBytesBase64(encoded: string): Uint8Array | null {
+  try {
+    if (typeof atob === 'function') {
+      const bin = atob(encoded)
+      const out = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i += 1) {
+        out[i] = bin.charCodeAt(i) & 0xff
+      }
+      return out
+    }
+    const clean = encoded.replace(/[\r\n\s]+/g, '')
+    if (clean.length % 4 !== 0) return null
+    const out: number[] = []
+    for (let i = 0; i < clean.length; i += 4) {
+      const c0 = BASE64_CHARS.indexOf(clean[i]!)
+      const c1 = BASE64_CHARS.indexOf(clean[i + 1]!)
+      const c2 = clean[i + 2] === '=' ? -1 : BASE64_CHARS.indexOf(clean[i + 2]!)
+      const c3 = clean[i + 3] === '=' ? -1 : BASE64_CHARS.indexOf(clean[i + 3]!)
+      if (c0 < 0 || c1 < 0 || (clean[i + 2] !== '=' && c2 < 0) || (clean[i + 3] !== '=' && c3 < 0)) {
+        return null
+      }
+      const n = (c0 << 18) | (c1 << 12) | ((c2 < 0 ? 0 : c2) << 6) | (c3 < 0 ? 0 : c3)
+      out.push((n >>> 16) & 0xff)
+      if (c2 >= 0) out.push((n >>> 8) & 0xff)
+      if (c3 >= 0) out.push(n & 0xff)
+    }
+    return new Uint8Array(out)
+  } catch {
+    return null
+  }
+}
+
+/** Encode the 24-byte (`0x18`) `.map` index header (`D2Client.dll 0x6FB0F3E0`). */
+export function encodeAutomapMapIndex113c(header: AutomapMapIndexHeader113c): Uint8Array {
+  const buf = new Uint8Array(AUTOMAP_MAP_INDEX_BYTES_113C)
+  const view = new DataView(buf.buffer)
+  view.setUint32(0x00, header.magic >>> 0, true)
+  view.setUint32(0x04, (header.nextSlot & 3) >>> 0, true)
+  for (let i = 0; i < AUTOMAP_MAP_INDEX_SLOTS_113C; i += 1) {
+    view.setUint32(0x08 + i * 4, (header.seeds[i] ?? 0) >>> 0, true)
+  }
+  return buf
+}
+
+/** Decode a 24-byte `.map` index header; returns `null` if truncated or magic != `0x0C` (`0x6FB0F51B..0x6FB0F534`). */
+export function decodeAutomapMapIndex113c(bytes: Uint8Array | null): AutomapMapIndexHeader113c | null {
+  if (!bytes || bytes.byteLength !== AUTOMAP_MAP_INDEX_BYTES_113C) return null
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const magic = view.getUint32(0x00, true)
+  if (magic !== AUTOMAP_MAP_INDEX_MAGIC_113C) return null
+  const nextSlot = view.getUint32(0x04, true) & 3
+  const seeds: [number, number, number, number] = [
+    view.getUint32(0x08, true),
+    view.getUint32(0x0c, true),
+    view.getUint32(0x10, true),
+    view.getUint32(0x14, true),
+  ]
+  return { magic, nextSlot, seeds }
+}
+
+/**
+ * Open or rotate the 4-slot `.map` seed ring buffer for `(charName, initSeed)` per `D2Client.dll 0x6FB0F3E0`:
+ * - Invalid/missing `.map` resets to `{ magic: 0x0C, nextSlot: 1, seeds: [initSeed, 0, 0, 0] }`,
+ *   deletes all 4 `.ma0..ma3` cache files (`0x6FB0F560..0x6FB0F58D`), and returns `slot = 0`.
+ * - Existing matching seed reuses its slot without deleting `.ma{slot}` (`0x6FB0F5F0..0x6FB0F5FF`).
+ * - New seed evicts `slot = nextSlot`, advances `nextSlot = (slot + 1) & 3`, deletes old `.ma{slot}`
+ *   (`0x6FB0F601..0x6FB0F643`), persists updated `.map`, and returns `slot`.
+ */
+export function openAutomapSeedSlot113c(
+  storage: AutomapPersistenceStorage113c,
+  charName: string,
+  initSeed: number,
+): { readonly slot: number; readonly header: AutomapMapIndexHeader113c; readonly deletedSlots: readonly number[] } {
+  const safeName = charName.trim() || 'default'
+  const seedU32 = initSeed >>> 0
+  const mapKey = `d2_automap_file:${safeName}.map`
+  const slotKey = (s: number): string => `d2_automap_file:${safeName}.ma${s}`
+  const raw = storage.getItem(mapKey)
+  const existing = raw ? decodeAutomapMapIndex113c(decodeBytesBase64(raw)) : null
+  const deletedSlots: number[] = []
+
+  if (!existing) {
+    const header: AutomapMapIndexHeader113c = {
+      magic: AUTOMAP_MAP_INDEX_MAGIC_113C,
+      nextSlot: 1,
+      seeds: [seedU32, 0, 0, 0],
+    }
+    for (let s = 0; s < AUTOMAP_MAP_INDEX_SLOTS_113C; s += 1) {
+      storage.removeItem(slotKey(s))
+      deletedSlots.push(s)
+    }
+    storage.setItem(mapKey, encodeBytesBase64(encodeAutomapMapIndex113c(header)))
+    return { slot: 0, header, deletedSlots }
+  }
+
+  for (let s = 0; s < AUTOMAP_MAP_INDEX_SLOTS_113C; s += 1) {
+    if (existing.seeds[s] === seedU32) {
+      return { slot: s, header: existing, deletedSlots }
+    }
+  }
+
+  const slot = existing.nextSlot & 3
+  const nextSlot = (slot + 1) & 3
+  const nextSeeds: [number, number, number, number] = [
+    existing.seeds[0],
+    existing.seeds[1],
+    existing.seeds[2],
+    existing.seeds[3],
+  ]
+  nextSeeds[slot] = seedU32
+  storage.removeItem(slotKey(slot))
+  deletedSlots.push(slot)
+  const header: AutomapMapIndexHeader113c = {
+    magic: AUTOMAP_MAP_INDEX_MAGIC_113C,
+    nextSlot,
+    seeds: nextSeeds,
+  }
+  storage.setItem(mapKey, encodeBytesBase64(encodeAutomapMapIndex113c(header)))
+  return { slot, header, deletedSlots }
+}
+
+/**
+ * Exact v1.13c `Levels.txt` `Layer` column (`D2Common.#10749(levelId)->+0x08`, `Id = 0..136`, max Layer = `99`).
+ * Eliminates `% 100` collisions across all 136 v1.13c levels (`Level 100 -> 74`, `Level 101 -> 75`, `Level 103 -> 77`,
+ * `Level 109 -> 79`, `Level 131 -> 98`, `Level 132 -> 99`, `Level 136 -> 25`).
+ */
+export const LEVEL_AUTOMAP_LAYER_113C: readonly number[] = [
+  0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 10, 11,
+  12, 13, 14, 15, 16, 17, 0, 0, 0, 18, 19, 20, 0, 0, 21, 22, 23, 24, 25, 26,
+  27, 27, 27, 27, 27, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,
+  42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 57, 57, 57, 57,
+  57, 57, 57, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73,
+  74, 75, 76, 77, 77, 77, 77, 78, 78, 79, 79, 79, 79, 80, 81, 82, 83, 84, 85, 86,
+  87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 11, 28, 92, 25,
+]
+
+/**
+ * Resolve v1.13c `Levels.txt` `dwLayer` (`0..99`) for a level ID (`1..136`).
+ */
+export function resolveAutomapLayerId113c(levelId: number): number {
+  const id = Math.trunc(levelId)
+  if (id >= 0 && id < LEVEL_AUTOMAP_LAYER_113C.length) {
+    return LEVEL_AUTOMAP_LAYER_113C[id]!
+  }
+  if (id > 0) {
+    return id % AUTOMAP_LAYER_OFFSET_TABLE_COUNT_113C
+  }
+  return 0
+}
+
+/**
+ * Append one explored automap layer record into a `.ma0..ma3` binary blob (`D2Client.dll 0x6FB11140`),
+ * preserving the 100-entry (`0x190`-byte) layer offset table and linked `nextEntryOffset` (`+0x00`) chain.
+ *
+ * Exact on-disk 32-byte `D2AutomapFileEntryStrc` (`D2Client.dll 0x6FB10629..0x6FB1069C` & `0x6FB11F37..0x6FB11FE5`):
+ * - `+0x00`: `nextEntryOffset`
+ * - `+0x04`: `layerNo`
+ * - `+0x08`: `fSaved`
+ * - `+0x0C`: `mapType`
+ * - `+0x10`: `floorsBytes`
+ * - `+0x14`: `wallsBytes`
+ * - `+0x18`: `objectsBytes`
+ * - `+0x1C`: `extrasBytes`
+ */
+export function saveAutomapLayerToBuffer113c(
+  existingBuf: Uint8Array | null,
+  layer: AutomapPersistedLayerData113c,
+): Uint8Array {
+  const layerNo = Math.trunc(layer.layerNo)
+  const totalRecords =
+    layer.floors.length + layer.walls.length + layer.objects.length + layer.extras.length
+  const baseBuf =
+    existingBuf && existingBuf.byteLength >= AUTOMAP_LAYER_OFFSET_TABLE_BYTES_113C
+      ? existingBuf
+      : new Uint8Array(AUTOMAP_LAYER_OFFSET_TABLE_BYTES_113C)
+  if (layerNo < 0 || layerNo >= AUTOMAP_LAYER_OFFSET_TABLE_COUNT_113C || totalRecords === 0) {
+    return baseBuf
+  }
+  const floorsBytes = layer.floors.length * 6
+  const wallsBytes = layer.walls.length * 6
+  const objectsBytes = layer.objects.length * 6
+  const extrasBytes = layer.extras.length * 6
+  const entryBytes =
+    AUTOMAP_FILE_ENTRY_HEADER_BYTES_113C + floorsBytes + wallsBytes + objectsBytes + extrasBytes
+  const writeOffset = baseBuf.byteLength
+  const out = new Uint8Array(writeOffset + entryBytes)
+  out.set(baseBuf, 0)
+  const view = new DataView(out.buffer)
+
+  // Update 100-entry offset table or link at end of existing chain for `layerNo` (`0x6FB105B3..0x6FB105F8`, `+0x00`).
+  const firstOffset = view.getUint32(layerNo * 4, true)
+  if (firstOffset === 0) {
+    view.setUint32(layerNo * 4, writeOffset >>> 0, true)
+  } else {
+    const visitedOffsets = new Set<number>()
+    let cursor = firstOffset
+    let guard = 0
+    while (
+      cursor >= AUTOMAP_LAYER_OFFSET_TABLE_BYTES_113C &&
+      cursor + AUTOMAP_FILE_ENTRY_HEADER_BYTES_113C <= writeOffset &&
+      guard < 1024 &&
+      !visitedOffsets.has(cursor)
+    ) {
+      visitedOffsets.add(cursor)
+      const next = view.getUint32(cursor + 0x00, true)
+      if (next === 0) {
+        view.setUint32(cursor + 0x00, writeOffset >>> 0, true)
+        break
+      }
+      if (visitedOffsets.has(next)) {
+        break
+      }
+      cursor = next
+      guard += 1
+    }
+  }
+
+  // Write 32-byte D2AutomapFileEntryStrc header (`D2Client.dll 0x6FB10629..0x6FB1069C`)
+  view.setUint32(writeOffset + 0x00, 0, true)
+  view.setUint32(writeOffset + 0x04, layerNo >>> 0, true)
+  view.setUint32(writeOffset + 0x08, (layer.fSaved & 3) >>> 0, true)
+  view.setUint32(writeOffset + 0x0c, layer.mapType >>> 0, true)
+  view.setUint32(writeOffset + 0x10, floorsBytes >>> 0, true)
+  view.setUint32(writeOffset + 0x14, wallsBytes >>> 0, true)
+  view.setUint32(writeOffset + 0x18, objectsBytes >>> 0, true)
+  view.setUint32(writeOffset + 0x1c, extrasBytes >>> 0, true)
+
+  let pos = writeOffset + AUTOMAP_FILE_ENTRY_HEADER_BYTES_113C
+  const writeSection = (cells: readonly AutomapPersistedCellRecord113c[]): void => {
+    for (let i = 0; i < cells.length; i += 1) {
+      const c = cells[i]!
+      view.setUint16(pos, c.cellNo & 0xffff, true)
+      view.setUint16(pos + 2, c.xPixel & 0xffff, true)
+      view.setUint16(pos + 4, c.yPixel & 0xffff, true)
+      pos += 6
+    }
+  }
+  writeSection(layer.floors)
+  writeSection(layer.walls)
+  writeSection(layer.objects)
+  writeSection(layer.extras)
+  return out
+}
+
+/**
+ * Load and validate explored layer cells from a `.ma0..ma3` binary blob (`D2Client.dll 0x6FB11E70`):
+ * - Reads the 100-entry (`0x190`-byte) offset table and walks the linked `D2AutomapFileEntryStrc` chain (`+0x00`) with cycle protection.
+ * - Stages all 4 sections per entry atomically so invalid entries leak 0 partial cells.
+ * - Validates `floors`/`walls`/`objects` cell indices against `frameCounts[0]` (`MaxiMap` frame count)
+ *   and `extras` against `frameCounts[fSaved]` (slot `0..3` frame count), invalidating out-of-range entries.
+ * - Validates `entry.mapType === currentMapType` (`0x6FB121BA`) before restoring `objects`.
+ */
+export function loadAutomapLayerFromBuffer113c(
+  buf: Uint8Array | null,
+  layerNo: number,
+  currentMapType: number,
+  frameCounts: readonly [number, number, number, number] = [
+    AUTOMAP_UI_MANIFEST.atlases.MaxiMap.frameCount,
+    AUTOMAP_UI_MANIFEST.atlases.Act2Map.frameCount,
+    AUTOMAP_UI_MANIFEST.atlases.Act4Map.frameCount,
+    AUTOMAP_UI_MANIFEST.atlases.ExTnMap.frameCount,
+  ],
+): AutomapLoadedLayerResult113c {
+  const result: AutomapLoadedLayerResult113c = {
+    layerNo: Math.trunc(layerNo),
+    floors: [],
+    walls: [],
+    objects: [],
+    extras: [],
+    invalidatedEntries: 0,
+    skippedObjectEntries: 0,
+  }
+  const targetLayer = Math.trunc(layerNo)
+  if (
+    !buf ||
+    buf.byteLength < AUTOMAP_LAYER_OFFSET_TABLE_BYTES_113C ||
+    targetLayer < 0 ||
+    targetLayer >= AUTOMAP_LAYER_OFFSET_TABLE_COUNT_113C
+  ) {
+    return result
+  }
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
+  let offset = view.getUint32(targetLayer * 4, true)
+  const visitedOffsets = new Set<number>()
+  let guard = 0
+  const expectedMapType = currentMapType >>> 0
+  const maxBaseFrames = frameCounts[0]
+  let invalidatedEntries = 0
+  let skippedObjectEntries = 0
+
+  while (
+    offset >= AUTOMAP_LAYER_OFFSET_TABLE_BYTES_113C &&
+    offset + AUTOMAP_FILE_ENTRY_HEADER_BYTES_113C <= buf.byteLength &&
+    guard < 1024
+  ) {
+    if (visitedOffsets.has(offset)) break
+    visitedOffsets.add(offset)
+    guard += 1
+    // Exact D2Client.dll 0x6FB11F37..0x6FB11FE5 32-byte header layout
+    const nextOffset = view.getUint32(offset + 0x00, true)
+    const entryLayer = view.getUint32(offset + 0x04, true)
+    const fSaved = view.getUint32(offset + 0x08, true)
+    const entryMapType = view.getUint32(offset + 0x0c, true)
+    const floorsBytes = view.getUint32(offset + 0x10, true)
+    const wallsBytes = view.getUint32(offset + 0x14, true)
+    const objectsBytes = view.getUint32(offset + 0x18, true)
+    const extrasBytes = view.getUint32(offset + 0x1c, true)
+    if (entryLayer !== targetLayer) {
+      invalidatedEntries += 1
+      break
+    }
+    const payloadStart = offset + AUTOMAP_FILE_ENTRY_HEADER_BYTES_113C
+    const totalPayload = floorsBytes + wallsBytes + objectsBytes + extrasBytes
+    if (
+      floorsBytes % 6 !== 0 ||
+      wallsBytes % 6 !== 0 ||
+      objectsBytes % 6 !== 0 ||
+      extrasBytes % 6 !== 0 ||
+      payloadStart + totalPayload > buf.byteLength
+    ) {
+      invalidatedEntries += 1
+      break
+    }
+
+    const readValidatedSection = (
+      start: number,
+      byteLen: number,
+      maxFrames: number,
+    ): AutomapPersistedCellRecord113c[] | null => {
+      const count = byteLen / 6
+      const staging: AutomapPersistedCellRecord113c[] = []
+      for (let i = 0; i < count; i += 1) {
+        const base = start + i * 6
+        const cellNo = view.getInt16(base, true)
+        if (cellNo < 0 || cellNo >= maxFrames) {
+          return null
+        }
+        const xPixel = view.getInt16(base + 2, true)
+        const yPixel = view.getInt16(base + 4, true)
+        staging.push({ cellNo, xPixel, yPixel })
+      }
+      return staging
+    }
+
+    let cursor = payloadStart
+    let entryFloors: AutomapPersistedCellRecord113c[] = []
+    let entryWalls: AutomapPersistedCellRecord113c[] = []
+    let entryObjects: AutomapPersistedCellRecord113c[] = []
+    let entryExtras: AutomapPersistedCellRecord113c[] = []
+    let entrySkippedObjects = false
+    let entryInvalid = false
+
+    if (floorsBytes > 0) {
+      const parsed = readValidatedSection(cursor, floorsBytes, maxBaseFrames)
+      if (!parsed) {
+        entryInvalid = true
+      } else {
+        entryFloors = parsed
+      }
+      cursor += floorsBytes
+    }
+    if (!entryInvalid && wallsBytes > 0) {
+      const parsed = readValidatedSection(cursor, wallsBytes, maxBaseFrames)
+      if (!parsed) {
+        entryInvalid = true
+      } else {
+        entryWalls = parsed
+      }
+      cursor += wallsBytes
+    }
+    if (!entryInvalid && objectsBytes > 0) {
+      if (entryMapType !== expectedMapType) {
+        entrySkippedObjects = true
+      } else {
+        const parsed = readValidatedSection(cursor, objectsBytes, maxBaseFrames)
+        if (!parsed) {
+          entryInvalid = true
+        } else {
+          entryObjects = parsed
+        }
+      }
+      cursor += objectsBytes
+    }
+    if (!entryInvalid && extrasBytes > 0) {
+      const extraLimit = fSaved >= 0 && fSaved <= 3 ? frameCounts[fSaved]! : 0
+      const parsed = readValidatedSection(cursor, extrasBytes, extraLimit)
+      if (!parsed) {
+        entryInvalid = true
+      } else {
+        entryExtras = parsed
+      }
+    }
+
+    if (entryInvalid) {
+      invalidatedEntries += 1
+      offset = nextOffset
+      continue
+    }
+    if (entrySkippedObjects) {
+      skippedObjectEntries += 1
+    }
+    for (let i = 0; i < entryFloors.length; i += 1) result.floors.push(entryFloors[i]!)
+    for (let i = 0; i < entryWalls.length; i += 1) result.walls.push(entryWalls[i]!)
+    for (let i = 0; i < entryObjects.length; i += 1) result.objects.push(entryObjects[i]!)
+    for (let i = 0; i < entryExtras.length; i += 1) result.extras.push(entryExtras[i]!)
+    offset = nextOffset
+  }
+
+  return {
+    layerNo: result.layerNo,
+    floors: result.floors,
+    walls: result.walls,
+    objects: result.objects,
+    extras: result.extras,
+    invalidatedEntries,
+    skippedObjectEntries,
+  }
+}
+
+/** What the minimap needs from a level to draw it. */
 export interface MinimapLevel {
   /** A key that changes when the level does; exploration is kept per key. */
   readonly key: string
@@ -642,6 +1168,15 @@ export interface MinimapLevel {
   readonly automap: AutomapLayerData
   /** Optional level ID (`1..136`) for the class `60` portal crosshair level gate (`0x6fb114f2..0x6fb11522`). */
   readonly levelId?: number
+  /** Optional `Levels.txt` `dwLayer` index (`0..99`) for `.ma0..ma3` persistence & DRLG layer filtering. */
+  readonly automapLayerId?: number
+  /** Optional real DRLG rooms & adjacency graph (`D2Client.dll 0x6FB12AF0` / `D2Common.#10383`). */
+  readonly drlgRooms?: readonly AutomapDrlgRoom113c[]
+  /**
+   * Optional tile rendered-seen flags (`D2Client.dll 0x6FB12580` bit `0x20000`).
+   * When present and `force === false`, only tiles marked non-zero (or with bit `0x20000`) are revealed.
+   */
+  readonly seenTiles?: Uint8Array | Uint32Array | ReadonlySet<number>
   /** Optional localized or English level name for top-right `Font16` HUD display. */
   readonly levelName?: string
   /** Optional difficulty label (`Normal` / `Nightmare` / `Hell`) for top-right `Font16` HUD display. */
@@ -656,6 +1191,10 @@ export interface MinimapDrawOptions {
   readonly playerWorldX?: number
   /** Exact player world Y coordinate (for smooth sub-tile centering). */
   readonly playerWorldY?: number
+  /** Optional rendered screen X coordinate of the local player's feet (Full Automap mode). */
+  readonly playerScreenX?: number
+  /** Optional rendered screen Y coordinate of the local player's feet (Full Automap mode). */
+  readonly playerScreenY?: number
   /** Whether a left-dock panel (`char`, `quest`, `waypoint`, `stash`, `cube`, `vendor`) is open. */
   readonly leftPanelOpen?: boolean
   /** Whether a right-dock panel (`inv`, `skill`) is open. */
@@ -768,12 +1307,40 @@ export class Minimap {
 
   /** 0-based act of the level drawn last (`[player+0x18]` act byte used by fade state 3). */
   private fadeAct0 = 0
+  private readonly d2rAtlases = new Map<string, { readonly raw: AtlasHandle; readonly logical: AtlasHandle; readonly source: CanvasImageSource }>()
+  private readonly d2rAtlasPending = new Set<string>()
+  private d2rAtlasRenderer: SpriteRenderer | null = null
 
   /** Whether party member & party pet crosshairs/labels are displayed (`0x6FBA16B8`, command 10 / default `F11` toggles). */
   showParty = true
 
   /** Whether ally/NPC names and labels are displayed (`0x6FBA16BC`, command 11 / default `F12` toggles). */
   showNames = true
+
+  /** `D2Client.dll 0x6FBA16B4` (`AutoMap Centers`): whether reopening/toggling automap re-centers pan. */
+  autoMapCenter = true
+
+  /** `D2Client.dll 0x6FB0FB50` (`Fog.#10227`): Expansion flag gating `ExTnMap`/`ExTnMapS` (slot 3). */
+  expansion = true
+
+  /** `D2Client.dll 0x6FBCC204`: post-warp reveal delay tick counter decremented by `UpdateAutomapReveal` (`0x6FB12AF0`). */
+  revealDelayCounter = 0
+
+  /** Active single-player `.map` / `.ma0..ma3` persistence session (`0x6FB0F3E0` / `0x6FB11140` / `0x6FB11E70`). */
+  private spMapSession: {
+    readonly charName: string
+    readonly initSeed: number
+    readonly mapType: number
+    readonly slot: number
+    readonly header: AutomapMapIndexHeader113c
+    readonly storage: AutomapPersistenceStorage113c
+    readonly loadedLayers: Set<number>
+    /** Per-layer set of persisted cell keys (`fSaved == 1` in `0x6FB0F36F` / `0x6FB12086`), ensuring delta-only appends. */
+    readonly savedCellKeysByLayer: Map<number, Set<string>>
+  } | null = null
+
+  /** Last level drawn so single-player automap persistence auto-saves on layer change. */
+  private lastDrawnLevel: MinimapLevel | null = null
 
   /** Manual pan offset X in screen pixels (active only when `!bMinimap`). */
   panX = 0
@@ -879,10 +1446,260 @@ export class Minimap {
         if (savedNames === '0' || savedNames === '1') {
           this.showNames = savedNames === '1'
         }
+        // Registry "AutoMap Centers" (0x6FBA16B4), checked by ResetAutomapCenter (0x6FB108D0).
+        const savedCenter = localStorage.getItem('d2_automap_center')
+        if (savedCenter === '0' || savedCenter === '1') {
+          this.autoMapCenter = savedCenter === '1'
+        }
       }
     } catch {
       // ignore
     }
+  }
+
+  /** Set `AutoMap Centers` (`[0x6FBA16B4]`, `D2Client.dll 0x6FB108D0`) and persist to localStorage. */
+  setAutoMapCenter(enabled: boolean): boolean {
+    this.autoMapCenter = Boolean(enabled)
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('d2_automap_center', this.autoMapCenter ? '1' : '0')
+      }
+    } catch {
+      // ignore
+    }
+    if (this.autoMapCenter) {
+      this.resetAutomapCenter113c(false)
+    }
+    return this.autoMapCenter
+  }
+
+  /**
+   * `D2Client.dll 0x6FB108D0` (`ResetAutomapCenter(force)`):
+   * - Immediately returns `false` when `autoMapCenter === false` (`[0x6FBA16B4] == 0`) AND `!force`,
+   *   preserving user arrow-key pan across automap reopens.
+   * - In full mode (`!bMinimap`), resets pan to `(0, 0)`.
+   * - In mini mode (`bMinimap`), sets `panX = trunc(W/3) - originX - 16`, `panY = trunc(H/3) - originY - 16`
+   *   when viewport dimensions are provided (`0x6FB108FF..0x6FB10944`), or `(0, 0)` otherwise.
+   */
+  resetAutomapCenter113c(
+    force = false,
+    viewportW?: number,
+    viewportH?: number,
+    originX = 0,
+    originY = 0,
+  ): boolean {
+    if (!this.autoMapCenter && !force) {
+      return false
+    }
+    if (this.bMinimap && viewportW !== undefined && viewportH !== undefined) {
+      this.panX = Math.trunc(viewportW / 3) - Math.trunc(originX) - 16
+      this.panY = Math.trunc(viewportH / 3) - Math.trunc(originY) - 16
+    } else {
+      this.panX = 0
+      this.panY = 0
+    }
+    return true
+  }
+
+  /** `D2Client.dll 0x6FBCC204`: arm post-warp reveal delay ticks (`UpdateAutomapReveal` skips while > 0). */
+  setPostWarpRevealDelay113c(ticks: number): void {
+    this.revealDelayCounter = Math.max(0, Math.trunc(ticks))
+  }
+
+  /**
+   * Open a single-player `.map` / `.ma0..ma3` explored-automap persistence session (`D2Client.dll 0x6FB0F3E0`).
+   */
+  openSinglePlayerMapSession113c(
+    charName: string,
+    initSeed: number,
+    mapType = 0,
+    storage?: AutomapPersistenceStorage113c,
+  ): { readonly slot: number; readonly header: AutomapMapIndexHeader113c; readonly deletedSlots: readonly number[] } | null {
+    const backend =
+      storage ??
+      (typeof localStorage !== 'undefined' ? (localStorage as AutomapPersistenceStorage113c) : null)
+    if (!backend) return null
+    const safeName = charName.trim() || 'default'
+    const seedU32 = initSeed >>> 0
+    const mapTypeU32 = mapType >>> 0
+    // Same-session act transition (`LoadAct` with identical character/seed/mapType/storage):
+    // preserve `savedCellKeysByLayer` and `loadedLayers` so returning to a visited act never
+    // duplicates `.maN` cells.
+    if (
+      this.spMapSession &&
+      this.spMapSession.charName === safeName &&
+      this.spMapSession.initSeed === seedU32 &&
+      this.spMapSession.mapType === mapTypeU32 &&
+      this.spMapSession.storage === backend
+    ) {
+      return {
+        slot: this.spMapSession.slot,
+        header: this.spMapSession.header,
+        deletedSlots: [],
+      }
+    }
+    if (this.spMapSession) {
+      this.closeSinglePlayerMapSession113c()
+    } else {
+      this.lastDrawnLevel = null
+      this.lastLevelKey = null
+    }
+    const opened = openAutomapSeedSlot113c(backend, safeName, seedU32)
+    this.spMapSession = {
+      charName: safeName,
+      initSeed: seedU32,
+      mapType: mapTypeU32,
+      slot: opened.slot,
+      header: opened.header,
+      storage: backend,
+      loadedLayers: new Set<number>(),
+      savedCellKeysByLayer: new Map<number, Set<string>>(),
+    }
+    return opened
+  }
+
+  /** Close the active single-player automap persistence session, flushing the last drawn layer first. */
+  closeSinglePlayerMapSession113c(): void {
+    if (this.spMapSession && this.lastDrawnLevel) {
+      this.saveCurrentLayerToMapFile113c(this.lastDrawnLevel)
+    }
+    this.spMapSession = null
+    this.lastDrawnLevel = null
+    this.lastLevelKey = null
+  }
+
+  private resolveLayerNo113c(level: MinimapLevel, explicitLayerNo?: number): number {
+    if (explicitLayerNo !== undefined) return Math.trunc(explicitLayerNo)
+    if (level.automapLayerId !== undefined) return Math.trunc(level.automapLayerId)
+    if (level.levelId !== undefined && level.levelId > 0) {
+      return resolveAutomapLayerId113c(level.levelId)
+    }
+    return 0
+  }
+
+  private getSavedCellKeysForLayer(layerNo: number): Set<string> | null {
+    const sess = this.spMapSession
+    if (!sess) return null
+    let set = sess.savedCellKeysByLayer.get(layerNo)
+    if (!set) {
+      set = new Set<string>()
+      sess.savedCellKeysByLayer.set(layerNo, set)
+    }
+    return set
+  }
+
+  private static makeSavedCellKey(
+    section: 0 | 1 | 2 | 3,
+    cellNo: number,
+    xPixel: number,
+    yPixel: number,
+  ): string {
+    return `${section}:${cellNo & 0xffff}:${xPixel & 0xffff}:${yPixel & 0xffff}`
+  }
+
+  /**
+   * Serialize newly explored (`fSaved == 0`) cells of `level` into the active character's `.ma0..ma3`
+   * cache (`D2Client.dll 0x6FB11140` / `0x6FB0F36F`), marking written cells saved so repeated saves
+   * write only newly explored deltas with zero duplicate growth.
+   */
+  saveCurrentLayerToMapFile113c(level: MinimapLevel, explicitLayerNo?: number): boolean {
+    const sess = this.spMapSession
+    if (!sess) return false
+    const layerNo = this.resolveLayerNo113c(level, explicitLayerNo)
+    if (layerNo < 0 || layerNo >= AUTOMAP_LAYER_OFFSET_TABLE_COUNT_113C) return false
+    const savedSet = this.getSavedCellKeysForLayer(layerNo)!
+    const seen = this.seenFor(level)
+    const worldSet =
+      level.layerKey !== undefined ? this.exploredWorldTilesByLayer.get(level.layerKey) : undefined
+    const pendingSavedKeys: string[] = []
+    const collect = (section: 0 | 1 | 2 | 3, cells: readonly AutomapCell[]): AutomapPersistedCellRecord113c[] => {
+      const out: AutomapPersistedCellRecord113c[] = []
+      for (let i = 0; i < cells.length; i += 1) {
+        const c = cells[i]!
+        if (this.isAutomapCellRevealed(level, seen, c, worldSet)) {
+          const key = Minimap.makeSavedCellKey(section, c.cellNo, c.xPixel, c.yPixel)
+          if (savedSet.has(key)) continue
+          savedSet.add(key)
+          pendingSavedKeys.push(key)
+          out.push({ cellNo: c.cellNo, xPixel: c.xPixel, yPixel: c.yPixel })
+        }
+      }
+      return out
+    }
+    const floors = collect(0, level.automap.floors)
+    const walls = collect(1, level.automap.walls)
+    const objects = collect(2, level.automap.objects)
+    const extras = collect(3, level.automap.extras)
+    if (floors.length + walls.length + objects.length + extras.length === 0) return false
+    const fSaved = level.automap.extras[0]?.fSaved ?? (level.levelId === 40 ? 1 : level.levelId === 103 ? 2 : level.levelId === 109 ? 3 : 0)
+    const slotKey = `d2_automap_file:${sess.charName}.ma${sess.slot}`
+    const prevRaw = sess.storage.getItem(slotKey)
+    const prevBytes = prevRaw ? decodeBytesBase64(prevRaw) : null
+    const nextBytes = saveAutomapLayerToBuffer113c(prevBytes, {
+      layerNo,
+      fSaved,
+      mapType: sess.mapType,
+      floors,
+      walls,
+      objects,
+      extras,
+    })
+    try {
+      sess.storage.setItem(slotKey, encodeBytesBase64(nextBytes))
+    } catch {
+      // Storage failure: roll back newly marked keys so a later save can retry.
+      for (let i = 0; i < pendingSavedKeys.length; i += 1) {
+        savedSet.delete(pendingSavedKeys[i]!)
+      }
+      return false
+    }
+    return true
+  }
+
+  /**
+   * Reload and validate explored cells for `level` from `.ma0..ma3` (`D2Client.dll 0x6FB11E70`),
+   * marking restored tile coordinates in `explored` / `exploredWorldTilesByLayer` and flagging
+   * loaded cells as saved (`fSaved = 1`, `0x6FB12086`).
+   */
+  loadLayerFromMapFile113c(
+    level: MinimapLevel,
+    explicitLayerNo?: number,
+    frameCounts?: readonly [number, number, number, number],
+  ): AutomapLoadedLayerResult113c | null {
+    const sess = this.spMapSession
+    if (!sess) return null
+    const layerNo = this.resolveLayerNo113c(level, explicitLayerNo)
+    const savedSet = this.getSavedCellKeysForLayer(layerNo)
+    const slotKey = `d2_automap_file:${sess.charName}.ma${sess.slot}`
+    const raw = sess.storage.getItem(slotKey)
+    const bytes = raw ? decodeBytesBase64(raw) : null
+    const loaded = loadAutomapLayerFromBuffer113c(bytes, layerNo, sess.mapType, frameCounts)
+    const seen = this.seenFor(level)
+    const tileOriginX = level.tileOriginX ?? 0
+    const tileOriginY = level.tileOriginY ?? 0
+    const worldSet =
+      level.layerKey !== undefined ? this.getWorldExploredSet(level.layerKey) : null
+    const markSection = (section: 0 | 1 | 2 | 3, cells: readonly AutomapPersistedCellRecord113c[]): void => {
+      for (let i = 0; i < cells.length; i += 1) {
+        const c = cells[i]!
+        savedSet?.add(Minimap.makeSavedCellKey(section, c.cellNo, c.xPixel, c.yPixel))
+        const { cellX, cellY } = automapPixelToCellCoords(c.xPixel, c.yPixel)
+        const localX = cellX - tileOriginX
+        const localY = cellY - tileOriginY
+        if (localX >= 0 && localX < level.cellsX && localY >= 0 && localY < level.cellsY) {
+          seen[localY * level.cellsX + localX] = 1
+        }
+        if (worldSet !== null) {
+          worldSet.add(this.packWorldCell(cellX, cellY))
+        }
+      }
+    }
+    markSection(0, loaded.floors)
+    markSection(1, loaded.walls)
+    markSection(2, loaded.objects)
+    markSection(3, loaded.extras)
+    sess.loadedLayers.add(layerNo)
+    return loaded
   }
 
   private persistFadeState(): void {
@@ -903,7 +1720,7 @@ export class Minimap {
   set mode(value: 'minimap' | 'full') {
     this.bMinimap = value === 'minimap'
     if (this.bMinimap) {
-      this.resetPan()
+      this.resetAutomapCenter113c(false)
     }
   }
 
@@ -977,11 +1794,11 @@ export class Minimap {
   setDisplayMode(mode: AutomapDisplayMode): AutomapDisplayMode {
     if (mode === 'off') {
       this.visible = false
-      this.resetPan()
+      this.resetAutomapCenter113c(false)
     } else if (mode === 'top-right') {
       this.visible = true
       this.bMinimap = true
-      this.resetPan()
+      this.resetAutomapCenter113c(false)
     } else {
       this.visible = true
       this.bMinimap = false
@@ -1023,11 +1840,12 @@ export class Minimap {
 
   /**
    * Toggles automap visibility (`Tab` key).
+   * Per `D2Client.dll 0x6FB108D0`, only re-centers pan when `autoMapCenter` (`[0x6FBA16B4]`) is enabled.
    */
   toggleVisibility(): boolean {
     this.visible = !this.visible
     if (!this.visible) {
-      this.resetPan()
+      this.resetAutomapCenter113c(false)
     }
     return this.visible
   }
@@ -1050,7 +1868,7 @@ export class Minimap {
     }
     this.bMinimap = !this.bMinimap
     if (this.bMinimap) {
-      this.resetPan()
+      this.resetAutomapCenter113c(false)
     }
     return this.mode
   }
@@ -1174,13 +1992,21 @@ export class Minimap {
   }
 
   /**
-   * Loads all 8 baked automap PNG sprite sheets (`AUTOMAP_UI_MANIFEST`) into the `SpriteRenderer`.
+   * Loads baked automap PNG sprite sheets (`AUTOMAP_UI_MANIFEST`) into the `SpriteRenderer`.
+   * Per `D2Client.dll 0x6FB0FB50` (`LoadDC6Sprites`), slot 3 (`ExTnMap`/`ExTnMapS`) is gated on `expansion`.
    */
-  async loadAtlases(renderer: SpriteRenderer, baseUrl = ''): Promise<number> {
-    const entries = Object.entries(AUTOMAP_UI_MANIFEST.atlases) as [
-      AutomapSpriteKey,
-      AutomapSpriteAtlasMeta,
-    ][]
+  async loadAtlases(
+    renderer: SpriteRenderer,
+    baseUrl = '',
+    expansion: boolean = this.expansion,
+  ): Promise<number> {
+    this.expansion = expansion
+    const entries = (
+      Object.entries(AUTOMAP_UI_MANIFEST.atlases) as [
+        AutomapSpriteKey,
+        AutomapSpriteAtlasMeta,
+      ][]
+    ).filter(([sheetName]) => expansion || (sheetName !== 'ExTnMap' && sheetName !== 'ExTnMapS'))
     let loadedCount = 0
 
     await Promise.all(
@@ -1284,6 +2110,12 @@ export class Minimap {
     playerWorldY?: number,
     force = false,
   ): boolean {
+    // D2Client.dll 0x6FB12AF0..0x6FB12B05 (`[0x6FBCC204]`): decrement post-warp delay counter & skip while > 0.
+    if (!force && this.revealDelayCounter > 0) {
+      this.revealDelayCounter -= 1
+      return false
+    }
+
     const subX = playerWorldX !== undefined ? Math.trunc(playerWorldX) : Math.trunc(cellX * 80)
     const subY = playerWorldY !== undefined ? Math.trunc(playerWorldY) : Math.trunc(cellY * 80)
 
@@ -1316,6 +2148,17 @@ export class Minimap {
     const tileOriginY = level.tileOriginY ?? 0
     const worldSet =
       level.layerKey !== undefined ? this.getWorldExploredSet(level.layerKey) : null
+    const isTileSeenByRenderer113c = (tx: number, ty: number): boolean => {
+      if (force || !level.seenTiles) return true
+      const idx = ty * level.cellsX + tx
+      if (level.seenTiles instanceof Set) {
+        return level.seenTiles.has(idx)
+      }
+      const val = (level.seenTiles as Uint8Array | Uint32Array)[idx] ?? 0
+      return level.seenTiles instanceof Uint32Array
+        ? (val & AUTOMAP_TILE_SEEN_FLAG_113C) !== 0
+        : val !== 0
+    }
 
     // Per D2Common.dll DRLGPRESET_GenerateLevel (0x6FD886F0 lines 1803-1823),
     // preset town levels (1, 40, 75, 103, 109) invoke pfAutomap across all rooms upon generation.
@@ -1368,7 +2211,7 @@ export class Minimap {
     }
 
     const prevCell = this.lastRevealCellPos.get(level.key)
-    if (prevCell !== undefined && prevCell.cellX === cellX && prevCell.cellY === cellY) {
+    if (!force && prevCell !== undefined && prevCell.cellX === cellX && prevCell.cellY === cellY && !level.seenTiles) {
       this.lastRenderStats.revealedRooms = roomSet.size
       return true
     }
@@ -1379,7 +2222,54 @@ export class Minimap {
       this.lastRevealCellPos.set(level.key, { cellX, cellY })
     }
 
-    // Reveal the player's room and adjacent 3×3 rooms (`AUTOMAP_RevealRoom` @ `0x6fb12580`)
+    // D2Client.dll 0x6FB12BC2..0x6FB12C14: when real DRLG room adjacency is available,
+    // fetch adjacent rooms matching `automapLayerId` (`D2Common.#10383` + `#10749->+0x8`)
+    // and reveal only tiles marked seen (`0x20000`) when `!force`.
+    if (level.drlgRooms && level.drlgRooms.length > 0) {
+      const currentRoom = level.drlgRooms.find(
+        (r) => cellX >= r.x && cellX < r.x + r.w && cellY >= r.y && cellY < r.y + r.h,
+      )
+      if (currentRoom) {
+        const targetLayer = level.automapLayerId ?? currentRoom.automapLayerId
+        const byId = new Map<number | string, AutomapDrlgRoom113c>()
+        for (let i = 0; i < level.drlgRooms.length; i += 1) {
+          const r = level.drlgRooms[i]!
+          byId.set(r.id, r)
+        }
+        const roomsToReveal: AutomapDrlgRoom113c[] = []
+        if (currentRoom.automapLayerId === targetLayer) {
+          roomsToReveal.push(currentRoom)
+        }
+        for (let i = 0; i < currentRoom.adjacentRoomIds.length; i += 1) {
+          const adj = byId.get(currentRoom.adjacentRoomIds[i]!)
+          if (adj && adj.automapLayerId === targetLayer) {
+            roomsToReveal.push(adj)
+          }
+        }
+        for (let ri = 0; ri < roomsToReveal.length; ri += 1) {
+          const r = roomsToReveal[ri]!
+          roomSet.add(`drlg:${String(r.id)}`)
+          const startX = Math.max(0, Math.trunc(r.x))
+          const endX = Math.min(level.cellsX, Math.trunc(r.x + r.w))
+          const startY = Math.max(0, Math.trunc(r.y))
+          const endY = Math.min(level.cellsY, Math.trunc(r.y + r.h))
+          for (let y = startY; y < endY; y += 1) {
+            const rowOffset = y * level.cellsX
+            for (let x = startX; x < endX; x += 1) {
+              if (!isTileSeenByRenderer113c(x, y)) continue
+              seen[rowOffset + x] = 1
+              if (worldSet !== null) {
+                worldSet.add(this.packWorldCell(tileOriginX + x, tileOriginY + y))
+              }
+            }
+          }
+        }
+        this.lastRenderStats.revealedRooms = roomSet.size
+        return true
+      }
+    }
+
+    // Fallback for synthetic levels without `drlgRooms`: reveal 3x3 fixed 8x8 rooms (still honoring `seenTiles` if supplied)
     for (let ry = Math.max(0, roomY - 1); ry <= Math.min(maxRoomY, roomY + 1); ry += 1) {
       for (let rx = Math.max(0, roomX - 1); rx <= Math.min(maxRoomX, roomX + 1); rx += 1) {
         roomSet.add(`${rx},${ry}`)
@@ -1390,6 +2280,7 @@ export class Minimap {
         for (let y = startY; y < endY; y += 1) {
           const rowOffset = y * level.cellsX
           for (let x = startX; x < endX; x += 1) {
+            if (!isTileSeenByRenderer113c(x, y)) continue
             seen[rowOffset + x] = 1
           }
         }
@@ -1405,6 +2296,7 @@ export class Minimap {
           const endY = startY + ROOM_SIZE_CELLS
           for (let y = startY; y < endY; y += 1) {
             for (let x = startX; x < endX; x += 1) {
+              if (x >= 0 && x < level.cellsX && y >= 0 && y < level.cellsY && !isTileSeenByRenderer113c(x, y)) continue
               worldSet.add(this.packWorldCell(tileOriginX + x, tileOriginY + y))
             }
           }
@@ -1412,17 +2304,19 @@ export class Minimap {
       }
     }
 
-    // Also ensure the circular REVEAL_RADIUS neighborhood is marked for boundary continuity
-    for (let dy = -REVEAL_RADIUS; dy <= REVEAL_RADIUS; dy += 1) {
-      const y = cellY + dy
-      for (let dx = -REVEAL_RADIUS; dx <= REVEAL_RADIUS; dx += 1) {
-        if (dx * dx + dy * dy > REVEAL_RADIUS * REVEAL_RADIUS) continue
-        const x = cellX + dx
-        if (x >= 0 && x < level.cellsX && y >= 0 && y < level.cellsY) {
-          seen[y * level.cellsX + x] = 1
-        }
-        if (worldSet !== null) {
-          worldSet.add(this.packWorldCell(tileOriginX + x, tileOriginY + y))
+    // Also ensure the circular REVEAL_RADIUS neighborhood is marked for boundary continuity (skipped when `seenTiles` gates exact visibility)
+    if (!level.seenTiles) {
+      for (let dy = -REVEAL_RADIUS; dy <= REVEAL_RADIUS; dy += 1) {
+        const y = cellY + dy
+        for (let dx = -REVEAL_RADIUS; dx <= REVEAL_RADIUS; dx += 1) {
+          if (dx * dx + dy * dy > REVEAL_RADIUS * REVEAL_RADIUS) continue
+          const x = cellX + dx
+          if (x >= 0 && x < level.cellsX && y >= 0 && y < level.cellsY) {
+            seen[y * level.cellsX + x] = 1
+          }
+          if (worldSet !== null) {
+            worldSet.add(this.packWorldCell(tileOriginX + x, tileOriginY + y))
+          }
         }
       }
     }
@@ -1495,9 +2389,19 @@ export class Minimap {
   ): void {
     const panKey = level.layerKey ?? level.key
     if (this.lastLevelKey !== null && this.lastLevelKey !== panKey) {
+      if (this.spMapSession && this.lastDrawnLevel) {
+        this.saveCurrentLayerToMapFile113c(this.lastDrawnLevel)
+      }
       this.resetPan()
     }
+    if (this.spMapSession) {
+      const layerNo = this.resolveLayerNo113c(level)
+      if (!this.spMapSession.loadedLayers.has(layerNo)) {
+        this.loadLayerFromMapFile113c(level, layerNo)
+      }
+    }
     this.lastLevelKey = panKey
+    this.lastDrawnLevel = level
 
     const screenW = Math.max(1, Math.trunc(viewport.width))
     const screenH = Math.max(1, Math.trunc(viewport.height))
@@ -1582,8 +2486,23 @@ export class Minimap {
         ? Math.round(options.playerWorldY - originY)
         : Math.round((playerCellX + playerCellY) * 40)
 
-    const offsetX = Math.trunc(playerClientX / vp.divisor) - vp.centerX + vp.effectivePanX
-    const offsetY = Math.trunc(playerClientY / vp.divisor) - vp.centerY + vp.effectivePanY
+    const anchorX =
+      !vp.bMinimap && options?.playerScreenX !== undefined && Number.isFinite(options.playerScreenX)
+        ? Math.round(options.playerScreenX)
+        : vp.centerX
+    const anchorY =
+      !vp.bMinimap && options?.playerScreenY !== undefined && Number.isFinite(options.playerScreenY)
+        ? Math.round(options.playerScreenY)
+        : vp.centerY
+    if (anchorX !== vp.centerX || anchorY !== vp.centerY) {
+      this.lastRenderStats.viewport = { ...vp, centerX: anchorX, centerY: anchorY }
+    }
+    // Floor tile diamonds sit at screenY - 4 in MaxiMap (16x32, divisor=10) and screenY - 2 in MaxiMapS
+    // (8x16, divisor=20), whereas player/entity markers subtract 8 (with +5 visual offset in corner minimap).
+    // Bias offsetY so both the feet tile diamond and player crosshair align with (anchorX, anchorY).
+    const crosshairTileBiasY = vp.bMinimap ? 4 : 8
+    const offsetX = Math.trunc(playerClientX / vp.divisor) - anchorX + vp.effectivePanX
+    const offsetY = Math.trunc(playerClientY / vp.divisor) - (anchorY + crosshairTileBiasY) + vp.effectivePanY
 
     const zoom = view.zoom > 0 ? view.zoom : 1
     const invZoom = 1 / zoom
@@ -1626,16 +2545,20 @@ export class Minimap {
     const worldSet =
       level.layerKey !== undefined ? this.exploredWorldTilesByLayer.get(level.layerKey) : undefined
     const sheetMetasBySlot: readonly (AutomapSpriteAtlasMeta | undefined)[] = [
-      AUTOMAP_UI_MANIFEST.atlases[resolveAutomapSheetName(0, this.bMinimap)],
-      AUTOMAP_UI_MANIFEST.atlases[resolveAutomapSheetName(1, this.bMinimap)],
-      AUTOMAP_UI_MANIFEST.atlases[resolveAutomapSheetName(2, this.bMinimap)],
-      AUTOMAP_UI_MANIFEST.atlases[resolveAutomapSheetName(3, this.bMinimap)],
+      AUTOMAP_UI_MANIFEST.atlases[resolveAutomapSheetName(0, this.bMinimap, undefined, this.expansion)],
+      AUTOMAP_UI_MANIFEST.atlases[resolveAutomapSheetName(1, this.bMinimap, undefined, this.expansion)],
+      AUTOMAP_UI_MANIFEST.atlases[resolveAutomapSheetName(2, this.bMinimap, undefined, this.expansion)],
+      this.expansion
+        ? AUTOMAP_UI_MANIFEST.atlases[resolveAutomapSheetName(3, this.bMinimap, undefined, true)]
+        : undefined,
     ]
     const atlasHandlesBySlot: readonly (AtlasHandle | null)[] = [
-      this.resolveAtlasHandle(renderer, resolveAutomapSheetName(0, this.bMinimap), sheetMetasBySlot[0]),
-      this.resolveAtlasHandle(renderer, resolveAutomapSheetName(1, this.bMinimap), sheetMetasBySlot[1]),
-      this.resolveAtlasHandle(renderer, resolveAutomapSheetName(2, this.bMinimap), sheetMetasBySlot[2]),
-      this.resolveAtlasHandle(renderer, resolveAutomapSheetName(3, this.bMinimap), sheetMetasBySlot[3]),
+      this.resolveAtlasHandle(renderer, resolveAutomapSheetName(0, this.bMinimap, undefined, this.expansion), sheetMetasBySlot[0]),
+      this.resolveAtlasHandle(renderer, resolveAutomapSheetName(1, this.bMinimap, undefined, this.expansion), sheetMetasBySlot[1]),
+      this.resolveAtlasHandle(renderer, resolveAutomapSheetName(2, this.bMinimap, undefined, this.expansion), sheetMetasBySlot[2]),
+      this.expansion
+        ? this.resolveAtlasHandle(renderer, resolveAutomapSheetName(3, this.bMinimap, undefined, true), sheetMetasBySlot[3])
+        : null,
     ]
 
     const drawSingleCell = (
@@ -1673,8 +2596,8 @@ export class Minimap {
         const alpha = this.getCellFadeAlpha(
           screenX,
           screenY,
-          vp.centerX,
-          vp.centerY,
+          anchorX,
+          anchorY,
           this.bMinimap,
         )
         tint = automapFadeTint(alpha)
@@ -1834,7 +2757,7 @@ export class Minimap {
             return
           }
           const alpha = isDistanceFade
-            ? this.getCellFadeAlpha(screenX, screenY, vp.centerX, vp.centerY, this.bMinimap)
+            ? this.getCellFadeAlpha(screenX, screenY, anchorX, anchorY, this.bMinimap)
             : uniformTint[3]
           drawOptions.atlas = maxiAtlas
           drawOptions.width = scaledW * invZoom
@@ -2462,11 +3385,75 @@ export class Minimap {
     return index
   }
 
+  private releaseD2rAtlases(): void {
+    if (this.d2rAtlases.size === 0) return
+    const r = this.d2rAtlasRenderer
+    for (const entry of this.d2rAtlases.values()) {
+      try {
+        r?.deleteAtlas(entry.raw)
+      } catch {
+        // Ignore renderer already disposed during teardown.
+      }
+    }
+    this.d2rAtlases.clear()
+    this.d2rAtlasPending.clear()
+    this.d2rAtlasRenderer = null
+  }
+
   private resolveAtlasHandle(
-    _renderer: SpriteRenderer,
+    renderer: SpriteRenderer,
     sheetName: AutomapSpriteKey,
-    _meta: AutomapSpriteAtlasMeta | undefined,
+    meta: AutomapSpriteAtlasMeta | undefined,
   ): AtlasHandle | null {
+    const d2rUi = getGlobalD2rUiAssetsService()
+    if (!d2rUi.isAutomapActive()) {
+      this.releaseD2rAtlases()
+      return this.atlases.get(sheetName) ?? null
+    }
+    if (this.d2rAtlasRenderer !== null && this.d2rAtlasRenderer !== renderer) {
+      this.releaseD2rAtlases()
+    }
+    const resolved = d2rUi.resolveAutomapAtlas(sheetName)
+    if (resolved !== null && meta !== undefined) {
+      const cached = this.d2rAtlases.get(sheetName)
+      if (cached && cached.source === resolved.source) {
+        return cached.logical
+      }
+      const src = resolved.source
+      if (!this.d2rAtlasPending.has(sheetName) && typeof renderer.addAtlas === 'function') {
+        this.d2rAtlasPending.add(sheetName)
+        this.d2rAtlasRenderer = renderer
+        const entry = resolved.entry
+        const upload = async (): Promise<void> => {
+          let bmp: ImageBitmap | null = null
+          try {
+            if (typeof ImageBitmap !== 'undefined' && src instanceof ImageBitmap) {
+              bmp = src
+            } else if (typeof createImageBitmap === 'function') {
+              bmp = await createImageBitmap(src as ImageBitmapSource, {
+                premultiplyAlpha: 'none',
+                colorSpaceConversion: 'none',
+              })
+            }
+            if (!bmp || !d2rUi.isAutomapActive() || this.d2rAtlasRenderer !== renderer) return
+            const raw = renderer.addAtlas(bmp, entry.physW, entry.physH)
+            const prev = this.d2rAtlases.get(sheetName)
+            if (prev) renderer.deleteAtlas(prev.raw)
+            this.d2rAtlases.set(sheetName, {
+              raw,
+              logical: { texture: raw.texture, width: meta.atlasWidth, height: meta.atlasHeight },
+              source: src,
+            })
+          } catch {
+            // Fall back cleanly to vanilla 1.13c automap atlas on decode/upload failure.
+          } finally {
+            if (bmp && bmp !== src) bmp.close()
+            this.d2rAtlasPending.delete(sheetName)
+          }
+        }
+        void upload()
+      }
+    }
     return this.atlases.get(sheetName) ?? null
   }
 

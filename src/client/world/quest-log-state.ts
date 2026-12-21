@@ -533,6 +533,97 @@ export interface QuestSelectRequest {
 /**
  * Stateful client Quest Log & Quest Alert controller (`D2Client.dll` `0x6fbd23d8..0x6fbd3395`).
  */
+/** Disjoint high client-only unit ID base for Baal throne chickens (`0x6FACE070`), avoiding collision with server monster IDs `1..N`. */
+export const BAAL_THRONE_CLIENT_MONSTER_UNIT_ID_BASE_113C = 0x7f110000
+
+/** `D2Client.dll 0x6FB02425`: SpecialQuestEvent 13 (Diablo killed) arms a 90-second (`0x5A`) endgame countdown. */
+export const ENDGAME_COUNTDOWN_DIABLO_KILL_SEC_113C = 0x5a
+/** `D2Client.dll 0x6FB02E08`: banner deferred while dying Diablo (`mode != 0x0C`) and `deadline - 70 > now`. */
+export const ENDGAME_COUNTDOWN_DEFER_THRESHOLD_SEC_113C = 0x46
+/** `D2Client.dll 0x6FB02E36`: `string.tbl` index `0x13E9` (`5097`) for the closing countdown banner. */
+export const ENDGAME_COUNTDOWN_TBL_ID_113C = 0x13e9
+/** Verified `d2data.mpq` `data\\local\\lng\\eng\\string.tbl[5097]` format string. */
+export const ENDGAME_COUNTDOWN_DEFAULT_TEXT_ENG_113C = '%d Seconds Until Game Ends'
+export const ENDGAME_COUNTDOWN_DEFAULT_TEXT_CHI_113C = '距離遊戲結束還有 %d 秒'
+/** `D2Client.dll 0x6FB02E84`: constant baseline Y (`0x177` = 375) of the endgame countdown banner. */
+export const ENDGAME_COUNTDOWN_DRAW_Y_113C = 0x177
+/** `D2Client.dll 0x6FB02E54`: `D2Win.#10184` font index `0x0D` (`13`, `fontingamechat`). */
+export const ENDGAME_COUNTDOWN_FONT_ID_113C = 0x0d
+/** `D2Client.dll 0x6FB02E80`: `D2Win.#10150` color index `0x09` (`9`, `yellow`). */
+export const ENDGAME_COUNTDOWN_COLOR_ID_113C = 0x09
+
+/** Snapshot payload synced from `QuestLogState` + `ClientWorld` into `HudManager.endgameQuestState113c`. */
+export interface EndgameQuestHudState113c {
+  readonly countdownDeadlineSec: number
+  readonly countdownSec: number
+  readonly classicEndgameCompleted: boolean
+  readonly classicEndgameTitleFlag: boolean
+  readonly classicEndgameTitleBits: number
+  readonly expansionDiabloCompleted: boolean
+  readonly baalQuestCompletedFlag: boolean
+  readonly diabloDeathUnitId: number
+  readonly diabloStillDying: boolean
+}
+
+/**
+ * `D2Client.dll 0x6FB02D90..0x6FB02E13`: returns visible remaining seconds for the endgame countdown banner,
+ * or `0` when inactive, expired (`deadline <= now`), or deferred while Diablo (`[0x6FBA2134]`) is still in a
+ * non-`MONMODE_DEAD` (`!= 0x0C`) mode and `deadline - 70 > now` (`0x6FB02E08..0x6FB02E0D`).
+ */
+export function computeVisibleEndgameCountdownSec113c(
+  deadlineSec: number,
+  nowSec: number,
+  diabloDeathUnitId = -1,
+  diabloStillDying = false,
+): number {
+  if (!Number.isFinite(deadlineSec) || !Number.isFinite(nowSec)) return 0
+  const deadline = Math.trunc(deadlineSec)
+  const now = Math.floor(nowSec)
+  if (deadline <= 0 || deadline <= now) return 0
+  if (
+    diabloDeathUnitId !== -1 &&
+    diabloStillDying &&
+    deadline - ENDGAME_COUNTDOWN_DEFER_THRESHOLD_SEC_113C > now
+  ) {
+    return 0
+  }
+  return deadline - now
+}
+
+/** Formats the `string.tbl` `0x13E9` (`5097`) endgame countdown banner (`D2Client.dll 0x6FB02E36..0x6FB02E4B`). */
+export function formatEndgameCountdownText113c(
+  remainingSec: number,
+  lang: 'ENG' | 'CHI',
+  template?: string | null,
+): string {
+  const sec = Math.max(0, Math.trunc(remainingSec))
+  const fmt =
+    template && template.includes('%d')
+      ? template
+      : lang === 'ENG'
+        ? ENDGAME_COUNTDOWN_DEFAULT_TEXT_ENG_113C
+        : ENDGAME_COUNTDOWN_DEFAULT_TEXT_CHI_113C
+  return fmt.replace('%d', String(sec))
+}
+
+/** Builds the HUD endgame sync payload (`0x6FB021A0` / `0x6FB02420` / `0x6FB02600` / `0x6FB02D90`). */
+export function buildEndgameQuestHudSyncState113c(
+  questLog: QuestLogState,
+  diabloMode: number | null,
+): EndgameQuestHudState113c {
+  return {
+    countdownDeadlineSec: questLog.endgameCountdownDeadlineSec,
+    countdownSec: questLog.endgameCountdownSec,
+    classicEndgameCompleted: questLog.classicEndgameCompleted,
+    classicEndgameTitleFlag: questLog.classicEndgameTitleFlag,
+    classicEndgameTitleBits: questLog.classicEndgameTitleBits,
+    expansionDiabloCompleted: questLog.expansionDiabloCompleted,
+    baalQuestCompletedFlag: questLog.baalQuestCompletedFlag,
+    diabloDeathUnitId: questLog.diabloDeathUnitId,
+    diabloStillDying: questLog.diabloDeathUnitId !== -1 && diabloMode !== null && diabloMode !== 12,
+  }
+}
+
 export class QuestLogState {
   /** `0x6fbd2496` (`41B` status byte array; `0x6fbd2495` in the binary precedes it with `0x52` opcode). */
   readonly statusBytes = new Uint8Array(QUEST_LOG_ROW_COUNT)
@@ -571,6 +662,16 @@ export class QuestLogState {
   baalThroneMonsterPending = false
   /** `DWORD [0x6fbd33a5]`: `u16@3` written by `S2C 0x50` type 36 (`0x6fb12e86`). */
   baalThroneMonsterArg = 0
+  /** `BYTE [0x6fbd33a0]`: set to `true` once `0x6face070` spawns client-only class `0x95` monsters (checked by `0x6facd6e0`). */
+  baalThroneMonsterSpawned = false
+  /** `DWORD [0x6fbd33a1]`: v1.13c sequence GUID (`0x6fb8e834`) of the last client-only class `0x95` monster spawned by `0x6face070`. */
+  baalThroneLastMonsterGuid = 0
+  /** Disjoint `ClientWorld._units` ID of the last spawned client-only class `0x95` monster (prevents overwriting server `monster:1..N`). */
+  baalThroneLastMonsterWorldUnitId = 0
+  /** `DWORD [0x6fb8e834]`: monotonic client-side unit GUID allocator (initializes to `1` in `.data`, so first `inc` yields `2`). */
+  private clientMonsterGuidSeq = 1
+  /** Monster classes from `preloadedMonsterClasses` already dispatched to a consumer. */
+  readonly consumedPreloadedMonsterClasses = new Set<number>()
   /** `BYTE [0x6fbcc29c]`: set to `true` by `S2C 0x50` type 2 (`0x6faf5ea1`) when `PopupHireling` pref is 0. */
   popupHirelingTip = false
   /** `DWORD [0x6fbaae0c]` (UI `0x23`): opened by `S2C 0x50` type 2 via `SetUIState(0x23, 0, 0)` on expansion while alive (`0x6faf5e78 -> 0x6fb727db..e6`). */
@@ -597,14 +698,25 @@ export class QuestLogState {
   classicEndgameCompleted = false
   /** `DWORD [0x6fbcc388]`: classic endgame flag set by `0x6faf2bd0` (`0x6faf2be6`). */
   classicEndgameTitleFlag = false
-  /** `WORD [pGameInfo+0x1EB]`: title progression bits updated by `0x6faf2bd0` (`(prev & 0xe0ff) | ((diff + 1) << 10)`). */
+  /** `WORD [pGameInfo+0x1EB]`: title progression bits seeded from character flags and updated by `0x6faf2bd0` (`(prev & 0xe0ff) | ((diff + 1) << 10)`). */
   classicEndgameTitleBits = 0
+
+  /**
+   * Seeds `WORD [pGameInfo + 0x1EB]` (`classicEndgameTitleBits`) from the active character's flags word
+   * on game entry so `TriggerClassicEndgame` (`0x6faf2bd0`) preserves low flags (hardcore `0x04`, etc.)
+   * and upper bits (`0xe000`) when writing `(cur & 0xe0ff) | ((difficulty + 1) << 10)`.
+   */
+  seedClassicEndgameFlags113c(flagsWord: number): void {
+    this.classicEndgameTitleBits = flagsWord & 0xffff
+  }
   /** `DWORD [0x6fbcc3ac]`: Baal quest completion flag (`S2C 0x5D` `flags&2, q=36`, `0x6face2cd`). */
   baalQuestCompletedFlag = false
-  /** `DWORD [0x6fbcc2e8]`: endgame countdown deadline (`Fog.#10055() + max(1, s16)`) set once by `0x6fb021a0` (`S2C 0x5D` `flags&0x20, q=23, extra=5`). */
+  /** `DWORD [0x6fbcc2e8]`: endgame countdown deadline (`Fog.#10055() + dur`) set once by `0x6fb021a0` or unconditionally (`+0x5A`) by `0x6fb02420`. */
   endgameCountdownDeadlineSec = 0
-  /** Duration in seconds recorded when `endgameCountdownDeadlineSec` was armed by `0x6fb021a0`. */
+  /** Duration in seconds recorded when `endgameCountdownDeadlineSec` was armed by `0x6fb021a0` / `0x6fb02420`. */
   endgameCountdownSec = 0
+  /** `DWORD [0x6fba2134]`: Diablo `dwUnitId` recorded by `0x6fb02600` on MonUMod-22 `mode == 0` death (`-1` when unset/null; read by `0x6fb02d90`). */
+  diabloDeathUnitId = -1
   /** Monster classes requested for preloading via `0x6fb1a0c0` (e.g. `0xD3` Duriel on `S2C 0x5D` `flags&1, q=13`). */
   readonly preloadedMonsterClasses = new Set<number>()
   /** `0x6FBD24C0`: last-seen sub-state byte per quest descriptor row (`0..40`). */
@@ -649,6 +761,8 @@ export class QuestLogState {
       readonly openUiIds?: Iterable<number> | undefined
       /** Optional policy resolver `desc[openUi][0x11]` (`+0x44`); defaults to verified `0x6fb8d538[i]+0x44`. */
       readonly uiConflictPolicy?: ((openUiId: number) => number) | undefined
+      /** `BYTE [0x6FBD23F3]` (`bSpeaking`): suppresses selected-quest switch while replay speech is active (`0x6FACE523`). */
+      readonly bSpeaking?: boolean | undefined
     },
   ): Quest5DSideEffects {
     const q = questId & 0xff
@@ -791,11 +905,7 @@ export class QuestLogState {
           // 0x6face407..0x6face42b -> 0x6fb021a0(max(1, s16)): arm endgame countdown timer once while [0x6fbcc2e8]==0.
           const dur = s16 < 1 ? 1 : s16
           startEndgameCountdownSec = dur
-          if (this.endgameCountdownDeadlineSec === 0) {
-            const baseSec = Math.max(1, Math.floor(context.nowSec ?? 1))
-            this.endgameCountdownSec = dur
-            this.endgameCountdownDeadlineSec = baseSec + dur
-          }
+          this.armEndgameCountdownOnce113c(dur, Math.max(1, Math.floor(context.nowSec ?? 1)))
           return result()
         }
         // When s16 === 5 and q !== 0x17, fall through to common path (pops the Quest Alert button).
@@ -809,7 +919,9 @@ export class QuestLogState {
       if (row < 0) return result()
       this.statusBytes[row] = state
       const desc = QUEST_LOG_DESCRIPTORS[row]!
-      if (desc.act === this.actTab) {
+      const isSpeaking = context.bSpeaking ?? this.speaking
+      // D2Client.dll 0x6FACE523: mov cl, BYTE PTR ds:0x6fbd23f3; skip selection update while speech plays.
+      if (desc.act === this.actTab && !isSpeaking) {
         this.pushSelectRequest(desc.act, desc.local)
       }
       return result()
@@ -891,7 +1003,7 @@ export class QuestLogState {
       this.den = (words[1] ?? 0) & 0xffff
       this.tombOffset = (words[2] ?? 0) & 0xffff
       this.barbs = (words[3] ?? 0) & 0xffff
-      return { openMercIconUi: false, sendLeaveGame0x69: false }
+      return { openMercIconUi: false, popupHirelingTip: false, sendLeaveGame0x69: false }
     }
     if (type === 2) {
       this.lastHiredMercNameId = (words[1] ?? 0) & 0xffff
@@ -903,17 +1015,18 @@ export class QuestLogState {
       if (openMercIconUi) {
         this.mercIconOpen = true
       }
-      if (!context?.popupHirelingDisabled) {
+      const popupHirelingTip = !context?.popupHirelingDisabled
+      if (popupHirelingTip) {
         this.popupHirelingTip = true
       }
-      return { openMercIconUi, sendLeaveGame0x69: false }
+      return { openMercIconUi, popupHirelingTip, sendLeaveGame0x69: false }
     }
     if (type === 3) {
       if (context?.hasInteractingNpc) {
         this.npcQuestSpecialFlag = 1
         this.npcQuestSpecialType = 3
       }
-      return { openMercIconUi: false, sendLeaveGame0x69: false }
+      return { openMercIconUi: false, popupHirelingTip: false, sendLeaveGame0x69: false }
     }
     if (type === 4) {
       const w1 = (words[1] ?? 0) & 0xffff
@@ -925,21 +1038,21 @@ export class QuestLogState {
       this.cairnStoneWords = [w1, w2, w3, w4, w5, w6]
       this.cairnStoneOrder = [w1, w2, w3, w4, w5]
       this.cairnScrollState = 0
-      return { openMercIconUi: false, sendLeaveGame0x69: false }
+      return { openMercIconUi: false, popupHirelingTip: false, sendLeaveGame0x69: false }
     }
     if (type === 23) {
       this.gameLoopActiveFlag = 0
       this.gameExitFlag404 = true
       this.diabloQuestEventFlag = true
-      return { openMercIconUi: false, sendLeaveGame0x69: true }
+      return { openMercIconUi: false, popupHirelingTip: false, sendLeaveGame0x69: true }
     }
     if (type === 36) {
       this.baalThroneMonsterPending = true
       this.baalThroneMonsterArg = (words[1] ?? 0) & 0xffff
-      return { openMercIconUi: false, sendLeaveGame0x69: false }
+      return { openMercIconUi: false, popupHirelingTip: false, sendLeaveGame0x69: false }
     }
     // Includes type === 6 (0x6faf65f0 checks wType == 3) and type === 13 (0x6fb2acc0 checks wType == 4).
-    return { openMercIconUi: false, sendLeaveGame0x69: false }
+    return { openMercIconUi: false, popupHirelingTip: false, sendLeaveGame0x69: false }
   }
 
   /**
@@ -1170,6 +1283,111 @@ export class QuestLogState {
     }
   }
 
+  /**
+   * `D2Client.dll` `0x6FACE070`: consumes `baalThroneMonsterPending` (`[0x6FBD339F] != 0`), advances
+   * the local player's 64-bit LCG seed (`lo * 0x6AC690C5 + hi`), computes `count = (nextLo % 3) + 2`
+   * (`2..4`), allocates client-side GUIDs via `[0x6FB8E834]` (wrapping `0xFFFFFFFF -> 0`), and returns
+   * the exact client-only `UNIT_MONSTER` `classId = 0x95` (`149`, chicken) spawn descriptors at
+   * `(x + (i & 1), y + (i & 1))`.
+   */
+  consumeBaalThroneMonsterSpawn113c(
+    seed: { lo: number; hi: number },
+    x: number,
+    y: number,
+  ): {
+    readonly classId: 149
+    readonly spawns: readonly { readonly guid: number; readonly worldUnitId: number; readonly x: number; readonly y: number }[]
+  } | null {
+    if (!this.baalThroneMonsterPending) return null
+    const prod = BigInt(seed.lo >>> 0) * 0x6ac690c5n + BigInt(seed.hi >>> 0)
+    const nextLo = Number(prod & 0xffffffffn) >>> 0
+    const nextHi = Number((prod >> 32n) & 0xffffffffn) >>> 0
+    seed.lo = nextLo
+    seed.hi = nextHi
+    const count = (nextLo % 3) + 2
+    const baseX = Math.trunc(x)
+    const baseY = Math.trunc(y)
+    const spawns: { readonly guid: number; readonly worldUnitId: number; readonly x: number; readonly y: number }[] = []
+    let lastGuid = 0
+    let lastWorldUnitId = 0
+    for (let i = 0; i < count; i += 1) {
+      let nextGuid = (this.clientMonsterGuidSeq + 1) >>> 0
+      if (nextGuid === 0xffffffff) nextGuid = 0
+      this.clientMonsterGuidSeq = nextGuid
+      lastGuid = nextGuid
+      const worldUnitId = (BAAL_THRONE_CLIENT_MONSTER_UNIT_ID_BASE_113C + (nextGuid & 0xffff)) >>> 0
+      lastWorldUnitId = worldUnitId
+      const delta = i & 1
+      spawns.push({ guid: nextGuid, worldUnitId, x: baseX + delta, y: baseY + delta })
+    }
+    this.baalThroneLastMonsterGuid = lastGuid
+    this.baalThroneLastMonsterWorldUnitId = lastWorldUnitId
+    this.baalThroneMonsterSpawned = true
+    return { classId: 149, spawns }
+  }
+
+  /**
+   * `D2Client.dll 0x6FB021A0`: arms `DWORD [0x6FBCC2E8]` once when `durationSec > 0` and the deadline is currently `0`.
+   */
+  armEndgameCountdownOnce113c(durationSec: number, nowSec: number): boolean {
+    if (!Number.isFinite(durationSec) || !Number.isFinite(nowSec) || durationSec <= 0) return false
+    const dur = Math.trunc(durationSec) | 0
+    if (dur <= 0 || this.endgameCountdownDeadlineSec !== 0) return false
+    const baseSec = Math.max(0, Math.floor(nowSec))
+    this.endgameCountdownSec = dur
+    this.endgameCountdownDeadlineSec = baseSec + dur
+    return true
+  }
+
+  /**
+   * `D2Client.dll 0x6FB02420` (SpecialQuestEvent 13, Diablo killed): unconditionally overwrites
+   * `DWORD [0x6FBCC2E8]` with `Fog.#10055() + durationSec` (`0x5A` = 90 s).
+   */
+  setEndgameCountdownUnconditional113c(
+    durationSec: number = ENDGAME_COUNTDOWN_DIABLO_KILL_SEC_113C,
+    nowSec: number = Math.floor(Date.now() / 1000),
+  ): void {
+    const dur = Math.trunc(durationSec) | 0
+    const baseSec = Math.max(0, Math.floor(nowSec))
+    this.endgameCountdownSec = dur
+    this.endgameCountdownDeadlineSec = baseSec + dur
+  }
+
+  /**
+   * `D2Client.dll 0x6FB02600`: stores Diablo's `dwUnitId` into `DWORD [0x6FBA2134]` (`-1` when null/unset)
+   * so `0x6FB02D90` can defer the countdown banner while Diablo is dying (`mode != 0x0C`) and `deadline - 70 > now`.
+   */
+  recordDiabloDeathUnitId113c(unitId: number | null | undefined): void {
+    this.diabloDeathUnitId = unitId === null || unitId === undefined ? -1 : (unitId | 0)
+  }
+
+  /**
+   * Returns visible remaining seconds for the `0x6FB021A0` / `0x6FB02420` endgame countdown (`0` when inactive,
+   * expired, or deferred while Diablo is still dying and `deadline - 70 > now`, per `0x6FB02D90`).
+   */
+  getEndgameCountdownRemainingSec113c(nowSec: number, diabloStillDying = false): number {
+    return computeVisibleEndgameCountdownSec113c(
+      this.endgameCountdownDeadlineSec,
+      nowSec,
+      this.diabloDeathUnitId,
+      diabloStillDying,
+    )
+  }
+
+  /**
+   * Drain newly queued monster class preloads from `preloadedMonsterClasses` (e.g. Duriel `0xD3`).
+   */
+  drainPendingPreloadMonsterClasses113c(): number[] {
+    const out: number[] = []
+    for (const cls of this.preloadedMonsterClasses) {
+      if (!this.consumedPreloadedMonsterClasses.has(cls)) {
+        this.consumedPreloadedMonsterClasses.add(cls)
+        out.push(cls)
+      }
+    }
+    return out
+  }
+
   reset(): void {
     this.statusBytes.fill(0)
     this.alertState = 0
@@ -1186,6 +1404,11 @@ export class QuestLogState {
     this.cairnScrollState = 0
     this.baalThroneMonsterPending = false
     this.baalThroneMonsterArg = 0
+    this.baalThroneMonsterSpawned = false
+    this.baalThroneLastMonsterGuid = 0
+    this.baalThroneLastMonsterWorldUnitId = 0
+    this.clientMonsterGuidSeq = 1
+    this.consumedPreloadedMonsterClasses.clear()
     this.popupHirelingTip = false
     this.mercIconOpen = false
     this.lastHiredMercNameId = null
@@ -1203,6 +1426,7 @@ export class QuestLogState {
     this.baalQuestCompletedFlag = false
     this.endgameCountdownDeadlineSec = 0
     this.endgameCountdownSec = 0
+    this.diabloDeathUnitId = -1
     this.preloadedMonsterClasses.clear()
     this.lastSeenSubStates.fill(0)
     this.animFrames.fill(0)
@@ -1219,6 +1443,8 @@ export class QuestLogState {
 export interface Quest50SideEffects {
   /** `type === 2` (`0x6faf5e78 -> SetUIState(0x23, 0, 0)`): open expansion merc portrait icon UI `0x23`. */
   readonly openMercIconUi: boolean
+  /** `type === 2` (`0x6faf5ea1` `[0x6fbcc29c]=1`): trigger first-time hireling tutorial popup when `PopupHireling == 0`. */
+  readonly popupHirelingTip: boolean
   /** `type === 23` (`0x6fb12eae -> 0x6fac4660`): emit 1-byte `C2S 0x69` (`LeaveGame`). */
   readonly sendLeaveGame0x69: boolean
 }

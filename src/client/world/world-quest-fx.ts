@@ -57,21 +57,31 @@ import {
   DURANCE_STAIRS_OBJECT_CLASS,
   MONUMOD_QUESTCOMPLETE,
   ORB_MIST_MISSILE_ROWS,
+  ORB_MIST_SONG_DURATION_TICKS,
+  ORB_MIST_SONG_SOUND,
   TOWER_CHEST_OBJECT_CLASS,
   TOWER_MIST_MISSILE_ROWS,
   orbMistTarget,
 } from './quest-fx-compelling-orb-113c.ts'
 import { QUEST_FX_MISSILES_113C } from './quest-fx-data-113c.ts'
 import {
+  DURIEL_MONSTER_CLASS,
   HORADRIC_MISSILE_ROWS,
   HORADRIC_ORIFICE_OBJECT_CLASS,
   HORADRIC_ORIFICE_OVERLAY,
+  HORADRIC_QUEST_MUSIC_DURATION_TICKS,
+  HORADRIC_QUEST_MUSIC_SOUND,
   TRAJ_FIXED_SHIFT,
   lightningTraj3d,
   staffTraj3d,
   type HoradricStaffSpawn,
 } from './quest-fx-horadric-113c.ts'
 import type { ClientWorldInternal } from './world-skill-state-tables.ts'
+
+/** MonStats.txt 243 `diablo`: preloaded by `0x6FB0343E..0x6FB03445` (`0x6FB1A0C0(0xF3, 1)`) on SpecialQuestEvent 12. */
+export const DIABLO_MONSTER_CLASS_113C = 0xf3
+/** `D2Client.dll 0x6FB03654`: `D2Common.#10482` mask `0x05` (`COLLIDE_WALL | COLLIDE_MISSILE_BARRIER`) for Den of Evil sunbeams. */
+export const DEN_OF_EVIL_LIGHT_COLLISION_MASK_113C = 0x05
 
 export function triggerMonsterGetHitFxImpl(this: ClientWorldInternal, unit: ClientUnit): void {
   if (unit.unitType !== 'monster' || unit.dead) return
@@ -493,6 +503,21 @@ export function dispatchMonUniqueQuestComplete0x6FAD0FB0(
     spawner.vy = 0
     spawner.cltCountdownY = 0
   } else {
+    // D2Client.dll 0x6FB02600..0x6FB02615: Diablo MonUMod-22 mode-0 death handler stores Diablo's dwUnitId
+    // into DWORD [0x6FBA2134] so 0x6FB02D90 defers the countdown banner while mode != 0x0C and deadline - 70 > now.
+    if (bossSpec.bossKey === 'diablo') {
+      world._questLog?.recordDiabloDeathUnitId113c(unit.id)
+    }
+    // D2Client.dll 0x6FB03075..0x6FB03089: Izual death triggers StartSongOverride(ebx=0, 0x1253=4691, 0, 0xfa=250, 0, 0, 0)
+    // before spawning client missile 0x17b ('izual control').
+    if (bossSpec.bossKey === 'izual') {
+      world.pushSoundRequest({
+        stingerSoundId: 4691,
+        stingerDelayTicks: 0,
+        stingerDurationTicks: 250,
+        resumeBlock: false,
+      })
+    }
     const ctrl =
       bossSpec.controllerMissile === null
         ? null
@@ -803,42 +828,59 @@ export function dispatchMonUniqueEvent113c(
 
 /**
  * 1.13c `D2Client.dll` `0x6FB3AD30` (called by `UpdateScreenShake` `0x6FB3AFD0`, Issue #1721, #2023):
- * Computes `vol = clamp(trunc(amp * 255 / 20), 0, 255)`, plays/updates looping sound `0x1C4` (`452` `andariel_quake_loop`)
- * while `vol > 0`, and stops it when `vol === 0`.
+ * Computes `targetVol = clamp(trunc(amp * 255 / 20), 0, 255)`.
+ * When starting `0x1C4` (`452` `andariel_quake_loop`), initializes its volume to `0` (`0x6FB3AD84`)
+ * and slews `[rec+0x1C]` toward `targetVol` by `±6` per frame (`0x6FB3ADC2`/`0x6FB3ADCB`), calling
+ * `StopSound` (`0x6FB38BF0`) only once the slewed volume reaches `0` (unless `immediateStop` is set
+ * for area change / session reset).
  */
-export function updateScreenShakeSound113c(this: ClientWorldInternal, amp: number): void {
-  const vol = Math.max(0, Math.min(255, Math.trunc((amp * 255) / 20)))
-  if (vol > 0) {
-    const unitId = this._screenShakeSoundUnitId || this.selfId || 1
-    this._screenShakeSoundUnitId = unitId
-    const unit = { unitType: 'player' as const, id: unitId, isLocalPlayer: true }
-    if (!this._screenShakeSoundActive) {
-      this._screenShakeSoundActive = true
-      this._screenShakeSoundVol = vol
+export function updateScreenShakeSound113c(
+  this: ClientWorldInternal,
+  amp: number,
+  immediateStop = false,
+): void {
+  const safeAmp = Number.isFinite(amp) ? amp : 0
+  const targetVol = Math.max(0, Math.min(255, Math.trunc((safeAmp * 255) / 20)))
+  if (immediateStop && targetVol === 0) {
+    if (this._screenShakeSoundActive) {
+      const unitId = this._screenShakeSoundUnitId || this.selfId || 1
+      const unit = { unitType: 'player' as const, id: unitId, isLocalPlayer: true }
+      this._screenShakeSoundActive = false
+      this._screenShakeSoundVol = 0
+      this._screenShakeSoundUnitId = 0
       this.pushSoundRequest({
-        kind: 'unit-loop-start',
+        kind: 'unit-sound-stop',
         soundId: 0x1c4,
         unitId,
         unit,
         local: true,
-        volume: vol,
-        volumeOverride: vol,
-      })
-    } else if (this._screenShakeSoundVol !== vol) {
-      this._screenShakeSoundVol = vol
-      this.pushSoundRequest({
-        kind: 'unit-loop-start',
-        soundId: 0x1c4,
-        unitId,
-        unit,
-        local: true,
-        volume: vol,
-        volumeOverride: vol,
       })
     }
-  } else if (this._screenShakeSoundActive) {
+    return
+  }
+
+  let startedNow = false
+  if (!this._screenShakeSoundActive) {
+    if (targetVol <= 0) return
     const unitId = this._screenShakeSoundUnitId || this.selfId || 1
-    const unit = { unitType: 'player' as const, id: unitId, isLocalPlayer: true }
+    this._screenShakeSoundUnitId = unitId
+    this._screenShakeSoundActive = true
+    // 0x6fb3ad84..0x6fb3ad86: start 0x1c4 at initial volume 0, then slew +6 toward targetVol on the same frame.
+    this._screenShakeSoundVol = 0
+    startedNow = true
+  }
+
+  const curVol = this._screenShakeSoundVol ?? 0
+  let nextVol = curVol
+  if (targetVol > curVol) {
+    nextVol = Math.min(targetVol, curVol + 6)
+  } else if (targetVol < curVol) {
+    nextVol = Math.max(targetVol, curVol - 6)
+  }
+
+  const unitId = this._screenShakeSoundUnitId || this.selfId || 1
+  const unit = { unitType: 'player' as const, id: unitId, isLocalPlayer: true }
+  if (nextVol === 0) {
     this._screenShakeSoundActive = false
     this._screenShakeSoundVol = 0
     this._screenShakeSoundUnitId = 0
@@ -849,15 +891,29 @@ export function updateScreenShakeSound113c(this: ClientWorldInternal, amp: numbe
       unit,
       local: true,
     })
+    return
+  }
+
+  if (startedNow || nextVol !== curVol) {
+    this._screenShakeSoundVol = nextVol
+    this.pushSoundRequest({
+      kind: 'unit-loop-start',
+      soundId: 0x1c4,
+      unitId,
+      unit,
+      local: true,
+      volume: nextVol,
+      volumeOverride: nextVol,
+    })
   }
 }
 
 /**
  * 1.13c `D2Client.dll` `0x6FB39EB0` (`ClearScreenShake`): zeroes the active screen shake state and stops
- * any active `0x1C4` (`452` `andariel_quake_loop`) loop sound.
+ * any active `0x1C4` (`452` `andariel_quake_loop`) loop sound immediately (area change / reset).
  */
 export function clearScreenShakeImpl(this: ClientWorldInternal): void {
-  updateScreenShakeSound113c.call(this, 0)
+  updateScreenShakeSound113c.call(this, 0, true)
   this._screenShake = {
     active: false,
     startMs: 0,
@@ -889,12 +945,28 @@ export function startScreenShakeImpl(this: ClientWorldInternal, sustainMs: numbe
 
 export function updateScreenShakeImpl(this: ClientWorldInternal): void {
   const sh = this._screenShake
-  if (!sh.active) return
+  if (!sh.active) {
+    // D2Client.dll 0x6FB3B003 -> 0x6FB3AD30(0): called unconditionally every inactive/expired frame
+    // to drive the -6/frame decay of 0x1C4 until volume hits 0 (no-op when no shake loop is active).
+    updateScreenShakeSound113c.call(this, 0, false)
+    return
+  }
   const dt = this._simTimeMs - sh.startMs
   const totalMs = sh.rampUpMs + sh.sustainMs + sh.rampDownMs
-  // 1.13c UpdateScreenShake (0x6FB3AFD0 -> 0x6FB3AFFF..0x6FB3B005): cmp ecx, eax; jbe -> ends when dt > totalMs (#1721).
+  // 1.13c UpdateScreenShake (0x6FB3AFD0 -> 0x6FB3AFFF..0x6FB3B018): cmp ecx, eax; jbe -> ends when dt > totalMs,
+  // zeroing visual shake and stepping quake loop sound toward 0 by -6/frame via 0x6FB3AD30(0).
   if (dt < 0 || dt > totalMs) {
-    clearScreenShakeImpl.call(this)
+    this._screenShake = {
+      active: false,
+      startMs: 0,
+      rampUpMs: 0,
+      sustainMs: 0,
+      rampDownMs: 0,
+      amplitude: 0,
+      offsetX: 0,
+      offsetY: 0,
+    }
+    updateScreenShakeSound113c.call(this, 0, false)
     return
   }
   let amp = 0
@@ -916,11 +988,8 @@ export function updateScreenShakeImpl(this: ClientWorldInternal): void {
   } else {
     this._screenShake = { ...sh, offsetX: 0, offsetY: 0 }
   }
-  const soundAmp =
-    this._screenShakeSoundActive && sh.amplitude > 0 && dt >= 0 && dt < sh.rampUpMs && amp === 0
-      ? 1
-      : amp
-  updateScreenShakeSound113c.call(this, soundAmp)
+  // D2Client.dll 0x6FB3B0A7..0x6FB3B0AE: passes raw amp (ebx, including 0 during ramp-up) to 0x6FB3AD30.
+  updateScreenShakeSound113c.call(this, amp)
 }
 
 export function spawnDenOfEvilLightsInRoomImpl(
@@ -932,15 +1001,21 @@ export function spawnDenOfEvilLightsInRoomImpl(
 ): ClientUnit[] {
   if (roomSubW <= 0 || roomSubH <= 0) return []
   const row287 = QUEST_FX_MISSILES_113C[287]!
+  // D2Client.dll 0x6FB035C8..0x6FB03647: draws dx, dy from gpPlayer's LCG seed ([gpPlayer+0x20/+0x24],
+  // multiplier 0x6AC690C5) twice per attempt; falls back to _questFxSeed when no local player unit exists.
+  const selfPlayer = this.selfId !== 0 ? this.getUnit('player', this.selfId) : undefined
+  const rngSeed = selfPlayer?.seed ?? this._questFxSeed
   const spawned: ClientUnit[] = []
   let attempts = 0
   while (spawned.length < 3 && attempts < 25) {
     attempts += 1
-    const dx = d2Rand(this._questFxSeed, roomSubW)
-    const dy = d2Rand(this._questFxSeed, roomSubH)
+    const dx = d2Rand(rngSeed, roomSubW)
+    const dy = d2Rand(rngSeed, roomSubH)
     const x = roomSubX + dx
     const y = roomSubY + dy
-    if (this.isSubTileBlocked(x, y)) continue
+    // D2Client.dll 0x6FB03654..0x6FB03668 -> D2Common.#10482(room, x, y, 0x05): reject both wall (0x01)
+    // and missile-blocking (0x04) tiles (e.g. pillars/low walls).
+    if (this.checkCollisionMask0x6FD9C9D0(x, y, DEN_OF_EVIL_LIGHT_COLLISION_MASK_113C)) continue
     const missileSeed: D2Seed = {
       lo: d2Rand(this._questFxSeed, 0x7fffffff),
       hi: LIGHT_SEED_HI,
@@ -994,6 +1069,8 @@ export function spawnDiabloAppearsControllerImpl(this: ClientWorldInternal, x: n
   })
   ctrl.vx = 0
   ctrl.vy = 0
+  // D2Client.dll 0x6FB0343E..0x6FB03445: preload Diablo (MonStats 0xF3 = 243) art via 0x6FB1A0C0(0xF3, 1).
+  this.requestMonsterPreload?.(DIABLO_MONSTER_CLASS_113C)
   return ctrl
 }
 
@@ -1020,6 +1097,16 @@ export function spawnCompellingOrbMistImpl(this: ClientWorldInternal, orb: Clien
       }
     }
   }
+  // D2Client.dll 0x6FB030EB..0x6FB03103: Compelling Orb calls StartSongOverride(ebx=0, 0x124f=4687, 0, 0x15e=350, 0, 0, 0)
+  // ONLY when Durance stairs object 0x182 (`stairs`) is non-null, before spawning missile 0x170 (`orbmist`).
+  if (stairs !== null) {
+    this.pushSoundRequest({
+      stingerSoundId: ORB_MIST_SONG_SOUND,
+      stingerDelayTicks: 0,
+      stingerDurationTicks: ORB_MIST_SONG_DURATION_TICKS,
+      resumeBlock: false,
+    })
+  }
   const target = orbMistTarget({ x, y }, stairs === null ? null : { x: Math.floor(stairs.x), y: Math.floor(stairs.y) })
   const row = ORB_MIST_MISSILE_ROWS.mist
   const mist = this.spawnMissileByKey(row.name, x, y, target.x, target.y, {
@@ -1031,7 +1118,10 @@ export function spawnCompellingOrbMistImpl(this: ClientWorldInternal, orb: Clien
     // UNVERIFIED: the initial unit seed of a client missile (unit+0x20) is not ported; the RAND steps are.
     missileSeed: { lo: d2Rand(this._questFxSeed, 0x7fffffff), hi: LIGHT_SEED_HI },
   })
-  this.pushSoundRequest({ stingerSoundId: 4687 })
+  // D2Client.dll 0x6FB03200..0x6FB0320D: D2Common.#10637(mist, stairs.dwUnitId) writes pMissileData+0x28 (TargetX).
+  if (stairs !== null && !mist.aborted && typeof stairs.id === 'number') {
+    mist.cltCountdown = stairs.id
+  }
   return mist
 }
 
@@ -1040,6 +1130,13 @@ export function spawnHoradricStaffAtOrificeImpl(this: ClientWorldInternal, orifi
     throw new Error(`spawnHoradricStaffAtOrifice: unit ${orifice.key} is not objects.txt 152 orifice`)
   }
   const row = HORADRIC_MISSILE_ROWS.staff
+  // D2Client.dll 0x6FB03487..0x6FB0349E: StartSongOverride(ebx=1, 0x1252=4690, 0, 0x2d5=725, 0, 0, 0) before spawning missile 0x152.
+  this.pushSoundRequest({
+    stingerSoundId: HORADRIC_QUEST_MUSIC_SOUND,
+    stingerDelayTicks: 0,
+    stingerDurationTicks: HORADRIC_QUEST_MUSIC_DURATION_TICKS,
+    resumeBlock: true,
+  })
   const x = Math.floor(orifice.x)
   const y = Math.floor(orifice.y)
   const staff = this.spawnMissileByKey(row.name, x, y, x, y, {
@@ -1058,7 +1155,8 @@ export function spawnHoradricStaffAtOrificeImpl(this: ClientWorldInternal, orifi
   if (this.attachServerOverlay(orifice, HORADRIC_ORIFICE_OVERLAY) === undefined) {
     throw new Error('spawnHoradricStaffAtOrifice: Overlay.txt 181 light_jet was not created')
   }
-  this.pushSoundRequest({ stingerSoundId: 4690 })
+  // D2Client.dll 0x6FB03531..0x6FB03538: preload Duriel (MonStats 0xD3 = 211) art via 0x6FB1A0C0(0xD3, 1).
+  this.requestMonsterPreload?.(DURIEL_MONSTER_CLASS)
   return staff
 }
 
@@ -1108,6 +1206,8 @@ export function spawnHoradricStaffChildImpl(this: ClientWorldInternal, spawn: Ho
 
 export function spawnCairnSkyBoltImpl(this: ClientWorldInternal, x: number, y: number, parent: ClientUnit): ClientUnit {
   const row384 = QUEST_FX_MISSILES_113C[384]!
+  // 1.13c 0x6FB628E0 (cairn stones bolt init): flags = 0x2003 (random direction),
+  // traj z = CltParam1 << 11, vz = -(CltParam2 << 11), Range/remaining = trunc(CltParam1 / CltParam2).
   const descentTicks = Math.max(1, Math.trunc(row384.cltParam1 / Math.max(1, row384.cltParam2)))
   const bolt = this.spawnMissileByKey('cairn stones bolt', x, y, x, y, {
     classId: row384.id,
@@ -1117,10 +1217,19 @@ export function spawnCairnSkyBoltImpl(this: ClientWorldInternal, x: number, y: n
     altitude: row384.cltParam1,
     verticalDescentPerTick: row384.cltParam2,
     loopAnim: true,
+    randomDirection: true,
     expandSubMissiles: false,
   })
   bolt.vx = 0
   bolt.vy = 0
+  bolt.traj3d = {
+    z: row384.cltParam1 << 11,
+    vz: -(row384.cltParam2 << 11),
+    az: 0,
+    targetZ: 0,
+    rising: false,
+    stopped: false,
+  }
   return bolt
 }
 
@@ -1132,7 +1241,13 @@ export function spawnHellforgeShowAtForgeImpl(this: ClientWorldInternal, forge: 
   if (forge.unitType !== 'object' || forge.classId !== HELLFORGE_OBJECT_CLASS) {
     throw new Error(`spawnHellforgeShowAtForge: unit ${forge.key} is not objects.txt 376 Hellforge`)
   }
-  this.pushSoundRequest({ stingerSoundId: HELLFORGE_SONG_SOUND })
+  // D2Client.dll 0x6FB0324F..0x6FB03263: StartSongOverride(ebx=0, 0x1251=4689, 0, 0x15e=350, 0, 0, 0).
+  this.pushSoundRequest({
+    stingerSoundId: HELLFORGE_SONG_SOUND,
+    stingerDelayTicks: 0,
+    stingerDurationTicks: 350,
+    resumeBlock: false,
+  })
   this.pushSoundRequest({ soundId: HELLFORGE_SMASH_SOUND, unit: { unitType: forge.unitType, id: forge.id, x: forge.x, y: forge.y } })
   const x = Math.floor(forge.x)
   const y = Math.floor(forge.y)

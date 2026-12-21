@@ -16,8 +16,30 @@ function finisherWithCharges(charges: number) {
   selfUnit.classId = 6
   selfUnit.x = 50
   selfUnit.y = 50
+  // 1.13c CltPrgFunc2[36] (0x6FAF07C0) strictly requires a living explicit target unit via 0x6FB55F70.
+  const targetMon = (cw as any).ensureUnit('monster', 201)
+  targetMon.classId = 1
+  targetMon.x = 60
+  targetMon.y = 52
+  targetMon.mode = 1
+  targetMon.lifePct = 128
+  ;(cw as any)._monsters.set(201, targetMon)
+  selfUnit.targetUnit = { unitType: 'monster', id: 201 }
   for (let i = 0; i < charges; i++) (cw as any).applySkillCastToUnit(selfUnit, 269, 60, 52, 1)
+  // 1.13c D2Client.dll 0x6FB5EFB0 -> 0x6FB52950: progressive releases fire strictly on server S2C 0xA3
+  // (never speculatively at finisher cast start 0x6FB51CF0).
   ;(cw as any).applySkillCastToUnit(selfUnit, 0, 60, 52, 1)
+  expect(cw.getUnitsByType('missile').filter(m => m.missileKey === 'clawsofthundernova')).toHaveLength(0)
+  cw.apply({
+    type: 'UnitSkillEvent',
+    flag: charges,
+    skill: 269,
+    level: 1,
+    caster: { rawUnitType: 0, id: 1 },
+    target: { rawUnitType: 1, id: 201 },
+    x: 60,
+    y: 52,
+  })
   return cw.getUnitsByType('missile').filter(m => m.missileKey === 'clawsofthundernova')
 }
 

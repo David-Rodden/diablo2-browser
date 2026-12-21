@@ -33,7 +33,9 @@ describe('stsuccessonly (#1607)', () => {
     ;(world as any).applySkillCastToUnit(me, 74, 104, 100, 1, true, 1000)
     const st = getSkillSoundEntry113c(74)!.stsound
     expect(world.drainWorldSoundRequests().some(r => r.soundId === st)).toBe(false)
-    expect(me.castState?.cltStFailed).toBe(true)
+    // 1.13c SKILLS_ClientStart (0x6FB52037..0x6FB52071): failing CltStFunc clears castState and reverts mode to NU.
+    expect(me.castState).toBeUndefined()
+    expect(me.mode).toBe(1)
   })
 
   it('Corpse Explosion on a corpse target plays the start sound', () => {

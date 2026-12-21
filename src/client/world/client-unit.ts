@@ -6,7 +6,12 @@
  */
 
 import { SEED_InitSeed, type D2SeedStrc } from '../../common/rng/d2-rng.ts'
-import type { Traj3dZ } from './quest-fx-horadric-113c.ts'
+import {
+  getTraj3dScreenX113c,
+  getTraj3dScreenY113c,
+  getTraj3dScreenZ113c,
+  type Traj3dZ,
+} from './quest-fx-horadric-113c.ts'
 import {
   TURN_STEP_TABLE_113C,
   advanceUnitTurnByDtMs,
@@ -22,6 +27,9 @@ import {
   getMonsterCofHitBox113c,
   getPlayerCofHitBox113c,
 } from '../../common/units/cof-boxes-113c.ts'
+import { resolveEffectiveUnitGfx113c } from '../../common/units/unit-transform-mode-113c.ts'
+import { resolveSkillSequenceFrame } from '../../common/skills/skill-anim-modes.ts'
+import { resolveMonsterSequenceFrame113c } from '../../common/path/monster-anim-metrics-113c.ts'
 import { resolveMonsterUModIds } from '../../common/units/monster-death-fx.ts'
 import {
   getLocalizedNpcName,
@@ -50,12 +58,27 @@ import {
   type NoGfxHitBox113c,
 } from '../input/generated/input-tables-113c.ts'
 import type { ObjectAnim113c, ObjectLight113c } from './object-light.ts'
+import { isMonsterSubmergedMode113c } from '../../common/units/monai-113c.ts'
 import { StatList } from './stat-list.ts'
 import { UnitStateSet } from './states.ts'
 
 const NO_GFX_HIT_BOX_BY_CLASS_ID_113C: ReadonlyMap<number, NoGfxHitBox113c> = new Map(
   NO_GFX_HIT_BOXES_113C,
 )
+
+/**
+ * Registered client unit event node (`unit+0x90`, `D2Client.dll 0x6FB50840` / `0x6FAD1440`).
+ * Created by `RunStateSetFunc` (`0x6FB225B7..0x6FB22603`) when `States.txt` `wCltEvent >= 0`
+ * (e.g., row 20 `chillingarmor`: `eventType = 3 hitbymissile`, `eventFunc = 1` -> `0x6FB24210`).
+ */
+export interface ClientUnitEventNode {
+  readonly eventType: number
+  readonly eventFunc: number
+  readonly ownerType: number
+  readonly ownerId: number
+  readonly skillId: number
+  readonly skillLevel: number
+}
 
 export interface ClientUnitOverlay {
   readonly overlayId: number
@@ -93,6 +116,13 @@ export interface ClientUnitOverlay {
    * state's overlay1/2 loop is held back (LOOPEX/AURAEX hand-over), and StateEnd removes it (Issue #1063).
    */
   readonly castForStateId?: number | undefined
+  /**
+   * 1.13c D2Client overlay `dwType` (`[ov+0x00]`, `0x6FB196CB..0x6FB196DF` & `0x6FB1C1D7`):
+   * `3` = looping, `4` = `LOOPEX` (`bonearmor_cast` / state castoverlay -> follow-ups),
+   * `7` = delayed spawn (`bonearmor_null1`/`null2`), `9` = `AURAEX`.
+   * Only types `4` and `9` match follow-ups in `removeOverlayById0x6FB19660`.
+   */
+  readonly overlayType?: number | undefined
 }
 
 /** One overlay created when a chained overlay completes (see {@link ClientUnitOverlay.onExpire}). */
@@ -103,6 +133,8 @@ export interface ClientUnitOverlayChainStep {
   /** 1.13c overlay `type = 5` static hold on frame 0 (e.g., `ice_cage` #227 at `0x6FAFD9B9`). */
   readonly staticHold?: boolean | undefined
   readonly onExpire?: readonly ClientUnitOverlayChainStep[] | undefined
+  /** 1.13c D2Client overlay `dwType` for the spawned follow-up (`4` = `LOOPEX`, `9` = `AURAEX`). */
+  readonly overlayType?: number | undefined
 }
 
 /** Observable record of the most recent S2C `0x99`/`0x9A` triggered skill (`D2Client.dll 0x6fb79030`). */
@@ -192,6 +224,94 @@ export interface UnitCastState {
   chargeStepSpeed?: number | undefined
   chargeVelocity?: number | undefined
   chargeInPlaceAttack?: boolean | undefined
+  /** `D2Client.dll 0x6FB52E34`: cast light freed once `SKILLS_ClientDo` action frame runs. */
+  castLightFreed?: boolean | undefined
+  /** Set when `CltSt` (`stsuccessonly=1`) or `LineOfSight` failed so Do/sound/tail are suppressed. */
+  cltStFailed?: boolean | undefined
+  /** `pUnit->dwSeqFrame` (`+0x38`, 8.8 fixed point sequence cursor for `MonSeq` skills e.g. `#216 QueenDeath`). */
+  dwSeqFrame?: number | undefined
+  /** `pUnit->dwSeqSpeed` (`+0x3C`, 8.8 fixed point sequence speed; `0` halts progression per `0x6FD82460`). */
+  dwSeqSpeed?: number | undefined
+  /** `pUnit->dwFrame` (`+0x44`, 8.8 fixed point) for `0x6FB505F0` rollback, Dragon Talon, Charge SQ, Inferno, Blade Fury, DiabRun, QueenDeath. */
+  dwFrame?: number | undefined
+  /** `pUnit->dwFrameRemain` (`+0x48`, 8.8 fixed point). */
+  dwFrameRemain?: number | undefined
+  /** `pSkill->nParam1..4` (`D2Common.#10243/#10980`, `#10554/#10649`, `#10748/#10179`, `#11031`). */
+  skillParam1?: number | undefined
+  skillParam2?: number | undefined
+  skillParam3?: number | undefined
+  skillParam4?: number | undefined
+  /** Multi-swing rollback scheduler (`CltDo[21]` Zeal/Fend/Fury & `CltDo[4]` Dragon Talon). */
+  multiSwingNextTick?: number | undefined
+  multiSwingTicksPerHit?: number | undefined
+  multiSwingRollbackPct?: number | undefined
+  /** Charge (`#107` / `#352`) 2-phase SQ & 50-tick failsafe state (`0x6FADBF40` / `0x6FADB6E0`). */
+  chargeDashEndFrame?: number | undefined
+  chargeTotalFrames?: number | undefined
+  chargeFailsafeUntilTick?: number | undefined
+  chargeTargetType?: number | undefined
+  chargeTargetId?: number | undefined
+  chargeStopped?: boolean | undefined
+  /** Leap Attack (`#143` `0x6FB76D00`) 3-phase flags (`0x80` takeoff, `0x100` land, `0x02` force-stop). */
+  leapPhaseFlags?: number | undefined
+  /** DiabRun (`#198` `0x6FB06790`) active phase (`0` windup, `1` charge, `2` recovery). */
+  diabRunPhase?: number | undefined
+  /** QueenDeath (`#216` `0x6FB07860`) convulsion loop counter (`Param1 < 4`). */
+  queenDeathConvulsions?: number | undefined
+  /** Highest sequence frame index already scanned for `CltDo[16]` Jab (`0x6FAC4F40`) `event === 3` sounds. */
+  lastSeqEventFrame?: number | undefined
+}
+
+/**
+ * `D2Unit.dwFlags` (`+0xC4`) targetability bitmask toggled by `CltSt[32]` (`0x6FB07200`), `CltSt[33]` (`0x6FB06BB0`),
+ * `CltSt[37]` (`0x6FB069C0`), and `CltSt[38]` (`0x6FB069A0`):
+ * `0x02` (`UNITFLAG_TARGETABLE`) | `0x04` (`UNITFLAG_CANBEATTACKED`) | `0x08` (`UNITFLAG_ISVALIDTARGET`).
+ */
+export const UNITFLAG_TARGET_MASK_0x0E = 0x0e
+
+export type TargetableUnitLike113c = {
+  readonly unitType: UnitTypeName
+  readonly classId: number
+  readonly mode: number | undefined
+  readonly lastSkillId?: number | undefined
+  readonly castState?: { readonly skillId: number } | undefined
+  readonly unitTargetFlags?: number | undefined
+  readonly selectableCleared?: boolean | undefined
+}
+
+/**
+ * Resolves the effective `D2Unit.dwFlags` (`+0xC4`) `0x0E` targetability bits for `unit`.
+ * When an `NpcMotionUnit.dwFlags` word is supplied for a monster, it is authoritative once `unitTargetFlags`
+ * has been written (or when the monster is not in an implicit pre-cast submerged `MONMODE_SEQUENCE`).
+ */
+export function resolveUnitTargetFlags0x0E113c(
+  unit: TargetableUnitLike113c,
+  npcDwFlags?: number,
+): number {
+  const implicitSubmerged =
+    unit.unitTargetFlags === undefined &&
+    unit.unitType === 'monster' &&
+    isMonsterSubmergedMode113c(unit.classId, unit.mode, unit.castState?.skillId ?? unit.lastSkillId)
+  let bits: number
+  if (npcDwFlags !== undefined && unit.unitType === 'monster') {
+    bits = implicitSubmerged ? 0 : npcDwFlags & UNITFLAG_TARGET_MASK_0x0E
+  } else if (unit.unitTargetFlags !== undefined) {
+    bits = unit.unitTargetFlags & UNITFLAG_TARGET_MASK_0x0E
+  } else {
+    bits = implicitSubmerged ? 0 : UNITFLAG_TARGET_MASK_0x0E
+  }
+  if (unit.selectableCleared === true) {
+    bits &= ~0x02
+  }
+  return bits
+}
+
+/**
+ * Returns `true` when all `0x0E` targetability bits (`0x02 | 0x04 | 0x08`) are cleared on `unit`
+ * (either explicitly via `CltSt[33]` / `CltSt[37]` or implicitly via submerged `MONMODE_SEQUENCE` before a cast).
+ */
+export function isUnitTargetableCleared113c(unit: TargetableUnitLike113c, npcDwFlags?: number): boolean {
+  return resolveUnitTargetFlags0x0E113c(unit, npcDwFlags) === 0
 }
 
 export function makeUnitKey(unitType: UnitType, id: number): string {
@@ -285,6 +405,12 @@ export class ClientUnit {
   clientNoDraw?: boolean | undefined
   /** Set when quest callback 0x6fb553a0 -> 0x6facc920 / 0x6facc900 clears UNITFLAG_SELECTABLE (0x02) on server monster. */
   selectableCleared?: boolean | undefined
+  /**
+   * Explicit `D2Unit.dwFlags` (`+0xC4`) targetability bits `0x02 | 0x04 | 0x08` (`UNITFLAG_TARGET_MASK_0x0E`),
+   * kept separate from `ClientUnit.flags` (which holds `pMonsterData->fTypeFlag` on monsters).
+   * Written by `CltSt[32]`/`[33]`/`[37]`/`[38]`; `undefined` means default (not yet toggled).
+   */
+  unitTargetFlags?: number | undefined
   deathFxTriggered?: boolean | undefined
   diedAtMs?: number | undefined
   tempSummonExpireTick?: number | undefined
@@ -324,6 +450,38 @@ export class ClientUnit {
   petHostile?: boolean | undefined
   /** Active used-skill flags (`pSkill+0x0c`, `D2Common.#10397/#10137`; bit 1 set by `0xA5` Charge/WW when bit 0 is set). */
   usedSkillFlags?: number | undefined
+  /** Registered client unit-event nodes (`unit+0x90`, `D2Client.dll 0x6FB50840` / `0x6FAD1440`, e.g. state 20 `chillingarmor`). */
+  clientUnitEvents?: ClientUnitEventNode[] | undefined
+  /** Monster alignment stat (`UNITSTAT_alignment = 172`, `0x6FB22610 -> 0x6FB559E0`: `2` = friendly/good, `0` = evil). */
+  alignment?: number | undefined
+  /** Attached state flags (`[gfx+0x30]+0x00`, `0x6FB22970`/`0x6FB22930`: bit `0x10` = `STATE_ATTACHED`). */
+  attachedFlags?: number | undefined
+  /** Attached state offset triple (`[gfx+0x30]+0x04..+0x0C`, cleared by `0x6FB22930`). */
+  attachedOffset?: { x: number; y: number; z: number } | undefined
+  /** Remote unit skill levels populated by `StateSetFunc[3]` (`0x6FB22320`, state 13 `blaze` stats 350/351). */
+  remoteSkillLevels?: Map<number, number> | undefined
+  /** Base + overflow bonus split recorded by `StateSetFunc[3]` (`0x6FB22320` -> `0x6FAB17B0` cap + `D2Common.#11109`). */
+  remoteSkillLevelSplit?: Map<number, { base: number; bonus: number }> | undefined
+  /** Per-unit hard/base skill points (`D2Common.#10968` `bBonus=0`, used for `blvl` synergy evals). */
+  baseSkillLevels?: Map<number, number> | undefined
+  /** `STATE_INFERNO (12)` expiry tick (`CltSt[15]` 21/7 ticks, `CltSt[8]` 20/7 ticks, `CltSt[52]` `15 + wofBlvl` ticks). */
+  infernoStateUntilTick?: number | undefined
+  /** Persisted `nParam1` cooldown ticks for `#266 Blade Fury` (`CltSt[8]` resets to 0 on initial start; `CltDo[6]` uses 5). */
+  bladeFuryCooldownParam1?: number | undefined
+  /** Persisted `nParam1` tick counter for `CltDo[87]` Shiver Armor (`0x6FB24BE0`, `oldParam1 % 10 === 0`). */
+  shiverArmorParam1?: number | undefined
+  /** Persisted `cltcalc2` tick counter for `CltDo[89]` Vine Attack (`0x6FB750F0`). */
+  vineActiveTickCounter?: number | undefined
+  /** Whether `CltDo[90]` Hurricane (`0x6FB79BE0`) looping `prgsound` is currently playing (stopped in town). */
+  hurricaneSoundActive?: boolean | undefined
+  /** Monotonic counter bumped on `States.txt transform=1` refresh (`0x6FB234D0`). */
+  transformRefreshSeq?: number | undefined
+  /** Cached Nest (`#167`) collision tile coordinates cleared by `StateRemFunc[7]` (`0x6FB22290`, state 54). */
+  nestCollisionX?: number | undefined
+  nestCollisionY?: number | undefined
+  /** Druid Maul / Feral Rage evaluated `Skills.txt calc2` max charges (`0x6FB22E40`). */
+  maulMaxCharges?: number | undefined
+  feralRageMaxCharges?: number | undefined
   overheadText?: string | undefined
   /** 1.13c `0x6fb2b4f2` (`CMP EDX, 0x2710`): world clock ms when unit overhead speech expires (createdAt + 10000 ms). */
   overheadExpireMs?: number | undefined
@@ -331,6 +489,10 @@ export class ClientUnit {
   overheadColor?: number | undefined
   itemData?: ItemData | undefined
   castState?: UnitCastState | undefined
+  /** Active skill sequence mode (`D2Common.#10175`, `[unit+0x40]` when `[unit+0x30] != NULL`). */
+  activeSeqMode?: number | undefined
+  /** Owner inventory weapon class (`D2Client 0x6FB1A561..0x6FB1A59D`, `dwFlagsEx & 8` + disguise state `0x25`). */
+  ownerWeaponClass?: string | undefined
   lastSkillId?: number | undefined
   overlays: ClientUnitOverlay[] = []
   wantsInteract?: boolean | undefined
@@ -394,10 +556,12 @@ export class ClientUnit {
   altitude?: number | undefined
   verticalDescentPerTick?: number | undefined
   /**
-   * z axis of the D2Client 3D trajectory record (gfx+0x30) when a CltDoFunc set it explicitly; stepped by
-   * `stepTraj3dZ` (0x6fb77fb0) and drawn as `altitude = z >> 11`. Generic altitude rules skip such missiles.
+   * 3D trajectory record (`gfx+0x30`, 21.11 fixed-point `x, y, z` + projected screen offsets `+0x34/+0x38/+0x3c`);
+   * stepped by `stepTraj3dZ` (`0x6fb77fb0`) and applied to unit render/shadow/hit-box positions (`0x6fb77f20/f40/f60`).
    */
   traj3d?: Traj3dZ | undefined
+  /** 3D trajectory flag bits (`gfx+0x30` `[+0x00]`, e.g. `0x6FB07BB0` ArcaneTower `(f & ~1) | 8; f &= ~0x20`, `0x6FB75BA0` `|= 0x20`). */
+  trajectoryFlags?: number | undefined
   /**
    * Missile data `+0x28` ("TargetX", D2Common #10637 set / #11018 get) when a CltDoFunc uses it as a frame
    * countdown (MissCltDoFunc 21 `brdeathcontrol`, 26 `mephistodeathcontrol`, 61 `overseercontrol`), or as a count
@@ -421,12 +585,25 @@ export class ClientUnit {
    * sets 12 on its light missile, 0x6fb66702); absent → Missiles.txt `Light`.
    */
   missileLightRadius?: number | undefined
+  /**
+   * Explicit dynamic light allocated onto `pMissile+0x64` after creation (e.g. `SKILLS_CltDo30_Curse` `0x6FB78C49`
+   * creates type-1 `radius=1, targetRadius=min(nVisualRadius, 18), RGB=255,0,0` on `cursecenter` #191 whose
+   * `Missiles.txt Light=0`). Read by `session-render-builder.ts` and `missileLightEmitter` in `unit-drawables.ts`.
+   */
+  missileLight?:
+    | {
+        readonly radius: number
+        readonly targetRadius: number
+        readonly red: number
+        readonly green: number
+        readonly blue: number
+        readonly requiresHighQuality?: boolean | undefined
+      }
+    | undefined
   /** Missile created with param flag 0x4000: 0x6FB630F0 skips its CreateLight (0x6FB6365B). */
   missileNoLight?: boolean | undefined
   originX?: number | undefined
   originY?: number | undefined
-  spiralAngle?: number | undefined
-  spiralRadius?: number | undefined
   jitterIndex?: number | undefined
   /**
    * 1.13c SKILLS_CltDo18 (D2Client 0x6FAC5C40) tracking target: set (mode 1) when the caster had a target
@@ -548,6 +725,26 @@ export class ClientUnit {
   passiveSkillRefreshSeq = 0
   /** Most recent S2C `0x99`/`0x9A` triggered skill executed via `D2Client.dll 0x6fb79030`. */
   lastTriggeredSkill?: TriggeredSkillRecord113c | undefined
+  /**
+   * Param1..4 of the unit's used skill as snapshotted by `SkillCltStFunc[20]/[21]/[29]/[30]/[31]/[34]/[36]/[40]/[42]/[50]/[51]`
+   * through `D2Common.#10243 / #10554 / #10748 / #11031`.
+   * Kept on the unit so a Do or force-stop (`0x6FB77290`, item cast `0x6FB79030`) still reads them without a cast state.
+   */
+  usedSkillParams?:
+    | {
+        readonly skillId: number
+        readonly param1: number
+        readonly param2: number
+        readonly param3?: number
+        readonly param4?: number
+      }
+    | undefined
+  /**
+   * Temporary `[pUnit+0x28]` parameter saved, populated, and restored by S2C `0xA3` dispatchers
+   * `0x6FB51B10` (non-progressive: `ev.flag & 0xff`, or `ev.x >>> 0` when `x !== 0 && y === 0`) and
+   * `0x6FB52950` (progressive: `ev.x >>> 0` when `x !== 0 && y === 0`); consumed by `CltDo[91]` (`0x6FB795CC`).
+   */
+  skillEventParam28?: number | undefined
 
   get objectMeta(): CanonicalObjectMeta | undefined {
     return this.unitType === 'object' ? CANONICAL_113C_OBJECTS[this.classId] : undefined
@@ -917,53 +1114,92 @@ export class ClientUnit {
   hitBox?: { left: number; top: number; width: number; height: number } | undefined
 
   getHitBox(): { left: number; top: number; width: number; height: number } {
+    const base = this.computeBaseHitBox113c()
+    // D2Client.dll 0x6FB5687B..0x6FB568B5: offset screen bounding rect by GetScreenX (+0x34)
+    // and GetScreenY (+0x38) + GetScreenZ (+0x3c, = -(z >> 11)).
+    if (this.traj3d === undefined) return base
+    const sx = getTraj3dScreenX113c(this.traj3d)
+    const sy = getTraj3dScreenY113c(this.traj3d) + getTraj3dScreenZ113c(this.traj3d)
+    if (sx === 0 && sy === 0) return base
+    return {
+      left: base.left + sx,
+      top: base.top + sy,
+      width: base.width,
+      height: base.height,
+    }
+  }
+
+  private computeBaseHitBox113c(): { left: number; top: number; width: number; height: number } {
     if (this.hitBox) return this.hitBox
     switch (this.unitType) {
       case 'monster': {
-        // 1.13c D2Client 0x6fb56a77..0x6fb56ae5 (D2Common.#10628 noGfxHitTest):
-        // MonStats2.txt BoxLeft/BoxTop/BoxWidth/BoxHeight when noGfxHitTest == 1.
-        const noGfxBox = NO_GFX_HIT_BOX_BY_CLASS_ID_113C.get(this.classId)
-        if (noGfxBox !== undefined) {
-          return {
-            left: noGfxBox.left,
-            top: noGfxBox.top,
-            width: noGfxBox.width,
-            height: noGfxBox.height,
+        // 1.13c D2Client 0x6fb56a77..0x6fb56b00 -> 0x6fab1a80 / 0x6fab1af0 / 0x6fab1b50 (D2Common.#10175 + #10350):
+        const eff = resolveEffectiveUnitGfx113c({
+          unitType: 'monster',
+          classId: this.classId,
+          mode: this.mode,
+          states: this.states,
+        })
+        if (eff.unitType === 'monster') {
+          // MonStats2.txt BoxLeft/BoxTop/BoxWidth/BoxHeight when noGfxHitTest == 1 (`D2Common.#10628`).
+          const noGfxBox = NO_GFX_HIT_BOX_BY_CLASS_ID_113C.get(eff.classId)
+          if (noGfxBox !== undefined) {
+            return {
+              left: noGfxBox.left,
+              top: noGfxBox.top,
+              width: noGfxBox.width,
+              height: noGfxBox.height,
+            }
           }
         }
-        // 1.13c D2Client 0x6fb56b00 -> D2Common.#10350 GetStateTransformGfx -> 0x6fb1a550:
-        const explicitToken =
-          (this as { token?: string }).token ??
-          (this.states.has(139)
-            ? '40'
-            : this.states.has(140)
-              ? 'tg'
-              : this.states.has(176)
-                ? 'va'
-                : this.states.has(177)
-                  ? 'fk'
-                  : undefined)
+        const isDisguiseClone = eff.transformed && eff.unitType === 'player'
+        const explicitToken = (this as { token?: string }).token
         const wclass =
+          (isDisguiseClone && this.ownerWeaponClass ? this.ownerWeaponClass : undefined) ??
           (this as { weaponClass?: string }).weaponClass ??
           (this as { wclass?: string }).wclass
-        return getMonsterCofHitBox113c(this.classId, this.mode, wclass, explicitToken)
+        let resolvedSeqMode = this.mode === 14 ? this.activeSeqMode : undefined
+        if (resolvedSeqMode === undefined && this.mode === 14 && this.castState !== undefined) {
+          const monSeq = resolveMonsterSequenceFrame113c(
+            this.classId,
+            this.castState.elapsedMs ?? 0,
+            this.castState.stepSpeed256 ?? 256,
+            this.castState.skillId,
+          )
+          if (monSeq) {
+            const monClipToMode: Record<string, number> = {
+              dt: 0, nu: 1, wl: 2, gh: 3, a1: 4, a2: 5, bl: 6, sc: 7,
+              s1: 8, s2: 9, s3: 10, s4: 11, dd: 12, kb: 13, sq: 14, rn: 15,
+            }
+            resolvedSeqMode = monClipToMode[monSeq.clipKey.toLowerCase()]
+          }
+        }
+        return getMonsterCofHitBox113c(
+          this.classId,
+          this.mode,
+          wclass,
+          explicitToken,
+          resolvedSeqMode,
+          this.states,
+        )
       }
       case 'player': {
-        // 1.13c D2Client 0x6fb56b00 -> 0x6fb1a550: COF header bounding box ±16 px.
-        const morphToken = this.states.has(139)
-          ? '40'
-          : this.states.has(140)
-            ? 'tg'
-            : this.states.has(176)
-              ? 'va'
-              : this.states.has(177)
-                ? 'fk'
-                : undefined
+        // 1.13c D2Client 0x6fb56b00 -> 0x6fb1a550 -> 0x6fab1af0 (D2Common.#10175 + #10350): COF box ±16 px.
         const wclass =
           (this as { weaponClass?: string }).weaponClass ??
           (this as { wclass?: string }).wclass ??
           'hth'
-        return getPlayerCofHitBox113c(this.classId, this.mode, wclass, morphToken)
+        let resolvedSeqMode = this.mode === 18 ? this.activeSeqMode : undefined
+        if (resolvedSeqMode === undefined && this.mode === 18 && this.castState !== undefined) {
+          const seqFrame = resolveSkillSequenceFrame(
+            this.castState.skillId,
+            wclass,
+            Math.floor((this.castState.elapsedMs ?? 0) / 40),
+            this.castState.stepSpeed256 ?? 256,
+          )
+          resolvedSeqMode = seqFrame?.mode
+        }
+        return getPlayerCofHitBox113c(this.classId, this.mode, wclass, undefined, resolvedSeqMode, this.states)
       }
       case 'object': {
         return getObjectHitBox113c(this.classId, this.mode)
@@ -1066,8 +1302,13 @@ export class ClientUnit {
   set moving(v: boolean) {
     if (!v) {
       this.moveMode = 'stop'
-      this.targetX = this.x
-      this.targetY = this.y
+      // D2Common.dll 0x6FD86030 (PATH_AllocDynamicPath) leaves tTargetCoord (+0x10/+0x12) at (0, 0)
+      // on freshly created units; only clamp an existing target coordinate when stopping movement
+      // so `0x6FB51340` still falls back to `0x6FB50B30` facing on idle units with no path target.
+      if (this.targetX !== undefined || this.targetY !== undefined) {
+        this.targetX = this.x
+        this.targetY = this.y
+      }
     } else if (!this.moveMode || this.moveMode === 'stop') {
       this.moveMode = 'walk'
     }

@@ -648,12 +648,56 @@ export function clientUnitToMonsterTargetInfo(
       ? kind.descKey
       : undefined
 
-  const resistances =
+  const baseResistances =
     !isUberBoss && kind?.resistances
       ? rank !== 'minion'
         ? applyMonsterUModResistances(kind.resistances, rawModIds)
-        : kind.resistances
+        : { ...kind.resistances }
       : undefined
+  // D2Client.dll 0x6FB6FD1C..0x6FB6FD23: live monster resist stats (`D2Common#10973`: 36,37,39,41,43,45)
+  // sum base + state statlists (e.g. Conviction / Lower Resist via `S2C 0xA8` `mergeStateStats`).
+  // On real `StatList`s, if `baseStats` holds the stat use `liveStats.get(statId)` (`base + state`);
+  // otherwise if only state statlists carry a debuff/buff delta (`getStateDelta(statId) !== 0`),
+  // add that delta onto static `MonStats.txt` + uMod `baseResistances` so `110 - 20 = 90` breaks
+  // immunity while `130 - 20 = 110` remains immune.
+  const liveStats = (
+    unit as {
+      stats?: {
+        has?: (id: number) => boolean
+        get?: (id: number) => number
+        getStateDelta?: (id: number) => number
+      }
+    }
+  ).stats
+  let resistances = baseResistances
+  if (!isUberBoss && liveStats && typeof liveStats.get === 'function') {
+    const pairs: readonly [number, keyof NonNullable<typeof baseResistances>][] = [
+      [36, 'physical'],
+      [37, 'magic'],
+      [39, 'fire'],
+      [41, 'lightning'],
+      [43, 'cold'],
+      [45, 'poison'],
+    ]
+    let merged: Record<string, number | undefined> | undefined = resistances ? { ...resistances } : undefined
+    for (const [statId, key] of pairs) {
+      const hasBase =
+        typeof liveStats.has === 'function' ? liveStats.has(statId) : liveStats.get(statId) !== 0
+      if (hasBase) {
+        if (!merged) merged = {}
+        merged[key] = liveStats.get(statId)
+      } else if (typeof liveStats.getStateDelta === 'function') {
+        const stateDelta = liveStats.getStateDelta(statId)
+        if (stateDelta !== 0) {
+          if (!merged) merged = {}
+          merged[key] = (baseResistances?.[key] ?? 0) + stateDelta
+        }
+      }
+    }
+    if (merged) {
+      resistances = merged as NonNullable<typeof baseResistances>
+    }
+  }
 
   return {
     unitId: unit.id,

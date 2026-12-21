@@ -17,7 +17,7 @@
  *    `UNIT_Set3DPosition` 0x6fb77e30(z = 0x28), trajectory velocity (0, 0, 0x200), target (0, 0, 0x46) and flag
  *    0x20 (0x6fb034d8..0x6fb0351c): the staff floats up from 40 to 70 px.
  * 4. `0x6fb1b300(overlay 0xb5)` on the orifice: Overlay.txt 181 `light_jet`.
- * 5. `0x6fb1a0c0(MonStats 0xd3, 1)`: preloads Duriel's graphics (no visible effect; not ported).
+ * 5. `0x6fb1a0c0(MonStats 0xd3, 1)`: preloads Duriel's graphics (`211`, queued via `requestMonsterPreload`).
  *
  * CltDoFunc 31 `0x6fb64b80` (Missiles.txt 338) each tick, `rem` = D2Common #10737 (remaining frames):
  * - `rem == 150`: screen shake (start = GetTickCount, ramp 0, sustain 4000 ms, ramp 0, amplitude 25;
@@ -43,8 +43,12 @@ export const HORADRIC_ORIFICE_OBJECT_CLASS = 0x98
 export const DURIELS_LAIR_PORTAL_OBJECT_CLASS = 100
 /** Overlay.txt 181 `light_jet` (LIGHTJET), put on the orifice by 0x6fb03450 (`mov eax,0xb5`). */
 export const HORADRIC_ORIFICE_OVERLAY = 0xb5
-/** Sounds.txt 4690 `music_quest_horadric`: the song override 0x6faf5570 starts (not ported, see report). */
+/** Sounds.txt 4690 `music_quest_horadric`: song override 0x6faf5570 starts (0x6fb0349e, `ebx = 1`). */
 export const HORADRIC_QUEST_MUSIC_SOUND = 0x1252
+/** Override duration in 25 Hz ticks passed to 0x6faf5570 by 0x6fb0348d (`push 0x2d5`). */
+export const HORADRIC_QUEST_MUSIC_DURATION_TICKS = 0x2d5
+/** MonStats.txt 211 `duriel`: preloaded via 0x6fb1a0c0(0xd3, 1) at 0x6fb03531..0x6fb03538. */
+export const DURIEL_MONSTER_CLASS = 0xd3
 /** Special quest event id of the staff show (D2Game `pQuestControl+0x20 = 3`). */
 export const HORADRIC_STAFF_SPECIAL_EVENT = 3
 
@@ -58,9 +62,11 @@ export const HORADRIC_DUST_MISSILE = 0x96
 export const TRAJ_FIXED_SHIFT = 11
 
 /**
- * The z axis of the D2Client unit 3D trajectory record (gfx+0x30, 0x4c bytes, allocated zeroed by 0x6fb77b00):
- * +0x0c z, +0x18 vz, +0x24 az, +0x30 target z, flag 0x20 "rising" and flag 0x1 "stopped". x / y offsets,
- * velocities and targets stay 0 for every horadric missile, so the step reduces to z.
+ * D2Client unit 3D trajectory record (`gfx+0x30`, 0x4c bytes, zero-allocated by `0x6fb77b00`):
+ * +0x04/+0x08/+0x0c 21.11 fixed-point `(x, y, z)`, +0x10..+0x18 `(vx, vy, vz)`, +0x1c..+0x24 `(ax, ay, az)`,
+ * +0x28..+0x30 integer target `(targetX, targetY, targetZ)`, +0x34..+0x3c projected screen offsets
+ * `(screenOffsetX, screenOffsetY, screenOffsetZ)`, and flags (`0x01` stopped, `0x02` ballisticCountdown,
+ * `0x04` bounce, `0x08` noExplodeOnStop, `0x10` ownerComponentAttach, `0x20` rising).
  */
 export interface Traj3dZ {
   /** +0x04, optional 3D horizontal screen/world fixed-point x (`<< 11`, e.g. diagonal catapult / Anya steam / Andy fire). */
@@ -103,6 +109,17 @@ export interface Traj3dZ {
   restitutionPct?: number | undefined
   /** Inverse of flag 0x8 (`0x6FB77BF0` sets flag 0x8; when clear / `explodeOnStop === true`, `CltDo[1]` `0x6FB6188B` calls `ClientHitExplode(u, NULL, 1)` on stop). */
   explodeOnStop?: boolean | undefined
+  /** flag 0x10 (`0x6FB78089..0x6FB78168`): attach trajectory to owner COF component offset, skipping target/bounce checks. */
+  ownerComponentAttach?: boolean | undefined
+  /** Optional owner COF component offset callback / pixels when `ownerComponentAttach === true`. */
+  ownerOffsetX?: number | undefined
+  ownerOffsetY?: number | undefined
+  /** +0x34: projected isometric screen X offset (`(tx - ty) >> 1` from `D2Common.#10132`, `0x6FB781EC..0x6FB78202`). */
+  screenOffsetX?: number | undefined
+  /** +0x38: projected isometric screen Y offset (`(tx + ty) >> 2` from `D2Common.#10132`, `0x6FB781EC..0x6FB78202`). */
+  screenOffsetY?: number | undefined
+  /** +0x3c: negated screen altitude (`-(z >> 11)`, `0x6FB78207..0x6FB7820F`). */
+  screenOffsetZ?: number | undefined
 }
 
 /**
@@ -150,6 +167,12 @@ export function stepTraj3dZ(t: Traj3dZ): number {
           t.bouncesRemaining = bRem - 1
         }
       }
+    } else if (t.ownerComponentAttach === true) {
+      // D2Client.dll 0x6FB78089..0x6FB78168 (flag 0x10): follow owner COF component offset directly,
+      // bypassing target stop check and skipping isometric projection at 0x6FB781E7.
+      t.screenOffsetX = t.ownerOffsetX ?? 0
+      t.screenOffsetY = t.ownerOffsetY ?? 0
+      t.screenOffsetZ = -(t.z >> TRAJ_FIXED_SHIFT)
     } else {
       // 0x6fb7803d -> 0x6fb78089 -> 0x6fb78169: always runs when neither flag 0x4 (bounce) nor 0x10 is set,
       // even when flag 0x2 (ballisticCountdown) was also active, snapping landed arcs cleanly to targetZ.
@@ -163,6 +186,13 @@ export function stepTraj3dZ(t: Traj3dZ): number {
         t.z = t.targetZ << TRAJ_FIXED_SHIFT
         t.stopped = true
       }
+    }
+    // D2Client.dll 0x6FB781E7..0x6FB78212: update projected screen offsets (+0x34/+0x38/+0x3c) when !(flags & 0x10).
+    if (t.ownerComponentAttach !== true) {
+      const proj = projectTraj3dScreenOffset113c(t)
+      t.screenOffsetX = proj.screenX
+      t.screenOffsetY = proj.screenY
+      t.screenOffsetZ = -(t.z >> TRAJ_FIXED_SHIFT)
     }
   }
   return t.z >> TRAJ_FIXED_SHIFT
@@ -183,6 +213,81 @@ export function projectTraj3dScreenOffset113c(
     screenX: (tx - ty) >> 1,
     screenY: (tx + ty) >> 2,
   }
+}
+
+/** `D2Client.dll 0x6FB77B00`: allocate a zero-initialized 3D trajectory record (`gfx+0x30`). */
+export function createZeroTraj3d113c(): Traj3dZ {
+  return {
+    x: 0,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    ax: 0,
+    ay: 0,
+    az: 0,
+    targetX: 0,
+    targetY: 0,
+    targetZ: 0,
+    rising: false,
+    stopped: false,
+  }
+}
+
+/**
+ * `D2Client.dll 0x6FB77E30` (`UNIT_Set3DPosition`):
+ * Writes all three 21.11 fixed-point trajectory offsets (`+0x04 = x << 11`, `+0x08 = y << 11`, `+0x0c = z << 11`),
+ * leaving velocity, acceleration, targets, flags, and cached screen offsets untouched.
+ */
+export function setTraj3dPosition113c(
+  t: Traj3dZ | null | undefined,
+  x: number,
+  y: number,
+  z: number,
+): void {
+  if (!t) return
+  t.x = (x | 0) << TRAJ_FIXED_SHIFT
+  t.y = (y | 0) << TRAJ_FIXED_SHIFT
+  t.z = (z | 0) << TRAJ_FIXED_SHIFT
+}
+
+/** `D2Client.dll 0x6FB77F20`: returns cached `[traj+0x3c]` (`screenOffsetZ = -(z >> 11)`), or `0` when absent. */
+export function getTraj3dScreenZ113c(t: Traj3dZ | null | undefined): number {
+  return t?.screenOffsetZ ?? 0
+}
+
+/** `D2Client.dll 0x6FB77F40`: returns cached `[traj+0x38]` (`screenOffsetY`), or `0` when absent. */
+export function getTraj3dScreenY113c(t: Traj3dZ | null | undefined): number {
+  return t?.screenOffsetY ?? 0
+}
+
+/** `D2Client.dll 0x6FB77F60`: returns cached `[traj+0x34]` (`screenOffsetX`), or `0` when absent. */
+export function getTraj3dScreenX113c(t: Traj3dZ | null | undefined): number {
+  return t?.screenOffsetX ?? 0
+}
+
+/**
+ * Resolves isometric screen X/Y pixel offsets (`+0x34`, `+0x38`) for rendering a unit with `traj3d`.
+ * Uses stored `screenOffsetX`/`screenOffsetY` when `ownerComponentAttach` (`flag 0x10`) is active or
+ * when `stepTraj3dZ` has populated them; otherwise projects non-zero `(x, y)` via `D2Common.#10132`.
+ */
+export function resolveTraj3dRenderOffset113c(
+  t: Traj3dZ | null | undefined,
+): { readonly screenX: number; readonly screenY: number } | undefined {
+  if (t === null || t === undefined) return undefined
+  if (t.ownerComponentAttach === true) {
+    return { screenX: t.screenOffsetX ?? 0, screenY: t.screenOffsetY ?? 0 }
+  }
+  if (t.screenOffsetX !== undefined || t.screenOffsetY !== undefined) {
+    const sx = t.screenOffsetX ?? 0
+    const sy = t.screenOffsetY ?? 0
+    return sx !== 0 || sy !== 0 ? { screenX: sx, screenY: sy } : undefined
+  }
+  if ((t.x ?? 0) !== 0 || (t.y ?? 0) !== 0) {
+    return projectTraj3dScreenOffset113c(t)
+  }
+  return undefined
 }
 
 /** 0x6fb034cb..0x6fb0351c: the staff's trajectory after 0x6fb5ff10. */

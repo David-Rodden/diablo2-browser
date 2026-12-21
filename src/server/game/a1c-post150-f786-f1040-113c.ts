@@ -273,8 +273,10 @@ function getMonsterAiOwnerIdAndType113c(
 }
 
 /**
- * Checks whether a player-To-player pair has mutual hostility flag (mask 8)
- * in pPlayerData (+0x14) -> pPlrIntro/pPlayerRelation (+0x38).
+ * Checks whether a player-to-player pair has relation flag `dwMask` (`0x08` = hostile)
+ * in `pPlayerData (+0x38)` (`D2PlrRelationStrc`: `+0x00 dwUnitId`, `+0x04 dwFlags`,
+ * `+0x08 dwHostileTick`, `+0x0C wRelationState`, `+0x10 pNext`).
+ * Verified against `D2Game.dll:0x6FD102A0` (`0x6FD102C4: mov eax, [eax+0x10]`).
  */
 function checkPlayerPairPvpFlag113c(
   m: Memory113c,
@@ -294,7 +296,7 @@ function checkPlayerPairPvpFlag113c(
     if (m.u32(pRel) === (nTargetUnitId >>> 0)) {
       return (m.u32(pRel + 0x04) & (dwMask >>> 0)) !== 0 ? 1 : 0;
     }
-    pRel = m.u32(pRel + 0x0c);
+    pRel = m.u32(pRel + 0x10);
   }
   return 0;
 }
@@ -2105,8 +2107,7 @@ export function SKILLS_ExecuteSkillDoFunc113c(
   if (pGame === 0 || pUnit === 0) {
     return 0;
   }
-  const pRoom = UNITS_GetRoom113c(m, pUnit);
-  if (pRoom === 0 || nSkillId < 0) {
+  if (nSkillId < 0) {
     return 0;
   }
   const pSkillsTxt = safeGetSkillsTxtPtr113c(
@@ -2120,9 +2121,13 @@ export function SKILLS_ExecuteSkillDoFunc113c(
   const uType = m.u32(pUnit >>> 0) | 0;
   const pUsedSkill = (uType === 0 || uType === 1) ? (SKILLS_GetUsedSkillMemPort113c(m, pUnit) >>> 0) : 0;
   // D2Game:0x6FCC1A1A..0x6FCC1A4E: in-town gate runs only when pUsedSkill != 0 and (dwFlags (+0x0C) & 1) == 0.
+  // UNITS_GetRoom (`0x6FC2A478`) is called strictly inside the non-InTown check (`0x6FCC1A3D..0x6FCC1A4E`)
+  // so immediate auras (`InTown = 1`) and equipped `item_aura` (`pUsedSkill == 0`) execute on `pUnit`
+  // during Step-11 save load while `pPlayer` has `pPath === 0` (`pRoom === 0`).
   if (pUsedSkill !== 0 && (m.u32((pUsedSkill + 0x0c) >>> 0) & 0x01) === 0) {
     if ((m.u8(pSkillsTxt + 0x05) & 0x01) === 0) {
-      if (DUNGEON_CheckRoomIsTownMemPort113c(m, pRoom) !== 0) {
+      const pRoom = UNITS_GetRoom113c(m, pUnit);
+      if (pRoom === 0 || DUNGEON_CheckRoomIsTownMemPort113c(m, pRoom) !== 0) {
         return 0;
       }
     }

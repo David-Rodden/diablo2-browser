@@ -1,5 +1,6 @@
 import { drawBronzePlate, vertical } from './framed-badge.ts'
 import type { D2FontRenderer } from './font.ts'
+import { formatUint32WithCommas113c } from '../../common/ui/d2lang-text-113c.ts'
 
 const BAR_WIDTH = 300
 const BAR_HEIGHT = 13
@@ -70,7 +71,7 @@ export class XpGainFeed {
   }
 }
 
-export const formatXpGain = (amount: number): string => `+${amount.toLocaleString('en-US')} xp`
+export const formatXpGain = (amount: number): string => `+${formatUint32WithCommas113c(amount)} xp`
 
 export interface XpGainAnchor {
   readonly x: number

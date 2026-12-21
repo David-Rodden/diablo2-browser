@@ -101,11 +101,17 @@ describe('issue #289: charged skill vs learned skill are separate hotkey entries
 
     setRingCharges(0)
     hudModel.syncFromWorld()
+    // Per D2Client.dll 0x6FAEE7F0 / 0x6FAEDA60, 0-charge equipped charged skills remain in Speedbar Row 4
+    // (rendered red-tinted with charges === 0), while only the native copy remains usable/selectable.
     const entries = hudManager.hotkeys.availableSkills.filter(s => s.skillId === SPIRIT_OF_BARBS)
-    expect(entries).toHaveLength(1)
-    expect(entries[0]!.itemId).toBeUndefined()
-    expect(entries[0]!.isItemSkill).not.toBe(true)
-    expect(entries[0]!.charges).toBeUndefined()
+    const usableEntries = entries.filter(s => !(s.isItemSkill && s.charges !== undefined && s.charges <= 0))
+    expect(usableEntries).toHaveLength(1)
+    expect(usableEntries[0]!.itemId).toBeUndefined()
+    expect(usableEntries[0]!.isItemSkill).not.toBe(true)
+    expect(usableEntries[0]!.charges).toBeUndefined()
+    const depletedEntry = entries.find(s => s.itemId === RING_ID)
+    expect(depletedEntry?.isItemSkill).toBe(true)
+    expect(depletedEntry?.charges).toBe(0)
 
     hudManager.hotkeys.triggerFunctionKey('F1')
     expect(selected.at(-1)).toEqual({ side: 'right', skillId: SPIRIT_OF_BARBS, itemId: undefined })
@@ -134,7 +140,12 @@ describe('issue #289: charged skill vs learned skill are separate hotkey entries
 
     setRingCharges(0)
     hudModel.syncFromWorld()
-    expect(hudManager.hotkeys.availableSkills.some(s => s.skillId === SPIRIT_OF_BARBS)).toBe(false)
+    // Per D2Client.dll 0x6FAEE7F0 / 0x6FAEDA60, 0-charge equipped item skill stays visible red-tinted
+    // with charges === 0 in Speedbar Row 4, but is non-selectable via hotkey (0x6FAED5B0).
+    const remaining = hudManager.hotkeys.availableSkills.filter(s => s.skillId === SPIRIT_OF_BARBS)
+    expect(remaining).toHaveLength(1)
+    expect(remaining[0]!.itemId).toBe(RING_ID)
+    expect(remaining[0]!.charges).toBe(0)
     const before = selected.length
     expect(hudManager.hotkeys.triggerFunctionKey('F1')).toBeNull()
     expect(selected.length).toBe(before)

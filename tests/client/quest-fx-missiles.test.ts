@@ -305,6 +305,7 @@ describe('1.13c Quest FX Missiles (Issue #873)', () => {
 
     it('CltDoFunc 24 (0x6fb6b8f0): Phase A spawns descending sky bolts (384, altitude 280 -> 0) + sound 2255; Phase B spawns stone bolts + ground arcs (290 -> 99)', () => {
       const world = new ClientWorld()
+      world.apply({ type: 'PlayerAssign', unitId: 1, charClass: 0, name: 'Hero', x: 500, y: 600 })
       world.setCollisionChecker(() => false)
       world.setQuestFxSeed(0xCAFEBABE)
 
@@ -488,31 +489,47 @@ describe('1.13c Quest FX Missiles (Issue #873)', () => {
       selfUnit.seed.hi = 666
       world.drainWorldSoundRequests()
 
-      // Start shake: sustain=80ms, amp=10 -> vol = trunc(10 * 255 / 20) = 127
+      // Start shake: sustain=80ms, amp=10 -> targetVol = trunc(10 * 255 / 20) = 127
+      // D2Client 0x6FB3AD30: starts 0x1C4 at 0 and slews +6/frame -> frame 0 volume = 6.
       world.startScreenShake(80, 10, 0, 0)
       expect(world.screenShake.active).toBe(true)
       expect(selfUnit.seed.lo).not.toBe(0x12345678)
       const startReqs = world.drainWorldSoundRequests()
       expect(
         startReqs.some(
-          r => r.kind === 'unit-loop-start' && r.soundId === 452 && r.volume === 127,
+          r => r.kind === 'unit-loop-start' && r.soundId === 452 && r.volume === 6,
         ),
       ).toBe(true)
 
-      // dt = 40ms (<= 80ms): still active
+      // dt = 40ms (< 80ms): still active, volume slews +6 -> 12
       world.tick(40)
       expect(world.screenShake.active).toBe(true)
-      // dt = 80ms (=== 80ms): still active per jbe (dt <= totalMs)
+      expect(world.drainWorldSoundRequests().some(r => r.kind === 'unit-loop-start' && r.volume === 12)).toBe(true)
+      // dt = 80ms (=== 80ms, rampDown===0): still active per jbe (dt <= totalMs), amp=0 per jae (0x6FB3B03E), volume slews -6 -> 6
       world.tick(40)
       expect(world.screenShake.active).toBe(true)
-      // dt = 120ms (> 80ms): ends and stops sound 452
+      expect(world.drainWorldSoundRequests().some(r => r.kind === 'unit-loop-start' && r.volume === 6)).toBe(true)
+      // dt = 120ms (> 80ms): visual shake ends and volume decays 6 -> 0 -> unit-sound-stop
       world.tick(40)
       expect(world.screenShake.active).toBe(false)
       const endReqs = world.drainWorldSoundRequests()
       expect(endReqs.some(r => r.kind === 'unit-sound-stop' && r.soundId === 452)).toBe(true)
+
+      // Also verify multi-frame post-expiry -6/frame decay when peak volume > 6 (sustain=120ms -> peak 18 -> 12 -> 6 -> stop)
+      world.startScreenShake(120, 10, 0, 0) // dt=0 -> vol 6
+      world.drainWorldSoundRequests()
+      world.tick(40) // dt=40 -> vol 12
+      world.tick(40) // dt=80 -> vol 18
+      world.tick(40) // dt=120 (amp=0) -> vol 12
+      world.drainWorldSoundRequests()
+      world.tick(40) // dt=160 (shake ends) -> vol 6
+      expect(world.screenShake.active).toBe(false)
+      expect(world.drainWorldSoundRequests().some(r => r.kind === 'unit-loop-start' && r.volume === 6)).toBe(true)
+      world.tick(40) // dt=200 -> vol 0 -> stop
+      expect(world.drainWorldSoundRequests().some(r => r.kind === 'unit-sound-stop' && r.soundId === 452)).toBe(true)
     })
 
-    it('Issue #2023: stops andariel_quake_loop (#452) in AudioRuntime113c when shake ends (amp 20 -> 0), updates volume in place across 10 ramp changes without duplicate loops, and cleans up on reset() / area change', () => {
+    it('Issue #2023: stops andariel_quake_loop (#452) in AudioRuntime113c when shake ends (amp 20 -> 0), slews volume +-6/frame without duplicate loops, and cleans up on reset() / area change', () => {
       const runtime = new AudioRuntime113c({
         listenerPos: () => ({ x: 100, y: 100 }),
       })
@@ -525,7 +542,8 @@ describe('1.13c Quest FX Missiles (Issue #873)', () => {
       })
       world.drainWorldSoundRequests()
 
-      // 1. Repeatedly trigger 10 different amplitudes (2..20) and verify at most 1 active record in AudioRuntime113c
+      // 1. Repeatedly trigger 10 different amplitudes (2..20) and verify at most 1 active record in AudioRuntime113c,
+      // slewing +6 per frame (0x6FB3AD30)
       let handle = 0
       for (let i = 1; i <= 10; i += 1) {
         const amp = i * 2
@@ -543,18 +561,23 @@ describe('1.13c Quest FX Missiles (Issue #873)', () => {
           expect(handles).toHaveLength(0)
         }
         expect(runtime.records.activeCount).toBe(1)
-        expect(runtime.records.getVolume(handle)).toBe(Math.min(255, Math.trunc((amp * 255) / 20)))
+        expect(runtime.records.getVolume(handle)).toBe(i * 6)
       }
       expect(runtime.records.isUnitSoundPlaying({ unitType: 'player', id: 1 }, 452)).toBe(true)
       expect(runtime.records.isSoundGroupPlaying(452)).toBe(true)
 
-      // 2. Advance past sustain (120ms -> 160ms): amp drops 20 -> 0, stop request carries unit and stops 452 in runtime
-      world.tick(40)
-      world.tick(40)
-      world.tick(40)
-      world.tick(40)
+      // 2. Advance past sustain (120ms -> 160ms) + decay ticks (-6/frame from 78 down to 0 -> stop 452)
+      let stopReqs: ReturnType<typeof world.drainWorldSoundRequests> = []
+      for (let t = 0; t < 20; t += 1) {
+        world.tick(40)
+        const reqs = world.drainWorldSoundRequests()
+        runtime.drainWorldRequests(reqs)
+        if (reqs.some(r => r.kind === 'unit-sound-stop')) {
+          stopReqs = reqs
+          break
+        }
+      }
       expect(world.screenShake.active).toBe(false)
-      const stopReqs = world.drainWorldSoundRequests()
       expect(stopReqs).toEqual([
         expect.objectContaining({
           kind: 'unit-sound-stop',
@@ -563,7 +586,6 @@ describe('1.13c Quest FX Missiles (Issue #873)', () => {
           local: true,
         }),
       ])
-      runtime.drainWorldRequests(stopReqs)
       runtime.records.update()
       expect(runtime.records.isUnitSoundPlaying({ unitType: 'player', id: 1 }, 452)).toBe(false)
       expect(runtime.records.isSoundGroupPlaying(452)).toBe(false)

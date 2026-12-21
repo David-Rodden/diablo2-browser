@@ -62,6 +62,8 @@ const REQUIRED_PHASE1_SCENARIO_IDS: readonly string[] = [
   'reject-ladder-expired-season',
   'hardcore-death-save',
   'softcore-death-control',
+  'mp-trade-and-save',
+  'mp-party-leave-rejoin',
 ]
 
 interface ManifestScenarioEntry {
@@ -221,6 +223,7 @@ interface RealmScenarioFixture {
     readonly playerInfo: RealmFileTime113c
     readonly playerData: number
     readonly rejectToken: number | null
+    readonly persistSaves?: boolean
     readonly accountsByChar: Readonly<Record<string, string>>
   }
   readonly clients: readonly FixtureClientEntry[]
@@ -638,6 +641,9 @@ function replayRealmFixture(
         info.prefixedBytes.byteLength >= 2
           ? (info.prefixedBytes[0]! | (info.prefixedBytes[1]! << 8)) & 0xffff
           : 0
+      if (fixture.hostConfig.persistSaves === true && info.prefixedBytes.byteLength > 2) {
+        saveBytesByChar.set(info.charName, info.prefixedBytes.subarray(2).slice())
+      }
       capturedSaves.push(info)
       callbacks.push({
         frame: currentFrame(),
@@ -886,7 +892,7 @@ function replayRealmFixture(
   }
 }
 
-describe('Phase 1 real-DLL 1.13c closed-realm oracle parity (all 12 scenarios)', () => {
+describe('Phase 1 real-DLL 1.13c closed-realm oracle parity (all 14 scenarios)', () => {
   let manifest: RealmManifestFile
   let drlgBundleData: DrlgBundleData113c
   const fixturesById = new Map<string, RealmScenarioFixture>()
@@ -908,7 +914,7 @@ describe('Phase 1 real-DLL 1.13c closed-realm oracle parity (all 12 scenarios)',
     }
   })
 
-  it('manifest pins all 12 stock 1.13c (no d2server.ini) recorded fixtures with valid SHA-256 digests', () => {
+  it('manifest pins all 14 stock 1.13c (no d2server.ini) recorded fixtures with valid SHA-256 digests', () => {
     expect(manifest.schemaVersion).toBe(1)
     expect(manifest.stock113c).toBe(true)
     expect(manifest.d2serverIni).toBe(false)

@@ -41,6 +41,7 @@ export interface MusicAudioElementLike {
   readonly duration: number
   readonly paused: boolean
   readonly ended?: boolean | undefined
+  readonly readyState?: number | undefined
   play(): Promise<void>
   pause(): void
   load?(): void
@@ -63,6 +64,22 @@ export interface MusicStreamerOptions {
   readonly getSfxVolume?: (() => number) | undefined
   readonly getMasterVolume?: (() => number) | undefined
   readonly isMuted?: (() => boolean) | undefined
+  /** `D2Client.dll 0x6FAF57EF -> 0x6FB55440`: returns true when `gpPlayer` is dead so delayed quest monologues are suppressed. */
+  readonly isPlayerDead?: (() => boolean) | undefined
+  /** Callback invoked when a scheduled quest-override speech fires at `overrideSpeechTick` (`0x6FAF5804`). */
+  readonly onOverrideSpeech?: ((speechId: number) => void) | undefined
+}
+
+export interface QuestStingerOverrideOptions113c {
+  readonly delayTicks?: number | undefined
+  readonly durationTicks?: number | undefined
+  /** Caller `ebx` resume-block index (`0` = restart at 0, `1..3` = `Block1..3`; boolean `false` -> `0`, `true` -> `1`). */
+  readonly resumeBlock?: boolean | number | undefined
+  readonly speechId?: number | undefined
+  readonly speechDelayTicks?: number | undefined
+  readonly enableSpeech?: boolean | undefined
+  readonly onOverrideSpeech?: ((speechId: number) => void) | undefined
+  readonly onEnded?: (() => void) | undefined
 }
 
 export interface PlayTrackOptions {
@@ -90,6 +107,19 @@ interface MusicDeckSlot {
   trackId: number
   gainValue: number
   fade: DeckFadeState | null
+  /**
+   * True from `startDeck()` until the element's `play()` promise resolves, the deck is halted, or the
+   * start is aborted (`AbortError`). It stays true after any other rejected `play()` (autoplay gate,
+   * failed load): the song has been started as far as MusicTick is concerned and is waiting for
+   * `unlock()`, not stopped.
+   */
+  startHeld: boolean
+  /** Bumped by every `startDeck()` / `haltDeck()` so a superseded `play()` promise cannot touch the slot. */
+  startToken: number
+  /** Cleanup callback for a pending `loadedmetadata`/`error` deferred seek (`D2sound!#10039`). */
+  pendingSeekCleanup: (() => void) | null
+  /** Bumped by `clearPendingSeek()` so a stale deferred seek callback cannot seek a newer/stopped track. */
+  seekToken: number
 }
 
 function clamp01(v: number): number {
@@ -192,18 +222,27 @@ export class MusicStreamer {
     readonly resumeBlock: boolean
     readonly onEnded?: (() => void) | undefined
   } | null = null
+  private pendingOverrideSpeech: {
+    readonly speechId: number
+    readonly fireAtTick: number
+    readonly onFire?: ((speechId: number) => void) | undefined
+  } | null = null
+  private overrideSongId = 0
   private questStingerEndTick: number | null = null
   private bgmMuteUntilTick: number | null = null
   /** 28-entry per-song resume block marker table (`[0x6fbc75b8 + (song - 4657) * 4]`, #1755). */
   private readonly resumeBlockFrames = new Int32Array(28)
   private currentTick = 0
   private roomStampTick = 0
+  private lastLevelId = -1
   private inGameSongId = 0
   private pendingRoomSongId: number | null = null
   private pendingRoomOpts: PlayTrackOptions | undefined = undefined
   private ticksSinceResumeScan = 0
+  private lastSyncedGameTick: number | null = null
 
-  private musicVolume = 1
+  /** D2sound.#10042 (`0x6F9B9B30`): default Music Volume = 50 (`0x32` -> `0.5`). */
+  private musicVolume = 0.5
   private sfxVolume = 1
   private masterVolume = 1
   private muted = false
@@ -293,6 +332,210 @@ export class MusicStreamer {
     return this.questStingerEndTick
   }
 
+  /**
+   * `D2Client.dll 0x6FAF5788..0x6FAF5829`: true while a song override (`[0x6FBCC354] != 0`) or
+   * timed BGM silence (`0x2C` code 37) has not yet reached `[0x6FBCC370]`.
+   * Suppresses BGM auto-restart, area-entry speech, and resume-block scanning.
+   */
+  isOverrideActive(): boolean {
+    if (this.questStingerEndTick !== null && this.currentTick < this.questStingerEndTick) {
+      return true
+    }
+    if (this.bgmMuteUntilTick !== null && this.currentTick < this.bgmMuteUntilTick) {
+      return true
+    }
+    if (this.pendingQuestStinger !== null) {
+      return true
+    }
+    return false
+  }
+
+  private writeExplicitOverrideResumeMarker(songId: number, resumeBlockIdx: number): void {
+    if (!this.isInGameBgmId(songId)) return
+    const slotIdx = songId - MUSIC_BGM_RANGE_113C[0]
+    if (resumeBlockIdx <= 0) {
+      // 0x6faf55d4: xor edi, edi; mov [0x6fbc75b8 + esi*4], edi
+      this.resumeBlockFrames[slotIdx] = 0
+      return
+    }
+    // 0x6faf55ce: mov edi, DWORD PTR [edi + ebx*4 + 0x50] -> Sounds.txt Block1..3 (ebx = 1..3)
+    const track = getMusicTrack113c(songId)
+    if (track === undefined) {
+      this.resumeBlockFrames[slotIdx] = 0
+      return
+    }
+    const rawBlock =
+      resumeBlockIdx === 1 ? track.block1 : resumeBlockIdx === 2 ? track.block2 : resumeBlockIdx === 3 ? track.block3 : 0
+    this.resumeBlockFrames[slotIdx] = rawBlock > 0 && rawBlock < track.frames ? rawBlock : 0
+  }
+
+  private isPlayingTrack(soundId: number): boolean {
+    if (soundId <= 0) return false
+    const deck = this.activeDeck
+    if (this.activeTrackId !== soundId || deck === null) return false
+    // `IsSoundPlaying(curSong)` (callee `0x6FB37D20`, called from `0x6FAF5849..0x6FAF58A8`) only looks
+    // the song id up in the sound-record list: a song is playing from the moment it is started until
+    // its record is removed, whether or not it is audible yet.
+    // An `HTMLMediaElement` stays `paused` while its `play()` is still settling or was refused by the
+    // browser's autoplay gate, so a started-but-held deck counts as playing; `unlock()` resumes it.
+    // Treating it as stopped made MusicTick re-source the element (aborting its fetch) every 25 Hz tick.
+    return !deck.element.paused || deck.startHeld
+  }
+
+  /** Starts `slot`'s element and tracks the `play()` promise so a held start is not mistaken for a stopped song. */
+  private startDeck(slot: MusicDeckSlot): void {
+    slot.startToken += 1
+    const token = slot.startToken
+    slot.startHeld = true
+    const p = slot.element.play() as Promise<void> | undefined
+    if (p === undefined || typeof p.then !== 'function') {
+      slot.startHeld = false
+      return
+    }
+    p.then(
+      () => {
+        if (slot.startToken === token) {
+          slot.startHeld = false
+        }
+      },
+      (err: unknown) => {
+        if (slot.startToken !== token) return
+        // `AbortError`: the start was cancelled by a pause or reload of the element that did not go
+        // through `haltDeck()`. Nothing is waiting to play any more, which is the removed-record case
+        // of `0x6FB37D20`, so the deck reads as stopped and MusicTick restarts curSong.
+        // Any other rejection keeps the hold: `NotAllowedError` is the autoplay gate (the start is
+        // still wanted and `unlock()` resumes it), and a source that cannot be loaded would only be
+        // requested again on every tick.
+        if ((err as { name?: unknown } | null)?.name === 'AbortError') {
+          slot.startHeld = false
+        }
+        if (this.activeDeck === slot) {
+          this.pendingResumeDeck = slot
+        }
+      },
+    )
+  }
+
+  /** Pauses `slot`'s element and drops any held start, so the deck reads as stopped. */
+  private haltDeck(slot: MusicDeckSlot): void {
+    this.clearPendingSeek(slot)
+    slot.startToken += 1
+    slot.startHeld = false
+    slot.element.pause()
+  }
+
+  /** Removes any pending `loadedmetadata`/`error` deferred-seek listener on `slot` and invalidates its token. */
+  private clearPendingSeek(slot: MusicDeckSlot): void {
+    slot.seekToken += 1
+    if (slot.pendingSeekCleanup !== null) {
+      slot.pendingSeekCleanup()
+      slot.pendingSeekCleanup = null
+    }
+  }
+
+  private scheduleDeferredSeek(slot: MusicDeckSlot, seekSec: number): void {
+    const el = slot.element
+    const token = slot.seekToken
+    const expectedTrackId = slot.trackId
+    const applySeek = (): void => {
+      if (slot.seekToken !== token || slot.trackId !== expectedTrackId) {
+        el.removeEventListener('loadedmetadata', applySeek)
+        el.removeEventListener('error', cancelSeek)
+        return
+      }
+      this.clearPendingSeek(slot)
+      try {
+        el.currentTime = seekSec
+      } catch {
+        /* ignore if element remains unseekable after metadata */
+      }
+    }
+    const cancelSeek = (): void => {
+      if (slot.seekToken === token) {
+        this.clearPendingSeek(slot)
+      } else {
+        el.removeEventListener('loadedmetadata', applySeek)
+        el.removeEventListener('error', cancelSeek)
+      }
+    }
+    el.addEventListener('loadedmetadata', applySeek)
+    el.addEventListener('error', cancelSeek)
+    slot.pendingSeekCleanup = () => {
+      el.removeEventListener('loadedmetadata', applySeek)
+      el.removeEventListener('error', cancelSeek)
+    }
+  }
+
+  /**
+   * `D2sound!#10039` (`0x6F9B66F0`, `OpenStream`): seeks `slot` to `seekSec` synchronously when
+   * metadata is available (`readyState !== 0`), or defers a non-zero seek to `loadedmetadata` when
+   * `readyState === 0` (`HAVE_NOTHING`) so `Block 1..3` resume/random offsets are not silently dropped.
+   */
+  private seekDeck(slot: MusicDeckSlot, seekSec: number): void {
+    this.clearPendingSeek(slot)
+    if (!Number.isFinite(seekSec) || seekSec < 0) return
+    const el = slot.element
+    if (el.readyState === 0) {
+      if (seekSec > 0) {
+        this.scheduleDeferredSeek(slot, seekSec)
+      }
+      return
+    }
+    try {
+      el.currentTime = seekSec
+    } catch {
+      if (seekSec > 0) {
+        this.scheduleDeferredSeek(slot, seekSec)
+      }
+    }
+  }
+
+  /**
+   * `D2Client.dll 0x6FB382B4..0x6FB382D3` (`Fade`): arms a fade-out to 0 over `fadeOutTicks` without
+   * restarting or extending an already-active fade-out that ends at or before `now + fadeOutTicks`.
+   */
+  private beginDeckFadeOut(slot: MusicDeckSlot, fadeOutTicks: number, fallbackGain: number): void {
+    if (
+      slot.fade !== null &&
+      slot.fade.toGain === 0 &&
+      slot.fade.pauseOnComplete &&
+      slot.fade.durationTicks - slot.fade.elapsedTicks <= fadeOutTicks
+    ) {
+      return
+    }
+    const fromGain =
+      slot.fade !== null
+        ? slot.gainValue
+        : slot.gainValue > 0
+          ? slot.gainValue
+          : fallbackGain
+    slot.fade = {
+      fromGain,
+      toGain: 0,
+      elapsedTicks: 0,
+      durationTicks: fadeOutTicks,
+      pauseOnComplete: true,
+    }
+  }
+
+  private stopSoundById113c(soundId: number): void {
+    if (soundId <= 0) return
+    if (this.activeTrackId === soundId) {
+      this.activeTrackId = 0
+      this.activeDeck = null
+    }
+    if (this.deckA === null || this.deckB === null) return
+    for (const slot of [this.deckA, this.deckB]) {
+      if (slot.trackId === soundId) {
+        slot.fade = null
+        slot.gainValue = 0
+        slot.trackId = 0
+        this.syncDeckGain(slot)
+        this.haltDeck(slot)
+      }
+    }
+  }
+
   private resumeSavedBgm(): void {
     const saved = this.savedBgmState
     this.savedBgmState = null
@@ -321,6 +564,10 @@ export class MusicStreamer {
       trackId: 0,
       gainValue: 0,
       fade: null,
+      startHeld: false,
+      startToken: 0,
+      pendingSeekCleanup: null,
+      seekToken: 0,
     }
     const slotB: MusicDeckSlot = {
       label: 'B',
@@ -330,6 +577,10 @@ export class MusicStreamer {
       trackId: 0,
       gainValue: 0,
       fade: null,
+      startHeld: false,
+      startToken: 0,
+      pendingSeekCleanup: null,
+      seekToken: 0,
     }
     elA.addEventListener('ended', () => this.handleDeckEnded(slotA))
     elB.addEventListener('ended', () => this.handleDeckEnded(slotB))
@@ -497,16 +748,11 @@ export class MusicStreamer {
   private handleDeckEnded(slot: MusicDeckSlot): void {
     const track = getMusicTrack113c(slot.trackId)
     if (track !== undefined && slot.element.loop) {
-      slot.element.currentTime = 0
-      const p = slot.element.play()
-      if (p && typeof p.catch === 'function') {
-        p.catch(() => {
-          this.pendingResumeDeck = slot
-        })
-      }
+      this.seekDeck(slot, 0)
+      this.startDeck(slot)
       return
     }
-    slot.element.pause()
+    this.haltDeck(slot)
     if (this.isQuestStingerId(slot.trackId)) {
       if (slot !== this.activeDeck) return
       const cb = this.stingerOnEnded
@@ -514,9 +760,13 @@ export class MusicStreamer {
       if (cb !== null) {
         cb()
       }
-      this.questStingerEndTick = null
-      if (this.savedBgmState !== null) {
-        this.resumeSavedBgm()
+      // 0x6faf581d..0x6faf5829: when an explicit duration override (`[0x6fbcc370]`) is active,
+      // wait until `currentTick >= questStingerEndTick` before resuming BGM; only resume
+      // immediately on deck-ended when no timed override end tick was armed.
+      if (this.questStingerEndTick === null) {
+        if (this.savedBgmState !== null) {
+          this.resumeSavedBgm()
+        }
       }
       return
     }
@@ -528,7 +778,7 @@ export class MusicStreamer {
    * Never touches quest stingers (`4685..4698`), and uses `Fade Out == 0` -> immediate stop without
    * an invented 35-tick fallback.
    */
-  fadeOutBgm(immediate = false): void {
+  fadeOutBgm(immediate = false, preserveResumeMarker = false): void {
     this.pendingResumeDeck = null
     if (this.activeDeck !== null && !this.isQuestStingerId(this.activeDeck.trackId)) {
       this.activeTrackId = 0
@@ -539,32 +789,19 @@ export class MusicStreamer {
       if (this.isQuestStingerId(slot.trackId)) continue
       if (slot.trackId <= 0) continue
       const wasPlaying = !slot.element.paused
-      if (wasPlaying && slot.element.currentTime > 0) {
+      if (!preserveResumeMarker && wasPlaying && slot.element.currentTime > 0) {
         this.updateResumeMarkerForDeck(slot)
       }
       const track = getMusicTrack113c(slot.trackId)
       const fadeOutTicks = track !== undefined && track.fadeOut > 0 ? track.fadeOut : 0
       if (!immediate && wasPlaying && fadeOutTicks > 0) {
-        const fromGain =
-          slot.fade !== null
-            ? slot.gainValue
-            : slot.gainValue > 0
-              ? slot.gainValue
-              : track !== undefined
-                ? this.computeTrackTargetGain(track)
-                : 0
-        slot.fade = {
-          fromGain,
-          toGain: 0,
-          elapsedTicks: 0,
-          durationTicks: fadeOutTicks,
-          pauseOnComplete: true,
-        }
+        const fallbackGain = track !== undefined ? this.computeTrackTargetGain(track) : 0
+        this.beginDeckFadeOut(slot, fadeOutTicks, fallbackGain)
       } else {
         slot.fade = null
         slot.gainValue = 0
         this.syncDeckGain(slot)
-        slot.element.pause()
+        this.haltDeck(slot)
       }
     }
   }
@@ -585,7 +822,7 @@ export class MusicStreamer {
     if (this.activeTrackId === soundId && this.activeDeck !== null && !this.activeDeck.element.paused) {
       if (opts?.blockIndex !== undefined) {
         const seekSec = this.resolveSeekSeconds(track, opts)
-        this.activeDeck.element.currentTime = seekSec
+        this.seekDeck(this.activeDeck, seekSec)
       }
       return true
     }
@@ -596,7 +833,7 @@ export class MusicStreamer {
     const incomingDeck = prevDeck === slotA ? slotB : slotA
 
     if (!incomingDeck.element.paused) {
-      incomingDeck.element.pause()
+      this.haltDeck(incomingDeck)
     }
 
     if (prevDeck !== null && prevDeck !== incomingDeck) {
@@ -608,7 +845,7 @@ export class MusicStreamer {
           prevDeck.fade = null
           prevDeck.gainValue = 0
           this.syncDeckGain(prevDeck)
-          prevDeck.element.pause()
+          this.haltDeck(prevDeck)
         } else if (this.isQuestStingerId(prevDeck.trackId)) {
           // 0x6fb388b0 (#1757): quest stingers (4685..4698) are never faded by BGM selection
           prevDeck.fade = null
@@ -617,45 +854,30 @@ export class MusicStreamer {
           const fadeOutTicks =
             prevTrack !== undefined && prevTrack.fadeOut > 0 ? prevTrack.fadeOut : 0
           if (fadeOutTicks > 0) {
-            const fromGain =
-              prevDeck.fade !== null
-                ? prevDeck.gainValue
-                : prevDeck.gainValue > 0
-                  ? prevDeck.gainValue
-                  : this.computeTrackTargetGain(prevTrack ?? track)
-            prevDeck.fade = {
-              fromGain,
-              toGain: 0,
-              elapsedTicks: 0,
-              durationTicks: fadeOutTicks,
-              pauseOnComplete: true,
-            }
+            this.beginDeckFadeOut(prevDeck, fadeOutTicks, this.computeTrackTargetGain(prevTrack ?? track))
           } else {
             prevDeck.fade = null
             prevDeck.gainValue = 0
             this.syncDeckGain(prevDeck)
-            prevDeck.element.pause()
+            this.haltDeck(prevDeck)
           }
         }
       } else {
         prevDeck.fade = null
         prevDeck.gainValue = 0
         this.syncDeckGain(prevDeck)
-        prevDeck.element.pause()
+        this.haltDeck(prevDeck)
       }
     }
 
     const targetGain = this.computeTrackTargetGain(track)
     incomingDeck.fade = null
     incomingDeck.trackId = soundId
+    this.clearPendingSeek(incomingDeck)
     incomingDeck.element.src = track.url
     incomingDeck.element.loop = opts?.loop ?? track.loop
     const seekSec = this.resolveSeekSeconds(track, opts)
-    try {
-      incomingDeck.element.currentTime = seekSec
-    } catch {
-      /* ignore browser InvalidStateError when seeking before metadata is loaded */
-    }
+    this.seekDeck(incomingDeck, seekSec)
 
     const usedResumeMarker =
       opts?.blockIndex === undefined &&
@@ -682,19 +904,17 @@ export class MusicStreamer {
     this.activeTrackId = soundId
     if (this.isInGameBgmId(soundId)) {
       this.ticksSinceResumeScan = 0
+      if (this.inGameSongId !== 0) {
+        this.inGameSongId = soundId
+        this.pendingRoomSongId = null
+        this.pendingRoomOpts = undefined
+      }
     }
     if (opts?.onEnded !== undefined) {
       this.stingerOnEnded = opts.onEnded
     }
 
-    const playPromise = incomingDeck.element.play()
-    if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch(() => {
-        if (this.activeDeck === incomingDeck) {
-          this.pendingResumeDeck = incomingDeck
-        }
-      })
-    }
+    this.startDeck(incomingDeck)
     return true
   }
 
@@ -712,11 +932,14 @@ export class MusicStreamer {
 
   playOptionsMusic(): boolean {
     this.inGameSongId = 0
+    this.lastLevelId = -1
     this.pendingRoomSongId = null
     this.pendingRoomOpts = undefined
     this.savedBgmState = null
     this.stingerOnEnded = null
     this.pendingQuestStinger = null
+    this.pendingOverrideSpeech = null
+    this.overrideSongId = 0
     this.questStingerEndTick = null
     this.bgmMuteUntilTick = null
     return this.playTrack(MUSIC_OPTIONS_SOUND_ID_113C)
@@ -728,11 +951,14 @@ export class MusicStreamer {
 
   playTitleMusic(): boolean {
     this.inGameSongId = 0
+    this.lastLevelId = -1
     this.pendingRoomSongId = null
     this.pendingRoomOpts = undefined
     this.savedBgmState = null
     this.stingerOnEnded = null
     this.pendingQuestStinger = null
+    this.pendingOverrideSpeech = null
+    this.overrideSongId = 0
     this.questStingerEndTick = null
     this.bgmMuteUntilTick = null
     return this.playTrack(MUSIC_TITLE_SOUND_ID_113C)
@@ -740,11 +966,14 @@ export class MusicStreamer {
 
   playActIntroMusic(act: number): boolean {
     this.inGameSongId = 0
+    this.lastLevelId = -1
     this.pendingRoomSongId = null
     this.pendingRoomOpts = undefined
     this.savedBgmState = null
     this.stingerOnEnded = null
     this.pendingQuestStinger = null
+    this.pendingOverrideSpeech = null
+    this.overrideSongId = 0
     this.questStingerEndTick = null
     this.bgmMuteUntilTick = null
     const targetId = act === 4 || act === 5 ? MUSIC_ACT5_INTRO_SOUND_ID_113C : MUSIC_OPTIONS_SOUND_ID_113C
@@ -755,9 +984,13 @@ export class MusicStreamer {
     return this.playActIntroMusic(act)
   }
 
-  private applyRoomSongSelection(rawSong: number, opts?: PlayTrackOptions): boolean {
+  private applyRoomSongSelection(rawSong: number, opts?: PlayTrackOptions, levelId?: number): boolean {
     const song = this.isInGameBgmId(rawSong) ? rawSong : 0
-    this.roomStampTick = this.currentTick
+    // D2Client.dll 0x6FAF5689..0x6FAF569B: stamp `roomStampTick` ([0x6fbcc340]) ONLY when level changes.
+    if (levelId === undefined || levelId !== this.lastLevelId) {
+      this.lastLevelId = levelId ?? -1
+      this.roomStampTick = this.currentTick
+    }
     this.pendingRoomSongId = song
     this.pendingRoomOpts = opts
 
@@ -786,10 +1019,7 @@ export class MusicStreamer {
 
     // D2Client.dll 0x6FAF581D..0x6FAF5829: while a timed BGM mute (code 37) or scheduled quest stinger window
     // is active (`nowTick < [0x6FBCC370]`), keep BGM muted and defer resumption until the window expires.
-    if (
-      (this.bgmMuteUntilTick !== null && this.currentTick < this.bgmMuteUntilTick) ||
-      this.pendingQuestStinger !== null
-    ) {
+    if (this.isOverrideActive()) {
       this.savedBgmState = {
         soundId: song,
         resumeBlock: this.savedBgmState?.resumeBlock ?? false,
@@ -813,7 +1043,7 @@ export class MusicStreamer {
 
   onEnterArea(levelId: number, opts?: PlayTrackOptions): boolean {
     const env = getSoundEnvironForLevel113c(levelId)
-    return this.applyRoomSongSelection(env.song, opts)
+    return this.applyRoomSongSelection(env.song, opts, levelId)
   }
 
   enterArea(levelId: number, opts?: PlayTrackOptions): boolean {
@@ -830,26 +1060,20 @@ export class MusicStreamer {
 
   playQuestStinger(
     soundId: number,
-    onEndedOrOpts?:
-      | (() => void)
-      | {
-          readonly delayTicks?: number | undefined
-          readonly durationTicks?: number | undefined
-          readonly resumeBlock?: boolean | undefined
-          readonly onEnded?: (() => void) | undefined
-        },
+    onEndedOrOpts?: (() => void) | QuestStingerOverrideOptions113c,
   ): boolean {
+    const opts = typeof onEndedOrOpts === 'function' ? { onEnded: onEndedOrOpts } : (onEndedOrOpts ?? {})
+    const isSilenceOverride = soundId === 0
     if (
       typeof soundId !== 'number' ||
       !Number.isInteger(soundId) ||
-      !this.isQuestStingerId(soundId)
+      (!isSilenceOverride && !this.isQuestStingerId(soundId))
     ) {
       return false
     }
-    const track = getMusicTrack113c(soundId)
-    if (track === undefined) return false
+    const track = isSilenceOverride ? undefined : getMusicTrack113c(soundId)
+    if (!isSilenceOverride && track === undefined) return false
 
-    const opts = typeof onEndedOrOpts === 'function' ? { onEnded: onEndedOrOpts } : (onEndedOrOpts ?? {})
     const delayTicks =
       typeof opts.delayTicks === 'number' && Number.isFinite(opts.delayTicks) && opts.delayTicks > 0
         ? Math.trunc(opts.delayTicks)
@@ -858,31 +1082,78 @@ export class MusicStreamer {
       typeof opts.durationTicks === 'number' && Number.isFinite(opts.durationTicks) && opts.durationTicks > 0
         ? Math.trunc(opts.durationTicks)
         : 0
-    const resumeBlock = opts.resumeBlock !== false
+    const resumeBlockIdx =
+      typeof opts.resumeBlock === 'number'
+        ? Math.max(0, Math.trunc(opts.resumeBlock))
+        : opts.resumeBlock === false
+          ? 0
+          : 1
+    const resumeBlock = resumeBlockIdx > 0
 
+    // D2Client.dll 0x6FAF559F..0x6FAF55EB: write explicit resume offset ONLY when BGM is actively playing
+    // (`IsSoundPlaying(inGameSongId)`): ebx == 0 -> 0; ebx > 0 -> Sounds.txt[song].Block[ebx].
     if (
       this.activeDeck !== null &&
+      !this.activeDeck.element.paused &&
       this.isInGameBgmId(this.activeTrackId)
     ) {
-      // 0x6faf5570 (#1755): save the interrupted BGM's next Block 1..3 marker in [0x6fbc75b8]
-      if (resumeBlock) {
-        this.updateResumeMarkerForDeck(this.activeDeck)
-      }
+      this.writeExplicitOverrideResumeMarker(this.activeTrackId, resumeBlockIdx)
       this.savedBgmState = {
         soundId: this.activeTrackId,
         resumeBlock,
       }
       this.ticksSinceResumeScan = 0
-    } else if (this.savedBgmState !== null && !resumeBlock) {
-      this.savedBgmState = { soundId: this.savedBgmState.soundId, resumeBlock: false }
+    } else if (this.inGameSongId > 0 && this.isInGameBgmId(this.inGameSongId)) {
+      this.savedBgmState = {
+        soundId: this.inGameSongId,
+        resumeBlock,
+      }
+    } else if (this.savedBgmState !== null) {
+      this.savedBgmState = { soundId: this.savedBgmState.soundId, resumeBlock }
+    }
+
+    // D2Client.dll 0x6FAF561D..0x6FAF564A: arm delayed override speech when enableSpeech != 0 & speechId > 0.
+    const speechId = typeof opts.speechId === 'number' && Number.isInteger(opts.speechId) && opts.speechId > 0 ? opts.speechId : 0
+    const enableSpeech = opts.enableSpeech ?? speechId > 0
+    const speechDelayTicks =
+      typeof opts.speechDelayTicks === 'number' && Number.isFinite(opts.speechDelayTicks) && opts.speechDelayTicks > 0
+        ? Math.trunc(opts.speechDelayTicks)
+        : 0
+    if (enableSpeech && speechId > 0) {
+      this.pendingOverrideSpeech = {
+        speechId,
+        fireAtTick: this.currentTick + speechDelayTicks,
+        ...(opts.onOverrideSpeech !== undefined ? { onFire: opts.onOverrideSpeech } : {}),
+      }
+    } else {
+      this.pendingOverrideSpeech = null
     }
 
     const endTick = durationTicks > 0 ? this.currentTick + durationTicks : null
     this.stingerOnEnded = opts.onEnded ?? null
+    this.overrideSongId = soundId
+
+    if (isSilenceOverride) {
+      // Timed silence (`0x6FAD3309` Countess `0x2C` code 37: songId=0, total=0x5DC=1500, ebx=0)
+      this.pendingQuestStinger = null
+      this.questStingerEndTick = endTick
+      this.bgmMuteUntilTick = endTick
+      this.fadeOutBgm(false, true)
+      // Also silence any currently playing quest stinger so silence override takes effect immediately.
+      if (this.activeDeck !== null && this.isQuestStingerId(this.activeDeck.trackId)) {
+        this.activeDeck.fade = null
+        this.activeDeck.gainValue = 0
+        this.syncDeckGain(this.activeDeck)
+        this.haltDeck(this.activeDeck)
+        this.activeDeck = null
+        this.activeTrackId = 0
+      }
+      return true
+    }
 
     if (delayTicks > 0) {
-      // D2Client.dll 0x6FAF55F2..0x6FAF564A: fade out BGM immediately at t0, schedule stinger at
-      // t0 + delayTicks, and schedule BGM resume at t0 + durationTicks (NOT fireAtTick + durationTicks).
+      // D2Client.dll 0x6FAF55F2..0x6FAF564A: fade out BGM immediately at t0 (preserving explicit
+      // resume marker written above), schedule stinger at t0 + delayTicks, and schedule end at t0 + durationTicks.
       this.pendingQuestStinger = {
         soundId,
         fireAtTick: this.currentTick + delayTicks,
@@ -892,12 +1163,14 @@ export class MusicStreamer {
         ...(opts.onEnded !== undefined ? { onEnded: opts.onEnded } : {}),
       }
       this.questStingerEndTick = endTick
-      this.fadeOutBgm(false)
+      this.fadeOutBgm(false, true)
       return true
     }
 
     this.pendingQuestStinger = null
     this.questStingerEndTick = endTick
+    // Note: playTrack(stingerId) already fades out the previous BGM deck without overwriting
+    // resumeBlockFrames (`!this.isQuestStingerId(soundId)` guard) and assigns the opposite deck.
     return this.playTrack(soundId, {
       loop: false,
       ...(opts.onEnded !== undefined ? { onEnded: opts.onEnded } : {}),
@@ -908,59 +1181,43 @@ export class MusicStreamer {
    * `D2Client.dll 0x6FAD3309 -> 0x6FAF5570(0, 0, durationTicks, speechId, 0, 0)` with `ebx=resumeBlock`:
    * Mutes active in-game BGM for `durationTicks` (e.g. `0x2C` code 37 = `0x5DC` = 1500 ticks) and resumes BGM afterward.
    */
-  muteBgmForTicks(durationTicks: number, resumeBlock = false): void {
+  muteBgmForTicks(durationTicks: number, resumeBlock: boolean | number = false): void {
     const ticks = Number.isFinite(durationTicks) ? Math.trunc(durationTicks) : 0
     if (ticks <= 0) return
-    if (this.activeDeck !== null && this.isInGameBgmId(this.activeTrackId)) {
-      if (resumeBlock) {
-        this.updateResumeMarkerForDeck(this.activeDeck)
-      }
-      this.savedBgmState = {
-        soundId: this.activeTrackId,
-        resumeBlock,
-      }
-      this.ticksSinceResumeScan = 0
-    }
-    this.bgmMuteUntilTick = this.currentTick + ticks
-    this.fadeOutBgm(false)
+    this.playQuestStinger(0, { durationTicks: ticks, resumeBlock })
   }
 
   private stepOneTick(): void {
     this.currentTick += 1
 
-    if (this.pendingQuestStinger !== null && this.currentTick >= this.pendingQuestStinger.fireAtTick) {
-      const pending = this.pendingQuestStinger
-      this.pendingQuestStinger = null
-      this.questStingerEndTick = pending.endTick
-      this.stingerOnEnded = pending.onEnded ?? null
-      this.playTrack(pending.soundId, {
-        loop: false,
-        ...(pending.onEnded !== undefined ? { onEnded: pending.onEnded } : {}),
-      })
-    }
-
-    if (this.questStingerEndTick !== null && this.currentTick >= this.questStingerEndTick) {
-      this.questStingerEndTick = null
-      this.pendingQuestStinger = null
-      if (this.isQuestStingerId(this.activeTrackId)) {
-        const cb = this.stingerOnEnded
-        this.stingerOnEnded = null
-        if (cb !== null) cb()
-      }
-      if (this.savedBgmState !== null) {
-        this.resumeSavedBgm()
-      }
-    }
-
-    if (this.bgmMuteUntilTick !== null && this.currentTick >= this.bgmMuteUntilTick) {
-      this.bgmMuteUntilTick = null
-      if (this.activeTrackId === 0 && this.savedBgmState !== null) {
-        this.resumeSavedBgm()
+    // 1. Step deck playback advances & fades (always runs every 25 Hz frame).
+    if (this.deckA !== null && this.deckB !== null) {
+      for (const slot of [this.deckA, this.deckB]) {
+        if (!slot.element.paused && typeof slot.element.advance === 'function') {
+          slot.element.advance(1 / 25)
+        }
+        if (slot.fade !== null) {
+          slot.fade.elapsedTicks += 1
+          if (slot.fade.elapsedTicks >= slot.fade.durationTicks) {
+            const pauseOnComplete = slot.fade.pauseOnComplete
+            slot.gainValue = slot.fade.toGain
+            slot.fade = null
+            this.syncDeckGain(slot)
+            if (pauseOnComplete) {
+              this.haltDeck(slot)
+            }
+          } else {
+            const alpha = slot.fade.elapsedTicks / slot.fade.durationTicks
+            slot.gainValue = slot.fade.fromGain + (slot.fade.toGain - slot.fade.fromGain) * alpha
+            this.syncDeckGain(slot)
+          }
+        }
       }
     }
 
+    // 2. Room-change song debounce (`0x6FAF574A`, 75 ticks) & mute/Song-0 fadeout (`0x6FAF576A..0x6FAF5782`).
+    const musicEnabled = this.isMusicEnabled()
     if (this.pendingRoomSongId !== null) {
-      const musicEnabled = this.isMusicEnabled()
       if (
         this.inGameSongId === 0 ||
         !musicEnabled ||
@@ -975,10 +1232,8 @@ export class MusicStreamer {
         if (nextSong === 0 || !musicEnabled) {
           this.savedBgmState = null
           this.fadeOutBgm(false)
-        } else if (
-          (this.bgmMuteUntilTick !== null && this.currentTick < this.bgmMuteUntilTick) ||
-          this.pendingQuestStinger !== null
-        ) {
+        } else if (this.isOverrideActive()) {
+          // Defer starting the new area's BGM until overrideEndTick elapses (`0x6FAF5829`).
           this.savedBgmState = {
             soundId: nextSong,
             resumeBlock: this.savedBgmState?.resumeBlock ?? false,
@@ -993,39 +1248,85 @@ export class MusicStreamer {
           this.playTrack(nextSong, effectiveOpts)
         }
       }
+    } else if (!musicEnabled && this.inGameSongId !== 0 && this.isPlayingTrack(this.inGameSongId)) {
+      this.fadeOutBgm(false)
     }
 
-    if (this.deckA === null || this.deckB === null) return
-    for (const slot of [this.deckA, this.deckB]) {
-      if (!slot.element.paused && typeof slot.element.advance === 'function') {
-        slot.element.advance(1 / 25)
+    // 3. Song-override scheduler (`0x6FAF5788..0x6FAF5844`):
+    //    (a) delayed override song (`0x6FAF5795..0x6FAF57C9`)
+    if (this.pendingQuestStinger !== null && this.currentTick >= this.pendingQuestStinger.fireAtTick) {
+      const pending = this.pendingQuestStinger
+      this.pendingQuestStinger = null
+      this.questStingerEndTick = pending.endTick
+      this.stingerOnEnded = pending.onEnded ?? null
+      this.overrideSongId = pending.soundId
+      this.playTrack(pending.soundId, {
+        loop: false,
+        ...(pending.onEnded !== undefined ? { onEnded: pending.onEnded } : {}),
+      })
+    }
+
+    //    (b) delayed override speech on gpPlayer ONLY when !IsUnitDead(gpPlayer) (`0x6FAF57D3..0x6FAF5813`)
+    if (this.pendingOverrideSpeech !== null && this.currentTick >= this.pendingOverrideSpeech.fireAtTick) {
+      const sp = this.pendingOverrideSpeech
+      this.pendingOverrideSpeech = null
+      const dead = this.options.isPlayerDead?.() === true
+      if (!dead) {
+        const cb = sp.onFire ?? this.options.onOverrideSpeech
+        cb?.(sp.speechId)
       }
-      if (slot.fade !== null) {
-        slot.fade.elapsedTicks += 1
-        if (slot.fade.elapsedTicks >= slot.fade.durationTicks) {
-          const pauseOnComplete = slot.fade.pauseOnComplete
-          slot.gainValue = slot.fade.toGain
-          slot.fade = null
-          this.syncDeckGain(slot)
-          if (pauseOnComplete) {
-            slot.element.pause()
-          }
-        } else {
-          const alpha = slot.fade.elapsedTicks / slot.fade.durationTicks
-          slot.gainValue = slot.fade.fromGain + (slot.fade.toGain - slot.fade.fromGain) * alpha
-          this.syncDeckGain(slot)
+    }
+
+    //    (c) early return while `currentTick < overrideEndTick` (`0x6FAF5823..0x6FAF5829: jb 0x6FAF595E`),
+    //        suppressing BGM auto-restart and resume scanning until override expires.
+    const activeEndTick = this.questStingerEndTick ?? this.bgmMuteUntilTick
+    if (activeEndTick !== null && this.currentTick < activeEndTick) {
+      return
+    }
+
+    //    (d) override expiry (`0x6FAF582F..0x6FAF5844`): clear active flag and explicitly stop `overrideSongId` (`0x6FB38930`).
+    if (activeEndTick !== null && this.currentTick >= activeEndTick) {
+      const expiredSongId = this.overrideSongId
+      this.questStingerEndTick = null
+      this.bgmMuteUntilTick = null
+      this.pendingQuestStinger = null
+      this.pendingOverrideSpeech = null
+      this.overrideSongId = 0
+      if (expiredSongId > 0) {
+        if (this.isQuestStingerId(expiredSongId)) {
+          const cb = this.stingerOnEnded
+          this.stingerOnEnded = null
+          if (cb !== null) cb()
         }
+        this.stopSoundById113c(expiredSongId)
+      }
+      if (this.inGameSongId !== 0 && musicEnabled) {
+        this.savedBgmState = null
+        this.playTrack(this.inGameSongId)
+      } else if (this.savedBgmState !== null && musicEnabled) {
+        this.resumeSavedBgm()
       }
     }
 
-    // 0x6faf58e2–0x6faf5958 (#1755): every 125 ticks update the playing song's next Block 1..3 marker
+    // 4. Unmute / periodic BGM auto-restart loop (`0x6FAF5849..0x6FAF58A8`):
+    //    whenever `curSong != 0 && musicEnabled && !IsSoundPlaying(curSong)`, restart `curSong` from resume offset.
+    if (
+      this.inGameSongId !== 0 &&
+      musicEnabled &&
+      !this.isPlayingTrack(this.inGameSongId) &&
+      !this.isQuestStingerId(this.activeTrackId)
+    ) {
+      this.playTrack(this.inGameSongId)
+    }
+
+    // 5. Resume block marker scan (`0x6FAF58E2..0x6FAF5958`): strictly `curTick > lastScanTick + 0x7d` (`> 125`, i.e. 126 ticks).
     if (
       this.activeDeck !== null &&
       !this.activeDeck.element.paused &&
       this.isInGameBgmId(this.activeTrackId)
     ) {
       this.ticksSinceResumeScan += 1
-      if (this.ticksSinceResumeScan >= MUSIC_RESUME_SCAN_TICKS_113C) {
+      if (this.ticksSinceResumeScan > MUSIC_RESUME_SCAN_TICKS_113C) {
         this.ticksSinceResumeScan = 0
         this.updateResumeMarkerForDeck(this.activeDeck)
       }
@@ -1039,12 +1340,33 @@ export class MusicStreamer {
     }
   }
 
-  soundTick(_gameTick?: number): void {
+  soundTick(gameTick?: number): void {
+    if (gameTick !== undefined && Number.isInteger(gameTick) && gameTick >= 0) {
+      if (this.lastSyncedGameTick === null) {
+        this.lastSyncedGameTick = gameTick
+        this.stepOneTick()
+        return
+      }
+      if (gameTick === this.lastSyncedGameTick) {
+        return
+      }
+      if (gameTick < this.lastSyncedGameTick) {
+        this.lastSyncedGameTick = gameTick
+        this.stepOneTick()
+        return
+      }
+      const delta = Math.min(gameTick - this.lastSyncedGameTick, 250)
+      this.lastSyncedGameTick = gameTick
+      for (let i = 0; i < delta; i += 1) {
+        this.stepOneTick()
+      }
+      return
+    }
     this.stepOneTick()
   }
 
-  update(_gameTick?: number): void {
-    this.stepOneTick()
+  update(gameTick?: number): void {
+    this.soundTick(gameTick)
   }
 
   unlock(): void {
@@ -1058,14 +1380,7 @@ export class MusicStreamer {
           : null
     if (deck !== null) {
       this.pendingResumeDeck = null
-      const p = deck.element.play()
-      if (p && typeof p.catch === 'function') {
-        p.catch(() => {
-          if (this.activeDeck === deck) {
-            this.pendingResumeDeck = deck
-          }
-        })
-      }
+      this.startDeck(deck)
     }
   }
 
@@ -1105,26 +1420,95 @@ export class MusicStreamer {
     this.applySettings()
   }
 
-  stop(): void {
+  private clearPlaybackState(): void {
     this.inGameSongId = 0
+    this.lastLevelId = -1
     this.pendingRoomSongId = null
     this.pendingRoomOpts = undefined
     this.ticksSinceResumeScan = 0
+    this.lastSyncedGameTick = null
     this.savedBgmState = null
     this.stingerOnEnded = null
     this.pendingQuestStinger = null
+    this.pendingOverrideSpeech = null
+    this.overrideSongId = 0
     this.questStingerEndTick = null
     this.bgmMuteUntilTick = null
     this.pendingResumeDeck = null
     this.activeTrackId = 0
     this.activeDeck = null
+  }
+
+  /**
+   * `D2Client.dll 0x6FB388B0` (`StopMusic`): clears pending/current in-game song selection and
+   * fades out active BGM using each track's `Sounds.txt` `Fade Out` (or stops immediately when
+   * `immediate === true`).
+   */
+  stopMusic(immediate = false): void {
+    this.inGameSongId = 0
+    this.pendingRoomSongId = null
+    this.pendingRoomOpts = undefined
+    this.fadeOutBgm(immediate)
+  }
+
+  stop(): void {
+    this.clearPlaybackState()
     if (this.deckA === null || this.deckB === null) return
     for (const slot of [this.deckA, this.deckB]) {
       slot.fade = null
       slot.gainValue = 0
       slot.trackId = 0
       this.syncDeckGain(slot)
-      slot.element.pause()
+      this.haltDeck(slot)
+    }
+  }
+
+  /**
+   * `D2Client.dll 0x6FAF5520` (`MusicReset`, called by `SoundGameInit` `0x6FB0EFC4` and
+   * `ExitGamePlayCutScene` `0x6FB39AA5`): stops playback, resets tick/room stamps, and zeroes the
+   * 28-entry per-song resume-marker table (`[0x6fbc75b8]`).
+   */
+  reset(): void {
+    this.stop()
+    this.resumeBlockFrames.fill(0)
+    this.currentTick = 0
+    this.roomStampTick = 0
+  }
+
+  /**
+   * Clears logical playback state for `D2sound!#10023` global exit fade-out, pausing non-WebAudio or
+   * idle decks immediately while keeping actively playing WebAudio-routed decks running until
+   * `haltUnownedDecks()` runs at the end of the 180 ms `masterGain` ramp.
+   */
+  stopForGlobalFade(): boolean {
+    this.clearPlaybackState()
+    if (this.deckA === null || this.deckB === null) return false
+    let deferred = false
+    for (const slot of [this.deckA, this.deckB]) {
+      slot.fade = null
+      slot.trackId = 0
+      this.clearPendingSeek(slot)
+      if (slot.sourceNode !== null && slot.gainNode !== null && !slot.element.paused && slot.gainValue > 0) {
+        deferred = true
+      } else {
+        slot.gainValue = 0
+        this.syncDeckGain(slot)
+        this.haltDeck(slot)
+      }
+    }
+    return deferred
+  }
+
+  /** Halts any deck detached by `stopForGlobalFade()` (`trackId === 0` and not `activeDeck`). */
+  haltUnownedDecks(): void {
+    if (this.deckA === null || this.deckB === null) return
+    for (const slot of [this.deckA, this.deckB]) {
+      if (slot.trackId === 0 && slot !== this.activeDeck) {
+        slot.fade = null
+        slot.gainValue = 0
+        this.syncDeckGain(slot)
+        this.haltDeck(slot)
+      }
     }
   }
 

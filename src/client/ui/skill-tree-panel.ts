@@ -27,6 +27,13 @@ import {
 import { reportMissingArt } from '../../client/scene/world-renderer.ts'
 import { buildSkillTooltipLines } from '../../common/skills/skill-tooltip-builder.ts'
 import { PanelCloseButton } from './close-button.ts'
+import type { D2rSkillIconTint } from '../../common/ui/d2r-ui-assets.ts'
+import {
+  getGlobalD2rUiAssetsService,
+  type D2rUiAssetsService,
+  type ResolvedD2rSkillPanel,
+} from './d2r-ui-service.ts'
+import { drawResolvedSkillIcon } from './skill-icon-renderer.ts'
 
 export {
   getSkillName,
@@ -71,6 +78,140 @@ export const SKILL_CLOSE_BTN_BOUNDS = { x: 400 + 171, y: 60 + 385, w: 32, h: 32 
 /** Authentic D2Client.dll 1.13c ground truth grid offsets inside panel (ox=400, oy=60). */
 export const SKILL_TREE_COL_OFFSETS_X = [15, 84, 153] as const
 export const SKILL_TREE_ROW_OFFSETS_Y = [14, 82, 150, 218, 287, 355] as const
+
+export interface SkillPanelRect {
+  readonly x: number
+  readonly y: number
+  readonly w: number
+  readonly h: number
+}
+
+export interface SkillPanelLayoutGeometry {
+  readonly mode: '113c' | 'd2r'
+  readonly panelRect: SkillPanelRect
+  readonly treeBgRect: SkillPanelRect | null
+  readonly tabBgRect: SkillPanelRect
+  readonly tabHitRects: readonly [SkillPanelRect, SkillPanelRect, SkillPanelRect]
+  readonly tabTextRects: readonly [SkillPanelRect, SkillPanelRect, SkillPanelRect]
+  readonly titleRect: SkillPanelRect | null
+  readonly counterRect: SkillPanelRect | null
+  readonly closeRect: SkillPanelRect | null
+  readonly iconSize: number
+  readonly socketOffset: SkillPanelRect | null
+  readonly scale: number
+  readonly getNodeRect: (row: number, col: number) => SkillPanelRect
+}
+
+const RIGHT_DOCK_WIDTH = 400
+const D2R_PANEL_MAX_HEIGHT = 490
+const D2R_PANEL_TOP_Y = 2
+const RIGHT_DOCK_X = 400
+
+function mapSkillShadeToHdTint(shade: 0 | 1 | 3 | 4 | 5): D2rSkillIconTint {
+  if (shade === 1) return 'red'
+  if (shade === 3) return 'shade3'
+  if (shade === 4) return 'gold'
+  if (shade === 5) return 'dim'
+  return 'none'
+}
+
+/**
+ * Pure single-source-of-truth layout resolver shared by `draw()`, hit testing,
+ * close button bounds, and tooltip placement.
+ * - `hdPanel === null`: exact vanilla v1.13c vertical-tab layout (`320x432` at `x=400, y=60`).
+ * - `hdPanel !== null`: authentic D2R horizontal 3-Tab layout scaled to fit `400x553` right dock.
+ */
+export function resolveSkillPanelLayout(
+  hdPanel: ResolvedD2rSkillPanel | null,
+  characterClass: CharacterClassCode | null,
+  activeTab: 0 | 1 | 2,
+): SkillPanelLayoutGeometry {
+  if (hdPanel === null) {
+    const closeRect: SkillPanelRect | null =
+      characterClass === null
+        ? null
+        : {
+            x: SKILL_PANEL_ORIGIN.x + SKILL_CLOSE_BTN_OFFSET_X[characterClass][activeTab],
+            y: SKILL_PANEL_ORIGIN.y + 385,
+            w: 32,
+            h: 32,
+          }
+    const tabHitRects: [SkillPanelRect, SkillPanelRect, SkillPanelRect] = [
+      { x: SKILL_PANEL_ORIGIN.x + 230, y: 60 + 95, w: 90, h: 100 },
+      { x: SKILL_PANEL_ORIGIN.x + 230, y: 60 + 195, w: 90, h: 100 },
+      { x: SKILL_PANEL_ORIGIN.x + 230, y: 60 + 295, w: 90, h: 137 },
+    ]
+    return {
+      mode: '113c',
+      panelRect: { x: SKILL_PANEL_ORIGIN.x, y: SKILL_PANEL_ORIGIN.y, w: SKILL_PANEL_ORIGIN.width, h: SKILL_PANEL_ORIGIN.height },
+      treeBgRect: null,
+      tabBgRect: { x: SKILL_PANEL_ORIGIN.x, y: SKILL_PANEL_ORIGIN.y, w: 256, h: 432 },
+      tabHitRects,
+      tabTextRects: tabHitRects,
+      titleRect: null,
+      counterRect: null,
+      closeRect,
+      iconSize: 48,
+      socketOffset: null,
+      scale: 1,
+      getNodeRect: (row: number, col: number): SkillPanelRect => {
+        const colIdx = Math.max(0, Math.min(2, col - 1))
+        const rowIdx = Math.max(0, Math.min(5, row - 1))
+        return {
+          x: SKILL_PANEL_ORIGIN.x + (SKILL_TREE_COL_OFFSETS_X[colIdx] ?? (15 + colIdx * 69)),
+          y: SKILL_PANEL_ORIGIN.y + (SKILL_TREE_ROW_OFFSETS_Y[rowIdx] ?? (14 + rowIdx * 68)),
+          w: 48,
+          h: 48,
+        }
+      },
+    }
+  }
+
+  const l = hdPanel.layout
+  // Fit strictly inside 400x490 at y=2 (bottom <= 492, matching vanilla skill panel bottom)
+  // so the bottom `Skill Choices Remaining` counter never collides with the mana orb crest.
+  const scale = Math.min(RIGHT_DOCK_WIDTH / l.canvasW, D2R_PANEL_MAX_HEIGHT / l.canvasH)
+  const panelW = Math.round(l.canvasW * scale)
+  const panelH = Math.round(l.canvasH * scale)
+  const panelX = RIGHT_DOCK_X + Math.round((RIGHT_DOCK_WIDTH - panelW) / 2)
+  const panelY = D2R_PANEL_TOP_Y
+  const mapRect = (r: SkillPanelRect): SkillPanelRect => ({
+    x: panelX + r.x * scale,
+    y: panelY + r.y * scale,
+    w: r.w * scale,
+    h: r.h * scale,
+  })
+  const iconSize = l.iconSize * scale
+  return {
+    mode: 'd2r',
+    panelRect: { x: panelX, y: panelY, w: panelW, h: panelH },
+    treeBgRect: mapRect(l.treeBgRect),
+    tabBgRect: mapRect(l.tabBgRect),
+    tabHitRects: [mapRect(l.tabRects[0]), mapRect(l.tabRects[1]), mapRect(l.tabRects[2])],
+    tabTextRects: [mapRect(l.tabTextRects[0]), mapRect(l.tabTextRects[1]), mapRect(l.tabTextRects[2])],
+    titleRect: mapRect(l.titleRect),
+    counterRect: mapRect(l.counterRect),
+    closeRect: mapRect(l.cancelRect),
+    iconSize,
+    socketOffset: {
+      x: l.socketRect.x * scale,
+      y: l.socketRect.y * scale,
+      w: l.socketRect.w * scale,
+      h: l.socketRect.h * scale,
+    },
+    scale,
+    getNodeRect: (row: number, col: number): SkillPanelRect => {
+      const colIdx = Math.max(0, Math.min(2, col - 1))
+      const rowIdx = Math.max(0, Math.min(5, row - 1))
+      return {
+        x: panelX + l.skillCols[colIdx]! * scale,
+        y: panelY + l.skillRows[rowIdx]! * scale,
+        w: iconSize,
+        h: iconSize,
+      }
+    },
+  }
+}
 
 /**
  * Expansion `expansionstring.tbl` CHI entries for Druid & Assassin skill tree tabs (`StrSklTree26`..`StrSklTree34`),
@@ -373,6 +514,9 @@ export class SkillTreePanel {
   /** Per-skill bonus levels reported by the server (`0x21` bonus byte: +all/+class/+tab/+single). */
   readonly bonusLevels = new Map<number, number>()
   hoveredSkill: SkillNodeDef | null = null
+  /** Optional explicit D2R UI service override (defaults to `getGlobalD2rUiAssetsService()`). */
+  d2rUiService: D2rUiAssetsService | null | undefined = undefined
+  private hoveredCloseBtn = false
 
   private tabBgs = new Map<number, HTMLImageElement>()
   private skillIcons = new Map<number, HTMLImageElement>()
@@ -562,7 +706,14 @@ export class SkillTreePanel {
   formatSkillTooltipLines(skillId: number): FormattedTooltipLine[] {
     const vm = this.getTooltipViewModel(skillId)
     if (!vm) return []
-    return SkillTreePanel.formatSkillTooltipLines(vm, this.lang, this.showBasePlusBonusSkills)
+    const canAllocate = this.resolveSkillIconState113c(skillId).btnState !== -1
+    const hasAnyHardSkillPoints = Array.from(this.hardPoints.values()).some((v) => v > 0)
+    return SkillTreePanel.formatSkillTooltipLines(
+      vm,
+      this.lang,
+      this.showBasePlusBonusSkills,
+      { canAllocate, hasAnyHardSkillPoints },
+    )
   }
 
   getSkillTree(): readonly SkillNodeDef[] {
@@ -724,25 +875,37 @@ export class SkillTreePanel {
     return { x, y, w: 48, h: 48 }
   }
 
-  /** Close-button socket for the active class/tab; `null` while the class is unknown. */
+  private getEffectiveD2rService(): D2rUiAssetsService | null {
+    return this.d2rUiService === undefined ? getGlobalD2rUiAssetsService() : this.d2rUiService
+  }
+
+  private resolveActiveHdPanel(): ResolvedD2rSkillPanel | null {
+    if (this.characterClass === null) return null
+    const svc = this.getEffectiveD2rService()
+    if (svc === null || !svc.isSkillPanelActive()) return null
+    return svc.resolveHdSkillPanel(this.characterClass)
+  }
+
+  getActiveLayout(hdPanel?: ResolvedD2rSkillPanel | null): SkillPanelLayoutGeometry {
+    const resolved = hdPanel === undefined ? this.resolveActiveHdPanel() : hdPanel
+    return resolveSkillPanelLayout(resolved, this.characterClass, this.activeTab)
+  }
+
+  /** Close-button socket for the active class/tab (or D2R top-right close button); `null` while class is unknown. */
   getCloseButtonBounds(): { x: number; y: number; w: number; h: number } | null {
     if (this.characterClass === null) return null
-    const offsets = SKILL_CLOSE_BTN_OFFSET_X[this.characterClass]
-    const offsetX = offsets[this.activeTab]
-    return {
-      x: SKILL_PANEL_ORIGIN.x + offsetX,
-      y: SKILL_PANEL_ORIGIN.y + 385,
-      w: 32,
-      h: 32,
-    }
+    return this.getActiveLayout().closeRect
   }
 
   handleMouseMove(logicalX: number, logicalY: number): void {
     this.hoveredSkill = null
+    this.hoveredCloseBtn = false
     if (!this.visible) return
+    const layout = this.getActiveLayout()
+    this.hoveredCloseBtn = this.closeButton.contains(logicalX, logicalY)
     const tabNodes = this.getSkillTree().filter(n => n.tab === this.activeTab)
     for (const node of tabNodes) {
-      const r = SkillTreePanel.nodeScreenPos(node)
+      const r = layout.getNodeRect(node.row, node.col)
       if (logicalX >= r.x && logicalX <= r.x + r.w && logicalY >= r.y && logicalY <= r.y + r.h) {
         this.hoveredSkill = node
         return
@@ -759,17 +922,26 @@ export class SkillTreePanel {
     if (!this.visible) return false
     if (logicalX < 400) return false
 
-    // Close button (authentic per-class/per-tab 32x32 stone socket at y = oy + 385) —
-    // press only latches the depressed cell; the tree closes on mouse-up landing back
-    // on the button (see `handleMouseUp`).
+    const layout = this.getActiveLayout()
+
+    // Close button — press only latches the depressed cell; the tree closes on mouse-up
+    // landing back on the button (see `handleMouseUp`).
     if (this.closeButton.contains(logicalX, logicalY)) {
       this.closeButton.press(logicalX, logicalY)
       return true
     }
 
-    // Right vertical tabs (`x = 630..720`, full 90px tab column `ox + 230..320`)
-    if (logicalX >= SKILL_PANEL_ORIGIN.x + 230 && logicalX <= SKILL_PANEL_ORIGIN.x + 320) {
-      const vTabs = this.getVerticalTabs()
+    const vTabs = this.getVerticalTabs()
+    if (layout.mode === 'd2r') {
+      for (let i = 0; i < 3; i += 1) {
+        const tr = layout.tabHitRects[i]!
+        if (logicalX >= tr.x && logicalX <= tr.x + tr.w && logicalY >= tr.y && logicalY <= tr.y + tr.h && vTabs[i]) {
+          this.activeTab = vTabs[i]!.tab
+          return true
+        }
+      }
+    } else if (logicalX >= SKILL_PANEL_ORIGIN.x + 230 && logicalX <= SKILL_PANEL_ORIGIN.x + 320) {
+      // Right vertical tabs (`x = 630..720`, full 90px tab column `ox + 230..320`)
       if (logicalY >= 60 + 95 && logicalY < 60 + 195 && vTabs[0]) {
         this.activeTab = vTabs[0].tab
         return true
@@ -787,7 +959,7 @@ export class SkillTreePanel {
     // Skill nodes
     const tabNodes = this.getSkillTree().filter(n => n.tab === this.activeTab)
     for (const node of tabNodes) {
-      const r = SkillTreePanel.nodeScreenPos(node)
+      const r = layout.getNodeRect(node.row, node.col)
       if (logicalX >= r.x && logicalX <= r.x + r.w && logicalY >= r.y && logicalY <= r.y + r.h) {
         const iconState = this.resolveSkillIconState113c(node.skillId)
         if (iconState.btnState !== -1) {
@@ -833,6 +1005,12 @@ export class SkillTreePanel {
     skipTooltip = false,
   ): void {
     if (!this.visible) return
+    const d2rService = this.getEffectiveD2rService()
+    const hdPanel = this.resolveActiveHdPanel()
+    if (hdPanel !== null) {
+      this.drawD2rPanel(ctx, hdPanel, font, skipTooltip, d2rService)
+      return
+    }
     if (this.skillIcons.size === 0 && this.characterClass !== null) {
       this.preloadAssets()
     }
@@ -936,17 +1114,24 @@ export class SkillTreePanel {
       const icon = this.skillIcons.get(node.skillId)
       const { btnState, shade } = this.resolveSkillIconState113c(node.skillId)
 
-      if (icon && icon.complete && icon.naturalWidth > 0) {
-        const pressedImg = btnState === 1 ? this.pressedSkillIcons.get(node.skillId) : undefined
-        const baseImg = pressedImg && pressedImg.complete && pressedImg.naturalWidth > 0 ? pressedImg : icon
-        const drawImg = shade !== 0 ? this.getShadedSkillIcon(node.skillId, baseImg, shade) : baseImg
-        ctx.save()
-        ctx.globalAlpha = 1.0
-        ctx.drawImage(drawImg, pos.x, pos.y, 48, 48)
-        ctx.restore()
-      } else if (!icon || icon.complete) {
-        reportMissingArt('ui-skill-icon', String(node.skillId), `Skill icon image missing for skillId=${node.skillId}`)
-      }
+      drawResolvedSkillIcon(ctx, node.skillId, pos.x, pos.y, 48, 48, {
+        pressed: btnState === 1,
+        tint: mapSkillShadeToHdTint(shade),
+        d2rService,
+        fallbackDraw: () => {
+          if (icon && icon.complete && icon.naturalWidth > 0) {
+            const pressedImg = btnState === 1 ? this.pressedSkillIcons.get(node.skillId) : undefined
+            const baseImg = pressedImg && pressedImg.complete && pressedImg.naturalWidth > 0 ? pressedImg : icon
+            const drawImg = shade !== 0 ? this.getShadedSkillIcon(node.skillId, baseImg, shade) : baseImg
+            ctx.save()
+            ctx.globalAlpha = 1.0
+            ctx.drawImage(drawImg, pos.x, pos.y, 48, 48)
+            ctx.restore()
+          } else if (!icon || icon.complete) {
+            reportMissingArt('ui-skill-icon', String(node.skillId), `Skill icon image missing for skillId=${node.skillId}`)
+          }
+        },
+      })
 
       // Level socket (`D2Client.dll 0x6FB289DD..0x6FB28A8C`): drawn whenever hard != 0 || total != 0,
       // at (x + 48 + (total > 9 ? -4 : 0), yBottom + 12) using font16 (<=9) or fontformal10 (>9).
@@ -996,6 +1181,207 @@ export class SkillTreePanel {
     }
 
     // 6. Hover Tooltip for Skill Node
+    if (this.hoveredSkill && !skipTooltip) {
+      this.drawSkillTooltip(ctx, font)
+    }
+  }
+
+  private drawD2rPanel(
+    ctx: CanvasRenderingContext2D,
+    hdPanel: ResolvedD2rSkillPanel,
+    font: D2FontRenderer,
+    skipTooltip: boolean,
+    d2rService: D2rUiAssetsService | null,
+  ): void {
+    const layout = this.getActiveLayout(hdPanel)
+    const prevSmooth = ctx.imageSmoothingEnabled
+    const prevQuality = ctx.imageSmoothingQuality
+    try {
+      ctx.imageSmoothingEnabled = true
+      ctx.imageSmoothingQuality = 'high'
+
+      // 1. D2R panel outer stone frame (`panel_bg`) + inner tree background (`panel_skilltreebg`)
+      ctx.drawImage(
+        hdPanel.panelBg,
+        layout.panelRect.x,
+        layout.panelRect.y,
+        layout.panelRect.w,
+        layout.panelRect.h,
+      )
+      if (layout.treeBgRect) {
+        ctx.drawImage(
+          hdPanel.treeBg,
+          layout.treeBgRect.x,
+          layout.treeBgRect.y,
+          layout.treeBgRect.w,
+          layout.treeBgRect.h,
+        )
+      }
+
+      // 2. Active horizontal-tab skill tree artwork (with baked prerequisite arrows & sockets)
+      const activeTabImg = hdPanel.tabs[this.activeTab]
+      ctx.drawImage(
+        activeTabImg,
+        layout.tabBgRect.x,
+        layout.tabBgRect.y,
+        layout.tabBgRect.w,
+        layout.tabBgRect.h,
+      )
+
+      // 3. Top panel title ("Skills" / "技能")
+      if (layout.titleRect) {
+        const title = resolveSkillTreeTbl('StrSklTree4', this.lang)
+        font.drawText(
+          ctx,
+          title,
+          layout.titleRect.x + layout.titleRect.w / 2,
+          layout.titleRect.y + layout.titleRect.h * 0.72,
+          { font: 'font16', color: 'gold', align: 'center' },
+        )
+      }
+
+      // 4. Three horizontal tab titles (left-to-right = CLASS_VERTICAL_TABS[0..2] = canonical tab 2, 1, 0)
+      const isEn = this.lang === 'ENG'
+      const verticalTabs = this.getVerticalTabs()
+      for (let i = 0; i < 3; i += 1) {
+        const vt = verticalTabs[i]
+        const tr = layout.tabTextRects[i]
+        if (!vt || !tr) continue
+        const active = this.activeTab === vt.tab
+        const color: D2ColorCode = active ? 'gold' : 'tan'
+        const title = isEn ? vt.titleEn : vt.titleZh
+        const sub = isEn ? vt.subEn : vt.subZh
+        const cx = tr.x + tr.w / 2
+        const combined = sub ? (isEn ? `${title} ${sub}` : `${title}${sub}`) : title
+        const combinedW = typeof font?.measureText === 'function' ? font.measureText(combined, 'fontexocet8') : combined.length * 7
+        if (!sub || combinedW <= tr.w - 4) {
+          font.drawText(ctx, combined, cx, tr.y + tr.h * 0.68, {
+            font: 'fontexocet8',
+            color,
+            align: 'center',
+          })
+        } else {
+          font.drawText(ctx, title, cx, tr.y + tr.h * 0.42, {
+            font: 'font8',
+            color,
+            align: 'center',
+          })
+          font.drawText(ctx, sub, cx, tr.y + tr.h * 0.84, {
+            font: 'font8',
+            color,
+            align: 'center',
+          })
+        }
+      }
+
+      // 5. Bottom remaining skill points bar
+      if (layout.counterRect) {
+        const s1 = resolveSkillTreeTbl('StrSklTree1', this.lang)
+        const s2 = resolveSkillTreeTbl('StrSklTree2', this.lang)
+        const s3 = resolveSkillTreeTbl('StrSklTree3', this.lang)
+        const label = isEn ? `${s1} ${s2} ${s3}: ` : `${s1}${s2}${s3}：`
+        const countText = String(this.unspentSkillPoints)
+        const labelW = typeof font?.measureText === 'function' ? font.measureText(label, 'fontformal10') : label.length * 7
+        const countW = typeof font?.measureText === 'function' ? font.measureText(countText, 'font16') : countText.length * 9
+        const totalW = labelW + countW
+        const startX = layout.counterRect.x + (layout.counterRect.w - totalW) / 2
+        const baseY = layout.counterRect.y + layout.counterRect.h * 0.72
+        font.drawText(ctx, label, startX, baseY, {
+          font: 'fontformal10',
+          color: 'gold',
+          align: 'left',
+        })
+        font.drawText(ctx, countText, startX + labelW, baseY, {
+          font: 'font16',
+          color: this.uninterruptableState || this.pendingAllocationLock ? 'red' : 'white',
+          align: 'left',
+        })
+      }
+
+      // 6. Skill nodes & counter socket badges
+      if (this.skillIcons.size === 0 && this.characterClass !== null) {
+        this.preloadAssets()
+      }
+      const tabNodes = this.getSkillTree().filter(n => n.tab === this.activeTab)
+      for (const node of tabNodes) {
+        const pos = layout.getNodeRect(node.row, node.col)
+        const hard = this.getHardPoints(node.skillId)
+        const eff = this.getEffectiveLevel(node.skillId)
+        const icon = this.skillIcons.get(node.skillId)
+        const { btnState, shade } = this.resolveSkillIconState113c(node.skillId)
+
+        drawResolvedSkillIcon(ctx, node.skillId, pos.x, pos.y, pos.w, pos.h, {
+          pressed: btnState === 1,
+          tint: mapSkillShadeToHdTint(shade),
+          d2rService,
+          fallbackDraw: () => {
+            if (icon && icon.complete && icon.naturalWidth > 0) {
+              const pressedImg = btnState === 1 ? this.pressedSkillIcons.get(node.skillId) : undefined
+              const baseImg = pressedImg && pressedImg.complete && pressedImg.naturalWidth > 0 ? pressedImg : icon
+              const drawImg = shade !== 0 ? this.getShadedSkillIcon(node.skillId, baseImg, shade) : baseImg
+              ctx.drawImage(drawImg, pos.x, pos.y, pos.w, pos.h)
+            }
+          },
+        })
+
+        if (this.hoveredSkill?.skillId === node.skillId) {
+          ctx.save()
+          ctx.strokeStyle = 'rgba(236, 200, 120, 0.7)'
+          ctx.lineWidth = 1.5
+          ctx.strokeRect(pos.x + 1, pos.y + 1, pos.w - 2, pos.h - 2)
+          ctx.restore()
+        }
+
+        const socketLabel = formatSkillSocketLabel(hard, eff - hard, this.showBasePlusBonusSkills)
+        if (socketLabel && layout.socketOffset) {
+          const sx = pos.x + layout.socketOffset.x + layout.socketOffset.w / 2
+          const sy = pos.y + layout.socketOffset.y + layout.socketOffset.h * 0.74
+          const socketFont = this.showBasePlusBonusSkills
+            ? 'font6'
+            : eff > 9
+              ? 'font8'
+              : 'fontformal10'
+          if (this.showBasePlusBonusSkills && socketLabel.text.length >= 3) {
+            const textW =
+              typeof font?.measureText === 'function'
+                ? font.measureText(socketLabel.text, socketFont)
+                : socketLabel.text.length * 5
+            const pillW = Math.max(layout.socketOffset.w + 2, textW + 4)
+            ctx.fillStyle = 'rgba(6, 6, 6, 0.84)'
+            ctx.fillRect(Math.round(sx - pillW / 2), Math.round(pos.y + layout.socketOffset.y + 2), pillW, Math.round(layout.socketOffset.h - 3))
+          }
+          font.drawText(ctx, socketLabel.text, sx, sy, {
+            font: socketFont,
+            color: socketLabel.color,
+            align: 'center',
+          })
+        }
+      }
+
+      // 7. D2R 4-state close button (`closebtn.webp`: 0=normal, 1=pressed, 2=disabled, 3=hover)
+      if (layout.closeRect) {
+        const frameIdx = this.closeButton.isPressed ? 1 : this.hoveredCloseBtn ? 3 : 0
+        const fw = hdPanel.closeBtnWidth / hdPanel.closeBtnFrames
+        const fh = hdPanel.closeBtnHeight
+        ctx.drawImage(
+          hdPanel.closeBtn,
+          frameIdx * fw,
+          0,
+          fw,
+          fh,
+          layout.closeRect.x,
+          layout.closeRect.y,
+          layout.closeRect.w,
+          layout.closeRect.h,
+        )
+      }
+    } finally {
+      ctx.imageSmoothingEnabled = prevSmooth
+      if (prevQuality !== undefined) {
+        ctx.imageSmoothingQuality = prevQuality
+      }
+    }
+
     if (this.hoveredSkill && !skipTooltip) {
       this.drawSkillTooltip(ctx, font)
     }
@@ -1054,7 +1440,7 @@ export class SkillTreePanel {
 
   drawSkillTooltip(ctx: CanvasRenderingContext2D, font: D2FontRenderer, minLocalX = 8): void {
     if (!this.hoveredSkill) return
-    const pos = SkillTreePanel.nodeScreenPos(this.hoveredSkill)
+    const pos = this.getActiveLayout().getNodeRect(this.hoveredSkill.row, this.hoveredSkill.col)
     const vm = this.getTooltipViewModel(this.hoveredSkill.skillId)
     if (!vm) return
 

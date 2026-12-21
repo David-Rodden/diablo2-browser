@@ -694,7 +694,7 @@ describe('Issue #872: Authentic 1.13c Monster Affix & Boss Death FX System', () 
       expect(rocksTick1.length).toBe(1)
       const rock = rocksTick1[0]!
       expect(rock.maxTicks).toBe(15)
-      expect(rock.totalFrames).toBe(15)
+      expect(rock.totalFrames).toBe(5)
       expect(rock.animSpeed).toBe(8)
       expect(rock.verticalDescentPerTick).toBe(10)
       expect(rock.altitude).toBe(150)

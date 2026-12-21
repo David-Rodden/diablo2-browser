@@ -124,6 +124,8 @@ typedef int(__cdecl *OracleIsDone_t)(void);
 typedef void(__cdecl *OracleFinishFrame_t)(void);
 typedef int(__cdecl *OracleLogQueue0_t)(const uint8_t *pkt, uint32_t len);
 typedef int(__cdecl *OracleS2cDropped_t)(void);
+typedef void(__cdecl *OraclePreRecv_t)(uint32_t frame);
+typedef void(__cdecl *OraclePostRecv_t)(void);
 
 /* Exit codes of the out-of-frame host for conditions that must never pass
  * silently (run-headless-oracle.sh fails the run on any non-zero code). */
@@ -1426,6 +1428,8 @@ int main(int argc, char **argv) {
   OracleFinishFrame_t p_OracleFinishFrame = NULL;
   OracleLogQueue0_t p_OracleLogQueue0 = NULL;
   OracleS2cDropped_t p_OracleS2cDropped = NULL;
+  OraclePreRecv_t p_OraclePreRecv = NULL;
+  OraclePostRecv_t p_OraclePostRecv = NULL;
 #endif /* D2ORACLE_S2C_OUT_OF_FRAME */
   if (oracleDllPath && oracleDllPath[0]) {
     SetEnvironmentVariableA("ORACLE_HEADLESS", "1");
@@ -1448,6 +1452,10 @@ int main(int argc, char **argv) {
         (OracleLogQueue0_t)(void (*)(void))GetProcAddress(hOracle, "d2oracle_log_queue0");
     p_OracleS2cDropped =
         (OracleS2cDropped_t)(void (*)(void))GetProcAddress(hOracle, "d2oracle_s2c_dropped");
+    p_OraclePreRecv =
+        (OraclePreRecv_t)(void (*)(void))GetProcAddress(hOracle, "d2oracle_pre_recv");
+    p_OraclePostRecv =
+        (OraclePostRecv_t)(void (*)(void))GetProcAddress(hOracle, "d2oracle_post_recv");
 #endif /* D2ORACLE_S2C_OUT_OF_FRAME */
     if (!p_HeadlessInit) {
       fprintf(stderr, "[d2host-113c] d2oracle_headless_init missing in %s\n",
@@ -1456,9 +1464,10 @@ int main(int argc, char **argv) {
     }
 #ifdef D2ORACLE_S2C_OUT_OF_FRAME
     /* This host drives out-of-frame capture; a hook DLL built without it
-     * (no finish-frame / Queue-0 log / drop-count exports) must not be paired
-     * with it, or the trace would silently lack `s2cPre` / `s2cPost`. */
-    if (!p_OracleFinishFrame || !p_OracleLogQueue0 || !p_OracleS2cDropped) {
+     * (no finish-frame / Queue-0 log / drop-count / recv-coverage exports) must
+     * not be paired with it, or the trace would silently lack `s2cPre` / `s2cPost`. */
+    if (!p_OracleFinishFrame || !p_OracleLogQueue0 || !p_OracleS2cDropped ||
+        !p_OraclePreRecv || !p_OraclePostRecv) {
       fprintf(stderr,
               "[d2host-113c] ERROR: %s lacks the out-of-frame capture exports "
               "(build it with -DD2ORACLE_S2C_OUT_OF_FRAME)\n",
@@ -1693,9 +1702,11 @@ int main(int argc, char **argv) {
       }
       q0Next++;
     }
+    if (p_OraclePreRecv) p_OraclePreRecv(nextFrame);
 #endif /* D2ORACLE_S2C_OUT_OF_FRAME */
     p_RecvPackets();
 #ifdef D2ORACLE_S2C_OUT_OF_FRAME
+    if (p_OraclePostRecv) p_OraclePostRecv();
     if (g_vnet_enabled && joinedThisFrame) {
       for (int ci = 0; ci < g_mp_spec_count; ci++) {
         const MpClientSpec *cs = &g_mp_clients[ci];

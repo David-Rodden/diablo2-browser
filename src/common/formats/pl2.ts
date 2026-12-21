@@ -1,4 +1,5 @@
-import { ByteReader, FormatError, TruncatedDataError } from "./reader.ts"; 
+import { ByteReader, FormatError, TruncatedDataError } from "./reader.ts";
+import { nearestPaletteIndex } from "./palette-nearest.ts";
 
 /**
  * Diablo II `.pl2` palette+transform decoder.
@@ -86,6 +87,16 @@ export interface Pl2 {
   readonly textRgb: Uint8Array
   /** Text-colour shift tables. */
   readonly textShifts: readonly Pl2Transform[]
+  /**
+   * Synthesized 170% brighten/highlight palette shift (`D2Win.dll` `0x6F8EF110..0x6F8EF1B4`, `[0x6F932738]`):
+   * `nearest(min(255, trunc(c * 170 / 100)))` via `D2CMP!#10049` (`0x6FE19D30`).
+   */
+  readonly brightenShift170: Pl2Transform
+  /**
+   * Synthesized red-only channel shift (`D2Win.dll` `0x6F8EF1BA..0x6F8EF1D8`, `[0x6F932938]`):
+   * `nearest(r, 0, 0)` via `D2CMP!#10049` (`0x6FE19D30`).
+   */
+  readonly redOnlyShift: Pl2Transform
 }
 
 /** Raised when a PL2 file is short or malformed. */
@@ -183,6 +194,8 @@ export function decodePl2(data: Uint8Array): Pl2 {
   }
 
   const textShifts = take(TEXT_SHIFTS)
+  const brightenShift170 = synthesizeBrightenShift113c(rgb)
+  const redOnlyShift = synthesizeRedOnlyShift113c(rgb)
 
   return {
     rgb,
@@ -191,7 +204,51 @@ export function decodePl2(data: Uint8Array): Pl2 {
     redTones, greenTones, blueTones,
     unknownVariations, maxComponentBlend, darkenedShift,
     textRgb, textShifts,
+    brightenShift170, redOnlyShift,
   }
+}
+
+/**
+ * `D2Win.dll` `0x6F8EF110..0x6F8EF1B4` (`LoadPaletteFiles`, table `[0x6F932738]`):
+ * Synthesizes the 170% (`0xAA / 100`) brighten/highlight palette shift via `D2CMP!#10049`.
+ */
+export function synthesizeBrightenShift113c(baseRgb: Uint8Array): Pl2Transform {
+  const out = new Uint8Array(PALETTE_COLORS)
+  for (let i = 0; i < PALETTE_COLORS; i += 1) {
+    const r = Math.min(255, Math.trunc((baseRgb[i * 3]! * 170) / 100))
+    const g = Math.min(255, Math.trunc((baseRgb[i * 3 + 1]! * 170) / 100))
+    const b = Math.min(255, Math.trunc((baseRgb[i * 3 + 2]! * 170) / 100))
+    out[i] = nearestPaletteIndex(baseRgb, r, g, b)
+  }
+  return out
+}
+
+/**
+ * `D2Win.dll` `0x6F8EF1BA..0x6F8EF1D8` (`LoadPaletteFiles`, table `[0x6F932938]`):
+ * Synthesizes the red-only channel palette shift `nearest(r, 0, 0)` via `D2CMP!#10049`.
+ */
+export function synthesizeRedOnlyShift113c(baseRgb: Uint8Array): Pl2Transform {
+  const out = new Uint8Array(PALETTE_COLORS)
+  for (let i = 0; i < PALETTE_COLORS; i += 1) {
+    out[i] = nearestPaletteIndex(baseRgb, baseRgb[i * 3]!, 0, 0)
+  }
+  return out
+}
+
+/**
+ * `D2Win.dll` `#10164` (`0x6F8EEE50` `GetColorShiftTable`):
+ * Indexes the contiguous 128-table block at PL2 offset `0x53500` (`0x6F935B60 + (n << 8)`):
+ * `0..110` -> `hueVariations[n]`, `111` -> `redTones`, `112` -> `greenTones`,
+ * `113` -> `blueTones`, `114..127` -> `unknownVariations[n - 114]`.
+ */
+export function getColorShiftTable113c(pl2: Pl2, n: number): Pl2Transform | undefined {
+  const idx = Math.trunc(n)
+  if (idx < 0 || idx >= 128) return undefined
+  if (idx < HUE_VARIATIONS) return pl2.hueVariations[idx]
+  if (idx === HUE_VARIATIONS) return pl2.redTones
+  if (idx === HUE_VARIATIONS + 1) return pl2.greenTones
+  if (idx === HUE_VARIATIONS + 2) return pl2.blueTones
+  return pl2.unknownVariations[idx - (HUE_VARIATIONS + 3)]
 }
 
 /**
@@ -224,8 +281,32 @@ const POISON_TRANSFORM_104_B64 =
 const RED_TRANSFORM_100_B64 =
   'AAEBLAUFBQgICApiZgpiIgEsMQUFBQgICAoKCmJiYmsgIiIBAQEBASwsLCwsLDExMTEFBQUFBQUFBQUFBQgICAgICAgICAgICgoICAoKCgoKCgoKCgoKYgoKCmIKYmJiYmJiYmJiZltiYmJmYltmZnABLAUFMQUICAUICgoKCgoKCgpiYmJmZiwFBQUICAgICgoKCmJiYmJiW2ZiZnBuCmJbZnBwW2ZmZnBwcCEiIgEBASwsMQUFBQUFBQgICAgICAgICAgICAoKCgoKCgoKCgoKYmJiYmJiYltbZmZucHBwYgEBAQEsMQUxBSIBAQEBLCwxBQUFBQUFBQgICgoK/w=='
 
+const RED_TRANSFORM_100_ACT2_B64 =
+  'AAEBLAUFBQgICApiZgpiIgEsMQUFBQgICAoKCmJiYmsgIiIBAQEBASwsLCwsLDExMTEFBQUFBQUFBQUFBQgICAgICAgICAgICgoICAoKCgoKCgoKCgoKYgoKCmIKYmJiYmJiYmJiZltiYmJmYltmZnABLAUFMQUICAUICgoKCgoKCgpiYmJmZiwFBQUICAgICgoKCmJiYmJiW2ZiZnBuCmJbZnBwW2ZmZnBwcCEiIgEBASwsMQUFBQUFBQgICAgICAgICAgICAoKCgoKCgoKCgoKYmJiYmJiYltbZmZucHBwCAoKYmJiYiwFYmJiYmJmbgUFCAgICgoKCgoKCgpi/w=='
+
+const RED_TRANSFORM_100_ACT3_B64 =
+  'AAEBLAUFBQgICApiZgpiIgEsMQUFBQgICAoKCmJiYmsgIiIBAQEBASwsLCwsLDExMTEFBQUFBQUFBQUFBQgICAgICAgICAgICgoICAoKCgoKCgoKCgoKYgoKCmIKYmJiYmJiYmJiZltiYmJmYltmZnABLAUFMQUICAUICgoKCgoKCgpiYmJmZiwFBQUICAgICgoKCmJiYmJiW2ZiZnBuCmJbZnBwW2ZmZnBwcOEiIgEBASwsMQUFBQUFBQgICAgICAgICAgICAoKCgoKCgoKCgoKYmJiYmJiYltbZmZucHBw4SIiIiIiAQEBAQEiIgEBAQEsLAUAIiwsLDEFBQUF/w=='
+
+const RED_TRANSFORM_100_ACT4_B64 =
+  'AAEBLAUFBQgICApiZgpiIgEsMQUFBQgICAoKCmJiYmsgIiIBAQEBASwsLCwsLDExMTEFBQUFBQUFBQUFBQgICAgICAgICAgICgoICAoKCgoKCgoKCgoKYgoKCmIKYmJiYmJiYmJiZltiYmJmYltmZnABLAUFMQUICAUICgoKCgoKCgpiYmJmZiwFBQUICAgICgoKCmJiYmJiW2ZiZnBuCmJbZnBwW2ZmZnBwcOEiIgEBASwsMQUFBQUFBQgICAgICAgICAgICAoKCgoKCgoKCgoKYmJiYmJiYltbZmZucHBw4SIICAgKCgpiYmJiYggK4SIBAQEBAQEBLCwsMTEF/w=='
+
+const RED_TRANSFORM_100_ACT5_B64 =
+  'AAEBLAUFBQgICArjZgrjIgEsMQUFBQgICAoKCuPj5GsgIiIBAQEBASwsLCwsLDExMTEFBQUFBQUFBQUFBQgICAgICAgICAgICgoICAoKCgoKCgoKCuMK4+MK4+Pj4+Pj4+Pj5OPj5ubl4+Vm5eVm5nABLAUFMQUICAUICgoKCgoK4+Pj4+XmZiwFBQUICAgICgoKCuPj4+Pl5ebjZnBu4+PmZnBw5WZmZnBwcCEiIgEBASwsMQUFBQUFBQgICAgICAgICAgICAoKCgoKCgoKCuPj4+Pj4+Pj5eXm5mZucHBwCuPj4+PkCOUsCAgK4+XlBQgKLAUsBQUICAoK4+T+/w=='
+
 const REVIVE_TRANSFORM_73_B64 =
   'AK2tr7CxEbO0tbe8GRXArK2ur7AREbS1tBMTt7y+wxvSrKytra4Prq6urq6vr6+wELCwsLCxsRERERGxERGzEbOztLO0EbS1ExO0tLe5E7e3E7m3FRW5vBUVFRYVvrwWvsC+wxbAx8bDFsYZw8bKGc4PrrCwrxGzsxG0ExMTt7kVFRW+vsPHyq6xsLARtLW0t7e5Fb68wL7DxhkWyM0bFcDGyM3QxsjIyM7N0ACsIa0Prq+vELCwsbERERERs7Ozs7S0tLW0tRMTE7cTubkVFRUVvLy+FhYWw8bGGcgbztDQvq2tD66usLCvEaytrq6ur68QsLCwsbEREbO0ExO30g=='
+
+const REVIVE_TRANSFORM_73_ACT2_B64 =
+  'AK2tr7CxEbO0tbe8GRXArK2ur7AREbS1tBMTt7y+wxvSrKytra4Prq6urq6vr6+wELCwsLCxsRERERGxERGzEbOztLO0EbS1ExO0tLe5E7e3E7m3FRW5vBUVFRYVvrwWvsC+wxbAx8bDFsYZw8bKGc4PrrCwrxGzsxG0ExMTt7kVFRW+vsPHyq6xsLARtLW0t7e5Fb68wL7DxhkWyM0bFcDGyM3QxsjIyM7N0ACsIa0Prq+vELCwsbERERERs7Ozs7S0tLW0tRMTE7cTubkVFRUVvLy+FhYWw8bGGcgbztDQtbe5wL7AwK6xvLy+FsPHG7ERs7S1ExO3t7m5FRXA0g=='
+
+const REVIVE_TRANSFORM_73_ACT3_B64 =
+  'AK2tr7CxEbO0tbe8GRXArK2ur7AREbS1tBMTt7y+wxvSrKytra4Prq6urq6vr6+wELCwsLCxsRERERGxERGzEbOztLO0EbS1ExO0tLe5E7e3E7m3FRW5vBUVFRYVvrwWvsC+wxbAx8bDFsYZw8bKGc4PrrCwrxGzsxG0ExMTt7kVFRW+vsPHyq6xsLARtLW0t7e5Fb68wL7DxhkWyM0bFcDGyM3QxsjIyM7N0ACsIa0Prq+vELCwsbERERERs7Ozs7S0tLW0tRMTE7cTubkVFRUVvLy+FhYWw8bGGcgbztDQAKysrKwhra2tra6srK2trg+ur7AAIa6vrhCwsLCx0g=='
+
+const REVIVE_TRANSFORM_73_ACT4_B64 =
+  'AK2tr7CxEbO0tbe8GRXArK2ur7AREbS1tBMTt7y+wxvSrKytra4Prq6urq6vr6+wELCwsLCxsRERERGxERGzEbOztLO0EbS1ExO0tLe5E7e3E7m3FRW5vBUVFRYVvrwWvsC+wxbAx8bDFsYZw8bKGc4PrrCwrxGzsxG0ExMTt7kVFRW+vsPHyq6xsLARtLW0t7e5Fb68wL7DxhkWyM0bFcDGyM3QxsjIyM7N0ACsIa0Prq+vELCwsbERERERs7Ozs7S0tLW0tRMTE7cTubkVFRUVvLy+FhYWw8bGGcgbztDQAKwRs7UTt7m+vsAWw7O3AKytra2tD66urq+vELCw0g=='
+
+const REVIVE_TRANSFORM_73_ACT5_B64 =
+  'AK2tr7CxEbO0tbe8GRXArK2ur7AREbS1tBMTt7y+wxvSrKytra4Prq6urq6vr6+wELCwsLCxsRERERGxERGzEbOztLO0EbS1ExO0tLe5E7e3E7m3FRW5vBUVFRYVvrwWvsC+wxbAx8bDFsYZw8bKGc4PrrCwrxGzsxG0ExMTt7kVFRW+vsPHyq6xsLARtLW0t7e5Fb68wL7DxhkWyM0bFcDGyM3QxsjIyM7N0ACsIa0Prq+vELCwsbERERERs7Ozs7S0tLW0tRMTE7cTubkVFRUVvLy+FhYWw8bGGcgbztDQuRW8vhbDtMaus7S5vMbGEbMTr7GusLGztbcVvsPS0g=='
 
 const B64_LOOKUP = new Uint8Array(128)
 const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
@@ -270,11 +351,39 @@ export const DEFAULT_COLD_TRANSFORM_113C: Pl2Transform = decodeBase64Bytes(COLD_
 /** Authentic 1.13c Poison state shift (`States.txt` `colorpri=95, colorshift=104` -> `hueVariations[103]`). */
 export const DEFAULT_POISON_TRANSFORM_113C: Pl2Transform = decodeBase64Bytes(POISON_TRANSFORM_104_B64)
 
-/** Authentic 1.13c Red state shift (`States.txt` `colorpri=70, colorshift=100` -> `hueVariations[99]`, D2Win `#10164`). */
+/** Authentic 1.13c Act 1 Red state shift (`States.txt` `colorpri=70, colorshift=100` -> `hueVariations[99]`, D2Win `#10164`). */
 export const DEFAULT_RED_TRANSFORM_113C: Pl2Transform = decodeBase64Bytes(RED_TRANSFORM_100_B64)
 
-/** Authentic 1.13c Revive state shift (`States.txt` `colorpri=85, colorshift=73` -> `hueVariations[72]`, D2Win `#10164`). */
+/** Authentic 1.13c per-act (`1..5`) Red state shift (`actN/pal.pl2` `hueVariations[99]`, `D2Win #10164`). */
+export const RED_TRANSFORM_100_BY_ACT_113C: Readonly<Record<1 | 2 | 3 | 4 | 5, Pl2Transform>> = {
+  1: DEFAULT_RED_TRANSFORM_113C,
+  2: decodeBase64Bytes(RED_TRANSFORM_100_ACT2_B64),
+  3: decodeBase64Bytes(RED_TRANSFORM_100_ACT3_B64),
+  4: decodeBase64Bytes(RED_TRANSFORM_100_ACT4_B64),
+  5: decodeBase64Bytes(RED_TRANSFORM_100_ACT5_B64),
+}
+
+/** Authentic 1.13c Act 1 Revive state shift (`States.txt` `colorpri=85, colorshift=73` -> `hueVariations[72]`, D2Win `#10164`). */
 export const DEFAULT_REVIVE_TRANSFORM_113C: Pl2Transform = decodeBase64Bytes(REVIVE_TRANSFORM_73_B64)
+
+/** Authentic 1.13c per-act (`1..5`) Revive state shift (`actN/pal.pl2` `hueVariations[72]`, `D2Win #10164`). */
+export const REVIVE_TRANSFORM_73_BY_ACT_113C: Readonly<Record<1 | 2 | 3 | 4 | 5, Pl2Transform>> = {
+  1: DEFAULT_REVIVE_TRANSFORM_113C,
+  2: decodeBase64Bytes(REVIVE_TRANSFORM_73_ACT2_B64),
+  3: decodeBase64Bytes(REVIVE_TRANSFORM_73_ACT3_B64),
+  4: decodeBase64Bytes(REVIVE_TRANSFORM_73_ACT4_B64),
+  5: decodeBase64Bytes(REVIVE_TRANSFORM_73_ACT5_B64),
+}
+
+export function getRedTransformForAct113c(act: number): Pl2Transform {
+  const clamped = act >= 1 && act <= 5 ? (Math.trunc(act) as 1 | 2 | 3 | 4 | 5) : 1
+  return RED_TRANSFORM_100_BY_ACT_113C[clamped]
+}
+
+export function getReviveTransformForAct113c(act: number): Pl2Transform {
+  const clamped = act >= 1 && act <= 5 ? (Math.trunc(act) as 1 | 2 | 3 | 4 | 5) : 1
+  return REVIVE_TRANSFORM_73_BY_ACT_113C[clamped]
+}
 
 /** Authentic 1.13c Unique boss gold/amber colormap shift (`RandTransforms.dat` row 4). */
 export const DEFAULT_UNIQUE_TRANSFORM_113C: Pl2Transform = RAND_TRANSFORMS_113C[4]!

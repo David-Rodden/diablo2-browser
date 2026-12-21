@@ -25,6 +25,8 @@ jobs:
       - run: npm ci
       - run: git branch upstream origin/upstream
       - run: npm run typecheck
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
       - run: npm run test:mods -- --reporter=default --reporter=json --outputFile.json=mod-tests.json
       - run: tools/lint-mods.sh
       - run: node tools/badges.ts check badges mod-tests.json

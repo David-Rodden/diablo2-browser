@@ -8,8 +8,12 @@
  * front-end); a HudManager constructed WITHOUT the layer keeps the legacy inline
  * cursor draw and `setCursorLayerActive` must stay a no-op there.
  */
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HudManager } from '../../src/client/ui/hud-manager.ts'
+import { hudRepaintUnchanged } from '../../src/client/ui/hud-world-overlays.ts'
+import { getGlobalD2rUiAssetsService } from '../../src/client/ui/d2r-ui-service.ts'
+import { BAKED_UI_MANIFEST } from '../../src/common/items/baked-ui-meta.ts'
+import type { UiInventoryItem } from '../../src/common/items/inventory-model.ts'
 
 function createMockCanvas(width = 800, height = 600) {
   const ctx: any = {
@@ -116,5 +120,124 @@ describe('#940 R3 dedicated cursor layer', () => {
     expect(hud.ctx.clearRect).toHaveBeenCalled()
     expect(() => m.setCursorLayerActive(false)).not.toThrow()
     expect(hud.canvas.style.display).toBeUndefined()
+  })
+
+  describe('D2R HD icon revision invalidation', () => {
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    function makeHeldCap(): UiInventoryItem {
+      return {
+        id: 'held-cap-1',
+        code: 'cap',
+        invFile: 'invcap',
+        name: 'Cap',
+        nameZh: '帽',
+        baseNameZh: '帽',
+        quality: 'normal',
+        invWidth: 2,
+        invHeight: 2,
+        allowedSlots: ['helm'],
+        stats: [],
+      }
+    }
+
+    it('repaints renderCursorLayer immediately for a stationary held item when getIconRevision() bumps', () => {
+      const svc = getGlobalD2rUiAssetsService()
+      const prevConfig = svc.getConfig()
+      let rev = svc.getIconRevision()
+      vi.spyOn(svc, 'getIconRevision').mockImplementation(() => rev)
+
+      const hud = createMockCanvas()
+      const layer = createMockCanvas()
+      const m = new HudManager(hud.canvas, undefined, layer.canvas)
+      m.enableIdleThrottle = true
+      m.inventory.cursorItem = makeHeldCap()
+      m.handleMouseMove(300, 250)
+
+      try {
+        // Initial paint
+        m.render(1000)
+        expect(layer.ctx.clearRect).toHaveBeenCalled()
+
+        // Stationary mouse + unchanged revision -> cursor layer skipped
+        layer.ctx.clearRect.mockClear()
+        hud.ctx.clearRect.mockClear()
+        m.render(1005)
+        expect(layer.ctx.clearRect).not.toHaveBeenCalled()
+        expect(hud.ctx.clearRect).not.toHaveBeenCalled()
+
+        // Async HD icon page load or toggle bumps iconRevision without moving mouse
+        rev += 1
+        m.render(1010)
+        expect(layer.ctx.clearRect).toHaveBeenCalledTimes(1)
+        expect(hud.ctx.clearRect).toHaveBeenCalledTimes(1)
+      } finally {
+        svc.setConfig(prevConfig)
+      }
+    })
+
+    it('hudRepaintUnchanged returns false immediately when d2rIconRevision increments', () => {
+      const svc = getGlobalD2rUiAssetsService()
+      let rev = svc.getIconRevision()
+      vi.spyOn(svc, 'getIconRevision').mockImplementation(() => rev)
+
+      const hud = createMockCanvas()
+      const layer = createMockCanvas()
+      const m = new HudManager(hud.canvas, undefined, layer.canvas)
+      m.rightPanel = 'inv'
+      m.inventory.visible = true
+      ;(m as unknown as { lastFullHudRepaintMs: number }).lastFullHudRepaintMs = 1000
+
+      // Seed signature
+      expect(hudRepaintUnchanged(m, 1010)).toBe(false)
+      expect(hudRepaintUnchanged(m, 1020)).toBe(true)
+
+      // Revision increment invalidates immediately (< 250ms safety window)
+      rev += 1
+      expect(hudRepaintUnchanged(m, 1030)).toBe(false)
+      expect(hudRepaintUnchanged(m, 1040)).toBe(true)
+    })
+
+    it('renderCursor passes held cursorItem so HD icon renders on cursor layer at vanilla logical dimensions', () => {
+      const svc = getGlobalD2rUiAssetsService()
+      const hdCapSource = { tag: 'hd-cap-cursor' } as unknown as HTMLImageElement
+      vi.spyOn(svc, 'isItemIconsActive').mockReturnValue(true)
+      const resolveSpy = vi.spyOn(svc, 'resolveHdItemIcon').mockImplementation((baseKey) => {
+        if (baseKey === 'invcap') {
+          return { source: hdCapSource, sx: 0, sy: 0, sw: 224, sh: 224 }
+        }
+        return null
+      })
+
+      const hud = createMockCanvas()
+      const layer = createMockCanvas()
+      const m = new HudManager(hud.canvas, undefined, layer.canvas)
+      const cap = makeHeldCap()
+      const rect = BAKED_UI_MANIFEST.itemRects.invcap!
+      const internal = m as unknown as { images: Map<string, HTMLImageElement> }
+      internal.images.set('itemsAtlas', { tag: 'vanilla-items-atlas' } as unknown as HTMLImageElement)
+      m.inventory.cursorItem = cap
+      m.handleMouseMove(300, 250)
+
+      m.render(1000)
+
+      expect(resolveSpy).toHaveBeenCalledWith('invcap', null)
+      const hdDraw = layer.ctx.drawImage.mock.calls.find((c: unknown[]) => c[0] === hdCapSource)
+      expect(hdDraw).toBeDefined()
+      expect(hdDraw).toEqual([
+        hdCapSource,
+        0,
+        0,
+        224,
+        224,
+        Math.round(300 - rect.w / 2),
+        Math.round(250 - rect.h / 2),
+        rect.w,
+        rect.h,
+      ])
+      expect(layer.ctx.imageSmoothingEnabled).toBe(false)
+    })
   })
 })

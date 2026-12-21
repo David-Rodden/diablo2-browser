@@ -84,6 +84,7 @@ import {
 import {
   clearWorldRendererTransientState,
   getPlayerPaperdollGpuCache,
+  resolveD2rPlayerClassToken,
   TileAtlasGpuCache,
   renderSceneSourceFrame,
   reportMissingArt,
@@ -93,6 +94,8 @@ import {
   getGlobalCharacterSkinService,
   openCharacterSkinManagerModal,
 } from './render/character-skin-cache.ts'
+import { getGlobalD2rUiAssetsService } from './ui/d2r-ui-service.ts'
+import { getGlobalD2rVfxService } from './render/d2r-vfx/d2r-vfx-service.ts'
 import {
   createSinglePlayerSaveModal,
   type SinglePlayerSaveModalController,
@@ -159,6 +162,7 @@ import {
   formatCharacterCreateError,
   formatLobbyGameEnterError,
   parseMcpGameErrorStatus,
+  type GameDisconnectErrorEvent,
 } from './session/online-session.ts'
 import type { GameCompletion113c } from './session/game-completion-113c.ts'
 import { parseSafeRealmUrlQueryParam } from './settings/client-settings.ts'
@@ -617,7 +621,12 @@ export async function startPlayApp(options?: {
   toolbar.setAssetCacheUsageBytes(initialCacheStatus.usageBytes)
 
   const minimap = new Minimap()
+  minimap.setAutoMapCenter(initialSettings.automapCenter ?? true)
   const renderer = new SpriteRenderer(viewCanvas)
+  bootDisposers.push(() => {
+    getGlobalD2rVfxService().disposeRenderer(renderer)
+    clearWorldRendererTransientState()
+  })
   // Graphics quality preset: push the D2GL upscaler overrides (PD2 data mode) only when they change.
   let appliedPostProcessKey = ''
   const applyPostProcessQuality = (graphics: EffectiveGraphics): void => {
@@ -813,6 +822,23 @@ export async function startPlayApp(options?: {
     onResetAutomapPan: () => {
       minimap.resetPan()
     },
+    onClearScreenAutomapCenter: () => {
+      const vp = minimap.lastRenderStats.viewport
+      minimap.resetAutomapCenter113c(
+        false,
+        hudManager.viewportProfile.width,
+        hudManager.viewportProfile.height,
+        vp.x,
+        vp.y,
+      )
+    },
+    onCloseAutomap: () => {
+      minimap.visible = false
+      hudManager.automapOpen = false
+    },
+    onSetAutomapCenter: (enabled) => {
+      minimap.setAutoMapCenter(enabled)
+    },
     onPanAutomap: (dx, dy) => minimap.pan(dx, dy),
     onEscapeMenuAction: (action) => {
       if (action === 'saveAndExit') {
@@ -844,6 +870,12 @@ export async function startPlayApp(options?: {
     hudManager.chatInputOpen = false
     hudManager.chatInputText = ''
   }
+  hudManager.onDismissHirelingPopup = () => {
+    if (sessionRef) {
+      sessionRef.world.popupHirelingDisabled = true
+    }
+    settingsStore.update({ popupHirelingDisabled: true })
+  }
   hudManager.touchControls.skillWheelBankMode = initialSettings.skillWheelBankMode ?? 'toggle'
   hudManager.touchControls.autoPickupGoldAndPotions = initialSettings.mobileAutoPickupGoldAndPotions ?? false
   hudManager.touchControls.hapticsEnabled = initialSettings.mobileHapticsEnabled ?? true
@@ -861,12 +893,24 @@ export async function startPlayApp(options?: {
     settingsStore,
     hudManager,
     mapService,
+    minimap,
     defaultHost: initialSettings.serverHost,
     ...(explicitUrlTransport !== undefined ? { onlineTransport: explicitUrlTransport } : {}),
     ...(explicitRealmApiBaseUrl !== undefined ? { realmApiBaseUrl: explicitRealmApiBaseUrl } : {}),
     onToggleChatInput: toggleInGameChatInput,
     onEscapeMenu: () => {
       session.hudModel.togglePanel('escapeMenu')
+    },
+    onSaveCharacterD2s: (charName, bytes) => {
+      if (!charName || !sessionRef?.isSinglePlayerSession()) return
+      const lobby = getLocalLobbyProvider()
+      if (!lobby || typeof lobby.importCharacterD2s !== 'function') return
+      void lobby
+        .importCharacterD2s(bytes)
+        .then(() => persistSinglePlayerSavesToStorage())
+        .catch(() => {
+          // Ignore transient S2C 0xB3 import failures; intentional leaveGame still persists SP roster.
+        })
     },
   })
   sessionRef = session
@@ -875,11 +919,14 @@ export async function startPlayApp(options?: {
       const s = settingsStore.get()
       return {
         masterVolume: s.masterVolume,
+        musicVolume: s.musicVolume ?? 0.5,
+        npcSpeech: s.npcSpeech ?? 'audioAndText',
         audioMuted: s.audioMuted,
         viewport: s.viewport,
         worldRenderFps: s.worldRenderFps,
         gamma: s.gamma,
         contrast: s.contrast,
+        automapCenter: s.automapCenter ?? true,
         keyBindings: s.keyBindings,
         fullscreenActive: toolbar.isFullscreenActive(),
         fullscreenSupported: toolbar.isFullscreenSupported(),
@@ -888,6 +935,14 @@ export async function startPlayApp(options?: {
     onUpdateSettings: (patch) => {
       if (patch.masterVolume !== undefined) {
         toolbar.setMasterVolume(patch.masterVolume)
+      }
+      if (patch.musicVolume !== undefined) {
+        settingsStore.set({ musicVolume: patch.musicVolume })
+        session.audioRuntime.applySettings()
+      }
+      if (patch.npcSpeech !== undefined) {
+        settingsStore.set({ npcSpeech: patch.npcSpeech })
+        session.audioRuntime.applySettings()
       }
       if (patch.audioMuted !== undefined) {
         toolbar.setAudioMuted(patch.audioMuted)
@@ -905,6 +960,10 @@ export async function startPlayApp(options?: {
         })
         const updated = settingsStore.get()
         renderer.setGammaContrast(updated.gamma ?? 155, updated.contrast ?? 100)
+      }
+      if (patch.automapCenter !== undefined) {
+        settingsStore.set({ automapCenter: patch.automapCenter })
+        minimap.setAutoMapCenter(patch.automapCenter)
       }
       if (patch.keyBindings !== undefined) {
         settingsStore.set({ keyBindings: patch.keyBindings })
@@ -947,6 +1006,7 @@ export async function startPlayApp(options?: {
         session.hudManager.rightPanel !== 'none',
       ),
     fps: () => fpsCounter.fps,
+    lowQuality: () => resolveEffectiveGraphics(settingsStore.get()).lightQuality === 0,
   })
   // NOT 1.13c: Quick Cast toggle port (Issue #952, PD2/D2R parity). Flips
   // CommandMapper.quickCastMode so bound skill-hotkey presses cast at the cursor instead
@@ -1231,6 +1291,13 @@ export async function startPlayApp(options?: {
   bootDisposers.push(() => frontendImeSink.dispose())
 
   let inGameView = false
+  bootDisposers.push(
+    getGlobalD2rUiAssetsService().subscribe(() => {
+      if (!inGameView && frontendRenderer.ready) {
+        frontendRenderer.render(performance.now())
+      }
+    }),
+  )
   startPageTitle(() => (inGameView ? { areaId: session.world.areaId, level: session.world.self.level } : null))
   /** Own class' animation pack is requested exactly once per level entry. */
   let ownHeroArtKicked = false
@@ -1241,23 +1308,82 @@ export async function startPlayApp(options?: {
   let lastReleasedLobbyAvatarToken: string | null = null
   /** Deduplication key for topological 1-hop level-graph asset preloading (`#1025`). */
   let lastPreloadedAreaSig: string | null = null
+  let lastPreloadedD2rVfxSig: string | null = null
   let neighborPreloadTimer: ReturnType<typeof setTimeout> | null = null
   /** One login attempt at a time: concurrent attempts used to replace each other's live session. */
   let loginInFlight = false
 
   const clearPendingNeighborPreload = (): void => {
     lastPreloadedAreaSig = null
+    lastPreloadedD2rVfxSig = null
     if (neighborPreloadTimer !== null) {
       clearTimeout(neighborPreloadTimer)
       neighborPreloadTimer = null
     }
   }
 
+  const preloadD2rVfxForActiveSession = (actIdOverride?: number): void => {
+    const vfxSvc = getGlobalD2rVfxService()
+    if (!vfxSvc.isActive()) {
+      lastPreloadedD2rVfxSig = null
+      return
+    }
+    const activeAreaId =
+      session.world.areaId > 0 ? session.world.areaId : (mapService.getActiveAreaId() ?? 0)
+    // `LevelView.act` and `session.world.act` are 0-based (`0..4`), whereas
+    // `D2rVfxService.preloadForSession` expects 1-based `actId` (`1..5`).
+    const loadedAct0 =
+      activeAreaId > 0 ? mapService.getLoadedLevelView(activeAreaId)?.act : undefined
+    const loadedActId = loadedAct0 !== undefined ? loadedAct0 + 1 : undefined
+    const rawAct =
+      loadedActId ??
+      actIdOverride ??
+      (session.world.act >= 0 ? session.world.act + 1 : undefined) ??
+      lastRenderSnapshot?.actId ??
+      1
+    const actId = Math.max(1, Math.min(5, Math.trunc(rawAct)))
+
+    const classTokens: string[] = []
+    const addClass = (classId: number, token: string): void => {
+      const resolved = resolveD2rPlayerClassToken(classId, token)
+      if (resolved !== null && !classTokens.includes(resolved)) {
+        classTokens.push(resolved)
+      }
+    }
+    if (session.world.selfId > 0) {
+      addClass(session.world.self.charClass ?? -1, ownHeroClassToken ?? '')
+    } else if (ownHeroClassToken !== undefined) {
+      addClass(-1, ownHeroClassToken)
+    }
+    for (const u of session.world.units.values()) {
+      if (u.kind === 'player') {
+        addClass(u.classId, '')
+      }
+    }
+    classTokens.sort()
+    const sig = `${String(actId)}:${classTokens.join(',')}`
+    if (sig === lastPreloadedD2rVfxSig) return
+    lastPreloadedD2rVfxSig = sig
+    void vfxSvc.preloadForSession(actId, classTokens)
+  }
+
+  bootDisposers.push(
+    getGlobalD2rVfxService().subscribe(() => {
+      if (!getGlobalD2rVfxService().isActive()) {
+        lastPreloadedD2rVfxSig = null
+      } else if (inGameView) {
+        preloadD2rVfxForActiveSession()
+      }
+    }),
+  )
+
   const releaseInGameSceneCaches = (): void => {
     clearPendingNeighborPreload()
     lastRenderSnapshot = null
+    lastPreloadedD2rVfxSig = null
     motionSmoother.reset()
     clearWorldRendererTransientState()
+    getGlobalD2rVfxService().disposeRenderer(renderer)
     entityArtCache.clear()
     tileGpuCache.retainPages([])
     mapService.resetSession()
@@ -1285,6 +1411,7 @@ export async function startPlayApp(options?: {
     tileGpuCache.retainPages([...plan.currentTilePages, ...plan.neighborTilePages])
     tileGpuCache.ensureActPalette(plan.actId)
     tileGpuCache.preloadPages(plan.currentTilePages)
+    preloadD2rVfxForActiveSession(plan.actId)
 
     const liveMonsterIds: number[] = []
     const liveObjectIds: number[] = []
@@ -1306,7 +1433,6 @@ export async function startPlayApp(options?: {
       act: plan.actId,
       priority: 'current',
     })
-
     if (neighborPreloadTimer !== null) {
       clearTimeout(neighborPreloadTimer)
       neighborPreloadTimer = null
@@ -1915,7 +2041,7 @@ export async function startPlayApp(options?: {
       syncVisibility()
     } catch (err) {
       const friendlyMsg = err instanceof Error ? err.message : String(err)
-      session.audioRuntime.playTitleMusic()
+      session.audioRuntime.playOptionsMusic()
       st.stage = 'char_select'
       st.stageTicks = 0
       st.doorFrame = 0
@@ -1942,6 +2068,7 @@ export async function startPlayApp(options?: {
     ownHeroArtKicked = false
     releaseInGameSceneCaches()
     flowState.sceneReady = false
+    flowState.disconnectError = null
     session.hudManager.setCursorLayerActive(false)
     if (flowState.playMode === 'single') {
       flowState.lastError = null
@@ -2009,7 +2136,13 @@ export async function startPlayApp(options?: {
     flowState.sceneReady = false
     session.hudManager.setCursorLayerActive(false)
     flowState.stage = 'end_game'
-    flowState.endGame = { nameLine: completion.nameLine, titleLine: completion.titleLine, pressed: false }
+    flowState.disconnectError = null
+    flowState.endGame = {
+      nameLine: completion.nameLine,
+      titleLine: completion.titleLine,
+      expansion: completion.expansion,
+      pressed: false,
+    }
     flowState.stageTicks = 0
     flowState.tickAccumulatorMs = 0
     flowState.lastFrameTimeMs = null
@@ -2023,6 +2156,51 @@ export async function startPlayApp(options?: {
     frontendRenderer.render(performance.now())
   }
   frontendRenderer.onEndGameDone = () => {
+    returnToLobby()
+  }
+
+  /** `D2Client.dll 0x6FAF3420` / `0x6FAF3A40`: 600-frame black-screen disconnect message before lobby. */
+  const showDisconnectErrorScreen = (ev: GameDisconnectErrorEvent): void => {
+    closeAllModals()
+    removePlayRecordingExportButton()
+    inGameView = false
+    ownHeroArtKicked = false
+    releaseInGameSceneCaches()
+    flowState.sceneReady = false
+    flowState.popupModal = null
+    flowState.popup = null
+    flowState.activeInput = null
+    session.hudManager.setCursorLayerActive(false)
+    flowState.stage = 'disconnect_error'
+    flowState.disconnectError = {
+      errorCode: ev.errorCode,
+      stringId: ev.stringId,
+      message: ev.message,
+      remainingFrames: ev.remainingFrames,
+      returnTarget: ev.returnToLobby
+        ? flowState.playMode === 'single'
+          ? 'char_select'
+          : 'lobby'
+        : 'login',
+    }
+    flowState.stageTicks = 0
+    flowState.tickAccumulatorMs = 0
+    flowState.lastFrameTimeMs = null
+    if (ev.returnToLobby && flowState.playMode !== 'single') {
+      toolbar.setConnectionState({ phase: 'mcp', rttMs: session.pingMs })
+    }
+    syncVisibility()
+    frontendRenderer.render(performance.now())
+  }
+
+  frontendRenderer.onDisconnectErrorDone = (_state, finished) => {
+    session.clearDisconnectError()
+    if (finished.returnTarget === 'login') {
+      returnToLoginAfterSessionLoss(flowState, finished.message)
+      syncVisibility()
+      frontendRenderer.render(performance.now())
+      return
+    }
     returnToLobby()
   }
 
@@ -2375,7 +2553,7 @@ export async function startPlayApp(options?: {
           expansion: st.isExpansion,
           ladder: st.isLadder,
         })
-        session.audioRuntime.playTitleMusic()
+        session.audioRuntime.playOptionsMusic()
         applyOnlineCharactersToFlowState(st, chars)
         preloadSelectedCharacterAssets(st)
       } catch (err) {
@@ -2877,6 +3055,9 @@ export async function startPlayApp(options?: {
       snap.phase === 'lobby' ||
       (snap.phase === 'idle' && flowState.playMode === 'single')
     ) {
+      if (flowState.stage === 'disconnect_error') {
+        return
+      }
       if (inGameView || flowState.stage === 'in_game') {
         const completion = session.takeGameCompletion()
         if (completion?.showVictoryScreen) {
@@ -2913,6 +3094,12 @@ export async function startPlayApp(options?: {
       return
     }
     frontendRenderer.render(performance.now())
+  })
+
+  session.onGameDisconnectError((ev) => {
+    if (ev.returnToLobby) {
+      showDisconnectErrorScreen(ev)
+    }
   })
 
   session.onSessionLost((ev) => {
@@ -3296,14 +3483,17 @@ export async function startPlayApp(options?: {
   // D2Client 1.13c tick schedule (`LogicClock`, 0x6FAF4C6F..0x6FAF4D79): owed 40 ms ticks are
   // all run before the frame is drawn, with no frame-time clamp dropping simulated time.
   let logicClockRunning = false
-  const runOwedLogicTicks = (nowMs: number): void => {
+  const runOwedLogicTicks = (nowMs: number): number => {
     if (!logicClockRunning) {
       session.logicClock.reset(nowMs)
       logicClockRunning = true
     }
+    let stepped = 0
     runOwedTicks(session.logicClock, nowMs, (dtMs, tickNowMs) => {
+      stepped += 1
       session.tick(dtMs, tickNowMs)
     })
+    return stepped
   }
 
   // The original keeps looping while its window is inactive (at most a `Sleep(10)` per pass,
@@ -3406,7 +3596,10 @@ export async function startPlayApp(options?: {
       }
     }
 
-    runOwedLogicTicks(nowMs)
+    const steppedTicks = runOwedLogicTicks(nowMs)
+    if (steppedTicks > 1) {
+      fpsCounter.recordSkippedFrames(steppedTicks - 1)
+    }
 
     // Issue #1362: Background instances keep 25Hz logic & network heartbeats alive,
     // and tick audio (for looping ambient/music or unmuted background slots), while
@@ -3419,6 +3612,7 @@ export async function startPlayApp(options?: {
     const worldNowMs = session.getWorldRenderTimeMs(nowMs)
     motionSmoother.beginFrame(worldNowMs)
     preloadActiveAreaAssets()
+    preloadD2rVfxForActiveSession()
     // S2C 0xA4 MonsterSpecial (D2Client.dll 0x6fb5d760 -> 0x6fb1a0c0): preload the requested monster art.
     for (const classId of session.world.drainMonsterPreloadRequests()) {
       entityArtCache.getMonsterArt(classId)
@@ -3477,6 +3671,7 @@ export async function startPlayApp(options?: {
       renderer,
       tileGpuCache,
       characterSkinService: getGlobalCharacterSkinService(),
+      d2rVfxService: getGlobalD2rVfxService(),
       activePlayerUnitId: session.world.selfId || undefined,
       denQuestAvailable: session.world.hasGameQuestAvailability
         ? session.world.gameQuestAvailability[1] !== 0
@@ -3503,6 +3698,8 @@ export async function startPlayApp(options?: {
     // The weather driver of this frame read the value of the previous frames.
     fpsCounter.frame(Math.floor(performance.now()))
     session.hudManager.currentFps = fpsCounter.fps
+    session.hudManager.skippedFps = fpsCounter.skip
+    session.hudManager.videoMode = 'WebGL2'
     session.hudManager.pingMs = session.pingMs
     // 1.13c D2Client.dll 0x6faf4ea0 (`call D2Sound.#10035` SOUND_Tick): runs once per in-game render frame.
     if (lastRenderSnapshot.worldReady && !session.worldPaused) {

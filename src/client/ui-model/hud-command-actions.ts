@@ -499,21 +499,59 @@ export function autoBeltItemImpl(model: any, itemId: number): boolean {
   return true
 }
 
+/** `D2Client.dll 0x6FB31D04` (`push 0xc` -> `0x6FB31A90`): 12-frame (480 ms at 25 fps) belt-use pending TTL. */
+export const BELT_USE_PENDING_TTL_MS_113C = 480
+
+interface PendingBeltUseEntry113c {
+  readonly itemId: number
+  readonly expiresAtMs: number
+}
+
 export function useBeltSlotImpl(model: any, slotIndex: number, shift = false): boolean {
   if (!Number.isFinite(slotIndex) || slotIndex < 0 || slotIndex >= 16) return false
+  // D2Client.dll 0x6FAEC8E0..0x6FAEC9DD (`UseBeltSlot1..4`): blocked while player is dead (`mode == 0x11`).
+  if (model.world?.isSelfDead || model.world?.self?.mode === 17) return false
+  // D2Client.dll 0x6FAD9997..0x6FAD99A5: in Classic (`bExpansion == 0`), clear `shift = 0`.
+  const effectiveShift = model.world?.expansion === false ? false : Boolean(shift)
+  // D2Client.dll 0x6FAD99A8 (`D2Common.#11017`): reject belt use while holding a cursor item.
+  if (
+    model.world?.containers?.cursor != null ||
+    model.hudManager?.inventory?.cursorItem != null
+  ) {
+    return false
+  }
+  // D2Client.dll 0x6FAD99B5 (`UI[9]` GameMenu): reject belt use while Escape menu is open.
+  if (model.hudManager?.escapeMenuOpen) {
+    return false
+  }
+  // D2Client.dll 0x6FAD99E8 (`D2Common.#10455(pInventory, col)`): look up ONLY exact `slotIndex`
+  // (bottom row `0..3` for hotkeys 1..4), NEVER scanning upper rows `1..3` when row 0 is empty.
   const bySlot = model.world.containers.beltBySlot?.get(slotIndex)
   const beltItems: ItemData[] = [...model.world.containers.belt.values()]
   const getSlot = (it: ItemData): number => it.gridX ?? it.x ?? 0
-  const exact = bySlot ?? beltItems.find((it) => getSlot(it) === slotIndex)
-  const beltItem =
-    exact ??
-    (slotIndex < BELT_COLS
-      ? beltItems
-          .filter((it) => getSlot(it) >= 0 && getSlot(it) % BELT_COLS === slotIndex)
-          .sort((a, b) => getSlot(a) - getSlot(b))[0]
-      : undefined)
+  const beltItem = bySlot ?? beltItems.find((it) => getSlot(it) === slotIndex)
   if (!beltItem) return false
-  if (shift) {
+  // D2Client.dll 0x6FAD9A31..0x6FAD9A49 -> 0x6FB31CB0 / 0x6FB31CE0 (`push 0xc` = 12 frames = 480 ms):
+  // per-column pending lock prevents duplicate C2S 0x26 for the same bottom-row item, expiring automatically
+  // after 480 ms if the server rejects or drops the packet, or earlier once belt state changes / on InitUI.
+  const nowMs = typeof model.now === 'function' ? model.now() : performance.now()
+  if (slotIndex < BELT_COLS) {
+    const pendingByCol: (PendingBeltUseEntry113c | null)[] = (model._pendingBeltUseByCol ??= [
+      null,
+      null,
+      null,
+      null,
+    ])
+    const pendingEntry = pendingByCol[slotIndex]
+    if (pendingEntry !== null && pendingEntry !== undefined) {
+      if (nowMs >= pendingEntry.expiresAtMs) {
+        pendingByCol[slotIndex] = null
+      } else if (pendingEntry.itemId === beltItem.id) {
+        return false
+      }
+    }
+  }
+  if (effectiveShift) {
     // 1.13c D2Client.dll 0x6fad9a56..0x6fad9b0b:
     // Requires a living mercenary (`0x6fad9a6a`); mercenaries only accept healing ('healpotion')
     // and rejuvenation ('rejuvpotion') potions. Mana, Stamina, Antidote, and Thawing potions are
@@ -536,12 +574,36 @@ export function useBeltSlotImpl(model: any, slotIndex: number, shift = false): b
     if (model.uiSound) model.uiSound(thanksSoundId)
     else model.hudManager?.onPlayUiSound?.(thanksSoundId)
     model.world.pushSoundRequest?.({ soundId: thanksSoundId })
+    if (slotIndex < BELT_COLS) {
+      const pendingByCol: (PendingBeltUseEntry113c | null)[] = (model._pendingBeltUseByCol ??= [
+        null,
+        null,
+        null,
+        null,
+      ])
+      pendingByCol[slotIndex] = {
+        itemId: beltItem.id,
+        expiresAtMs: nowMs + BELT_USE_PENDING_TTL_MS_113C,
+      }
+    }
     model.emitCommand({
       type: 'BeltUse',
       itemId: beltItem.id >>> 0,
       useOnMerc: 1,
     })
   } else {
+    if (slotIndex < BELT_COLS) {
+      const pendingByCol: (PendingBeltUseEntry113c | null)[] = (model._pendingBeltUseByCol ??= [
+        null,
+        null,
+        null,
+        null,
+      ])
+      pendingByCol[slotIndex] = {
+        itemId: beltItem.id,
+        expiresAtMs: nowMs + BELT_USE_PENDING_TTL_MS_113C,
+      }
+    }
     model.emitCommand({
       type: 'BeltUse',
       itemId: beltItem.id >>> 0,
@@ -1750,6 +1812,7 @@ export function onQuestLogClosedImpl(model: any): void {
     wp.questSpeaking = false
     wp.cancelCloseButton()
   }
+  model.world.questLog.speaking = false
   model.world.questLog.closeQuestLog()
 }
 

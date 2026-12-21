@@ -1629,9 +1629,9 @@ describe('[#2110 Challenger] rerecord-play-recordings adversarial matrix & 217-b
     ).toBe(false)
   })
 
-  it('parses and classifies all 230 committed bot bundles with exact group/difficulty/class partitions and valid 0xAA55AA55 magic', () => {
+  it('parses and classifies all 322 committed bot bundles with exact group/difficulty/class partitions and valid 0xAA55AA55 magic', () => {
     const manifest = readPlayRecordingManifest(BOT_DIR)
-    expect(manifest.recordings).toHaveLength(230)
+    expect(manifest.recordings).toHaveLength(322)
     const allowed = new Set<string>(ALL_BOT_RECORDING_GROUP_IDS)
     const byGroup = new Map<string, number>()
     const byDiff = new Map<number, number>()
@@ -1662,16 +1662,16 @@ describe('[#2110 Challenger] rerecord-play-recordings adversarial matrix & 217-b
       ).toBe(true)
     }
 
-    expect(byGroup.size).toBe(33)
-    expect([...byGroup.values()].reduce((a, b) => a + b, 0)).toBe(230)
+    expect(byGroup.size).toBe(36)
+    expect([...byGroup.values()].reduce((a, b) => a + b, 0)).toBe(322)
     expect(Object.fromEntries([...byDiff.entries()].sort((a, b) => a[0] - b[0]))).toEqual({
-      0: 170,
-      1: 27,
-      2: 33,
+      0: 252,
+      1: 28,
+      2: 42,
     })
-    // All 7 LoD classes (0..6) represented and sum to 230.
+    // All 7 LoD classes (0..6) represented and sum to 322.
     expect(byClass.size).toBe(7)
-    expect([...byClass.values()].reduce((a, b) => a + b, 0)).toBe(230)
+    expect([...byClass.values()].reduce((a, b) => a + b, 0)).toBe(322)
     for (let c = 0; c <= 6; c++) {
       expect(byClass.get(c) ?? 0, `class ${c}`).toBeGreaterThan(0)
     }
@@ -1679,7 +1679,7 @@ describe('[#2110 Challenger] rerecord-play-recordings adversarial matrix & 217-b
 })
 
 describe('[#2110 Challenger] docs/oracle/k9-summary.md & R2 direct-Git invariants', () => {
-  it('contains all 20 MS #41 issues, all 33 bot groups, existing repo paths, explicit OPEN status for 7 F2 s2cPre classes, zero TBD/placeholders, and zero Git LFS', () => {
+  it('contains all 20 MS #41 issues, all 33 bot groups, existing repo paths, explicit CLOSED status for all 7 F2 s2cPre classes (#2111), zero TBD/placeholders, and zero Git LFS', () => {
     const summary = readFileSync(SUMMARY_PATH, 'utf8')
     expect(summary).not.toMatch(/\b(TBD|TODO|FIXME|XXX)\b/)
 
@@ -1695,18 +1695,22 @@ describe('[#2110 Challenger] docs/oracle/k9-summary.md & R2 direct-Git invariant
       expect(summary, `issue #${num}`).toContain(`#${num}`)
     }
 
-    // All 33 bot recording groups appear in §6.3 breakdown.
-    for (const gid of ALL_BOT_RECORDING_GROUP_IDS) {
+    // All 33 K9 bot recording groups appear in §6.3 breakdown (K9-T3 / MP-CORE / MP-WORLD are post-K9 suites).
+    const k9Groups = ALL_BOT_RECORDING_GROUP_IDS.filter(
+      (gid) => gid !== 'K9-T3' && gid !== 'MP-CORE' && gid !== 'MP-WORLD',
+    )
+    expect(k9Groups).toHaveLength(33)
+    for (const gid of k9Groups) {
       expect(summary, `group ${gid}`).toContain(`\`${gid}\``)
     }
 
-    // All 7 Frame-2 s2cPre join-burst classes (Items B..H) explicitly marked OPEN.
+    // All 7 Frame-2 s2cPre join-burst classes (Items B..H) explicitly marked CLOSED (#2111).
     for (const item of ['B', 'C', 'D', 'E', 'F', 'G', 'H']) {
       expect(summary, `F2 item ${item}`).toMatch(
-        new RegExp(`\\|\\s*\\*\\*${item}\\*\\*\\s*\\|\\s*\\*\\*OPEN\\*\\*\\s*\\|`),
+        new RegExp(`\\|\\s*\\*\\*${item}\\*\\*\\s*\\|\\s*\\*\\*CLOSED\\*\\*\\s*\\|`),
       )
     }
-    expect(summary).toContain('explicitly OPEN (NOT aligned)')
+    expect(summary).toContain('CLOSED in `#2111`')
 
     // Every backticked concrete repo path resolves on disk.
     const pathRe = /`((?:tools|docs|tests|kb|src)\/[A-Za-z0-9_./-]+)`/g

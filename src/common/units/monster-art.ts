@@ -257,7 +257,7 @@ export function dc6ToDccFile(
     let bottom = Number.NEGATIVE_INFINITY
     for (const f of dirFrames) {
       const fLeft = f.offsetX
-      const fTop = f.offsetY - f.height + 1
+      const fTop = f.flipped ? f.offsetY : f.offsetY - f.height + 1
       left = Math.min(left, fLeft)
       top = Math.min(top, fTop)
       right = Math.max(right, fLeft + f.width)
@@ -273,7 +273,7 @@ export function dc6ToDccFile(
     const dccFrames: DccFrame[] = []
     for (const f of dirFrames) {
       const fLeft = f.offsetX
-      const fTop = f.offsetY - f.height + 1
+      const fTop = f.flipped ? f.offsetY : f.offsetY - f.height + 1
       let canvas: SpriteFrame
       if (fLeft === boxLeft && fTop === boxTop && f.width === boxWidth && f.height === boxHeight) {
         canvas = {
@@ -295,7 +295,7 @@ export function dc6ToDccFile(
         offsetX: f.offsetX,
         offsetY: f.offsetY,
         frame: canvas,
-        bottomUp: false,
+        bottomUp: f.flipped,
       })
     }
 

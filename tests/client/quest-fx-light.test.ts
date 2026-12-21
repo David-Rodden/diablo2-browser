@@ -153,9 +153,11 @@ describe('evaluateAuraLenCalc (#10786 on Skills.txt auralencalc)', () => {
     expect(evaluateAuraLenCalc(46, 1)).toBe(117) // Blaze dm12: 50 + trunc(trunc(110 * 1 / 7) * 450 / 100) (0x6FD9DC30, #1678)
   })
 
-  it('gives 0 without an auralencalc (UNVERIFIED #10786 calc -1) and throws on formulas it cannot port', () => {
+  it('gives 0 without an auralencalc (#10786 calc -1) and evaluates synergy/complex formulas cleanly via calc-ast', () => {
     expect(evaluateAuraLenCalc(0, 1)).toBe(0)
-    expect(() => evaluateAuraLenCalc(40, 1)).toThrow(/Frozen Armor/)
+    // Frozen Armor (#40): ln34 + (skill('Shiver Armor'.blvl) + skill('Chilling Armor'.blvl)) * par7 (3000 + 0 = 3000)
+    expect(evaluateAuraLenCalc(40, 1)).toBe(3000)
+    expect(evaluateAuraLenCalc(40, 1, (id) => (id === 50 ? 2 : id === 60 ? 3 : 0))).toBe(3000 + 5 * 250)
   })
 })
 

@@ -33,6 +33,7 @@ import {
   skillIsProgressive113c,
 } from '../input/click-rules-113c.ts'
 import { buildWeatherColorTables, type WeatherColorTables113c } from './weather-colors.ts'
+import { WEATHER_CONTROL_PANEL_ROWS } from './weather-raster.ts'
 import {
   NO_LIGHTNING_113C,
   WeatherSim,
@@ -44,9 +45,34 @@ import {
 
 /** DT1 tile header byte +0x06 bit 1: the floor-pass water test (`byte [tile+6] & 2`, 0x6fac3e86). */
 export const DT1_MATERIAL_WATER = 0x02
+/** `DrawFloorTile` (`0x6fac3ced`): skip room-floor tiles with `dwFlags & 0x408` (`MAPTILE_HIDDEN | MAPTILE_PITCH_BLACK`). */
+export const FLOOR_TILE_SKIP_FLAGS_113C = 0x408
 /** The floor diamond is 160 × 80; a floor bitmap's left edge is 80 px left of the diamond's top vertex. */
 export const FLOOR_TILE_HALF_WIDTH = 80
 export const FLOOR_TILE_HEIGHT = 80
+
+/** Active floor clip rect (`[view+0x14]`, `View_SetRect` `0x6fb3a4d0..0x6fb3a50d`), half-open `[xmin, xmax) × [ymin, ymax)`. */
+export interface FloorClipRect113c {
+  readonly xmin: number
+  readonly ymin: number
+  readonly xmax: number
+  readonly ymax: number
+}
+
+/**
+ * `D2Client.dll` `0x6fb3a4f0..0x6fb3a52c` (`View_SetRect`): `[view+0x14]` (`rcFloorClip`) is
+ * `[-80, -80, width + 80, height - 47)` in 2D (and expanded by `(-45, -30, +30, 0)` when perspective
+ * is enabled). Single open side panels do not narrow `[view+0x14]`; both panels open skips the entire
+ * world render at `0x6faf4361`.
+ */
+export function floorClipRect113c(width: number, height: number, perspective = false): FloorClipRect113c {
+  return {
+    xmin: perspective ? -FLOOR_TILE_HALF_WIDTH - 45 : -FLOOR_TILE_HALF_WIDTH,
+    ymin: perspective ? -FLOOR_TILE_HEIGHT - 30 : -FLOOR_TILE_HEIGHT,
+    xmax: perspective ? width + FLOOR_TILE_HALF_WIDTH + 30 : width + FLOOR_TILE_HALF_WIDTH,
+    ymax: height - WEATHER_CONTROL_PANEL_ROWS,
+  }
+}
 
 /** Levels.txt `Act` / `Rain` / `Mud` as baked into levels-meta (D2Common #10459 / #10215 / #10499). */
 export function weatherLevelInfo113c(levelId: number): WeatherLevelInfo {
@@ -126,6 +152,8 @@ export interface WeatherFloorTile {
   readonly type?: number | undefined
   /** DT1 tile header `materialFlags` (u16 at +0x06). */
   readonly materialFlags?: number | undefined
+  /** Room-tile `dwFlags` (`[pTile+0x14]`); `0x408` (`MAPTILE_HIDDEN | MAPTILE_PITCH_BLACK`) is skipped at `0x6fac3ced`. */
+  readonly tileFlags?: number | undefined
 }
 
 export interface WeatherFrameInput {
@@ -184,8 +212,6 @@ export class WeatherController {
   private lastPlayerLevelId = 0
   private overrideValue: WeatherOverride = 'off'
   private lightningFrameValue: LightningFrame113c = NO_LIGHTNING_113C
-  /** Game tick of the last lightning driver run (port: at most one run per tick). */
-  private lastDriverTick = 0
 
   constructor(options: WeatherControllerOptions) {
     this.levels = options.levels ?? weatherLevelInfo113c
@@ -243,8 +269,8 @@ export class WeatherController {
   }
 
   /**
-   * What the lightning driver did in the current weather frame. The port runs the driver once per
-   * weather frame (new game tick), so a flash is held for every render frame of that tick.
+   * What the lightning driver did on the current rendered frame (`D2Client:0x6fb305a0`, invoked
+   * every rendered frame when the world is drawn, matching `0x6fb3b2c6`).
    */
   get lightningFrame(): LightningFrame113c {
     return this.lightningFrameValue
@@ -264,7 +290,6 @@ export class WeatherController {
     this.pendingReassignArgs.length = 0
     this.hasOrigin = false
     this.lightningFrameValue = NO_LIGHTNING_113C
-    this.lastDriverTick = 0
   }
 
   /**
@@ -324,10 +349,9 @@ export class WeatherController {
    * over the visible water tiles and the lightning driver 0x6fb305a0 (vanilla order of the weather
    * stream's consumers: update @0x6faf4307, floor pass @0x6fb3b235, driver @0x6fb3b2c6).
    *
-   * The driver runs at most once per game tick, on the first render frame of the tick that draws
-   * the world, and its result is held for the tick's later frames (vanilla runs it every rendered
-   * frame, at 25 fps one per tick; see docs/weather_113c.md §9). A frame that does not draw the
-   * world shows no flash.
+   * The driver (`0x6fb305a0`) runs on every rendered frame that draws the world (including tick 0
+   * and multiple render frames within a single 25 Hz logic tick), matching `0x6fb3061e` / `0x6fb3b2c6`.
+   * A frame that does not draw the world shows no flash.
    *
    * @returns whether the weather is active this frame (draw it).
    */
@@ -383,10 +407,8 @@ export class WeatherController {
       return true
     }
     this.sim.floorPass(this.visibleWaterTiles(input.floorTiles, width, height), input.tick, this.levels(input.levelId).mud)
-    if (input.tick > this.lastDriverTick) {
-      this.lastDriverTick = input.tick
-      this.lightningFrameValue = this.sim.driveLightning(input.fps, this.thunder)
-    }
+    // 0x6fb305a0 (called from RenderFrame 0x6fb3b2c6): decrements trigger on every rendered frame.
+    this.lightningFrameValue = this.sim.driveLightning(input.fps, this.thunder)
     return true
   }
 
@@ -416,20 +438,20 @@ export class WeatherController {
   }
 
   /**
-   * The floor tiles 0x6fac3ce0 tests: drawn (on screen), orientation 0, water material bit. The
-   * positions are the diamond top vertices relative to the last step's origin.
-   *
-   * UNVERIFIED margins: vanilla tests the tile anchor against the floor context's clip rect, whose
-   * margins were not recovered; the port takes every tile whose diamond overlaps the screen. The
-   * `flags & 0x408` skip of the room tile has no port equivalent (hidden floors are never built).
+   * The floor tiles `0x6fac3ce0` tests: `dwFlags & 0x408 == 0` (`0x6fac3ced`), anchor inside
+   * `[view+0x14]` (`[-80, width + 80) × [-80, height - 47)`, `0x6fac3d24..0x6fac3d55` / `0x6fb3a4d0`),
+   * orientation 0 (`0x6fac3d61`), and DT1 water material bit `0x02` (`0x6fac3e86`).
+   * The positions are the diamond top vertices relative to the last step's origin.
    */
   private visibleWaterTiles(tiles: readonly WeatherFloorTile[], width: number, height: number): WeatherWaterTile[] {
     const out: WeatherWaterTile[] = []
+    const clip = floorClipRect113c(width, height)
     for (const tile of tiles) {
+      if (tile.tileFlags !== undefined && (tile.tileFlags & FLOOR_TILE_SKIP_FLAGS_113C) !== 0) continue
       const sx = tile.worldX + FLOOR_TILE_HALF_WIDTH - this.originXValue
       const sy = tile.worldY - this.originYValue
-      if (sx + FLOOR_TILE_HALF_WIDTH <= 0 || sx - FLOOR_TILE_HALF_WIDTH >= width) continue
-      if (sy + FLOOR_TILE_HEIGHT <= 0 || sy >= height) continue
+      if (sx < clip.xmin || sx >= clip.xmax) continue
+      if (sy < clip.ymin || sy >= clip.ymax) continue
       if (tile.type === undefined || tile.materialFlags === undefined) {
         throw new Error(
           `WeatherController: floor tile at (${String(tile.worldX)}, ${String(tile.worldY)}) has no DT1 type/materialFlags`,

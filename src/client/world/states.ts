@@ -34,6 +34,7 @@ export class UnitStateSet {
 
   replaceAll(states: readonly number[]): void {
     this.active.clear()
+    this.stateStatLists.clear()
     for (const s of states) {
       this.active.add(s)
     }

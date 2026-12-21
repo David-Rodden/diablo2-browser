@@ -10,6 +10,7 @@
  */
 
 import type { D2FontRenderer } from './font.ts'
+import { drawResolvedItemIcon } from './item-icon-renderer.ts'
 import { reportMissingArt } from '../../client/scene/world-renderer.ts'
 
 import {
@@ -149,13 +150,24 @@ export class BeltHud extends BeltModel {
             ctx.fillRect(sx, sy, BELT_CELL_SIZE, BELT_CELL_SIZE)
           }
 
-          const rect = assets.itemRects[pot.invFile]
-          if (assets.itemsAtlasImg && rect) {
-            const dx = sx + Math.floor((BELT_CELL_SIZE - rect.w) / 2)
-            const dy = sy + Math.floor((BELT_CELL_SIZE - rect.h) / 2)
-            ctx.drawImage(assets.itemsAtlasImg, rect.x, rect.y, rect.w, rect.h, dx, dy, rect.w, rect.h)
-          } else {
-            reportMissingArt('ui-belt', pot.invFile || 'potion', 'Missing potion sprite art')
+          const invFile = pot.invFile ?? ''
+          const rect = invFile ? (assets.itemRects?.[invFile] ?? null) : null
+          const dw = rect ? rect.w : BELT_CELL_SIZE
+          const dh = rect ? rect.h : BELT_CELL_SIZE
+          const dx = sx + Math.floor((BELT_CELL_SIZE - dw) / 2)
+          const dy = sy + Math.floor((BELT_CELL_SIZE - dh) / 2)
+          const drawn = drawResolvedItemIcon(
+            ctx,
+            { baseKey: invFile },
+            dx,
+            dy,
+            dw,
+            dh,
+            assets.itemsAtlasImg,
+            rect,
+          )
+          if (!drawn) {
+            reportMissingArt('ui-belt', invFile || 'potion', 'Missing potion sprite art')
           }
 
           // D2Client.dll 0x6FAD90DF..0x6FAD91F3: bottom-row hotkey label ONLY on occupied usable slots,

@@ -1,6 +1,4 @@
-import { CelError } from "./sprite.ts";
-
-import { FormatError, InvalidFieldError, TruncatedDataError, requireBytes } from './reader.ts'
+import { InvalidFieldError, TruncatedDataError, requireBytes } from './reader.ts'
 
 /** Bytes of the fixed header before the tile count. */
 const HEADER_PREFIX = 8
@@ -72,28 +70,22 @@ interface BlockHeader {
 }
 
 /**
- * Resolve where a block's encoded bytes actually live.
+ * Resolve where a block's encoded bytes live.
  *
- * The community format documentation calls the field "offset in file", while the
- * working reference implementation reads it relative to the block header. Both
- * readings occur in the wild, so the decoder tries the reference's reading
- * first and falls back to the absolute one when that range is unusable — and a
- * file that satisfies neither is reported rather than decoded into noise.
+ * Per `D2CMP.#10093` (`0x6FE25DC3`), `fileOffset` (`+0x10`) is relocated
+ * unconditionally relative to the tile's block-section start (`headerOffset`),
+ * never interpreted as an absolute file offset.
  *
  * @param data - the complete file.
  * @param block - the block header.
- * @returns the absolute offset of the encoded data.
+ * @returns the resolved byte offset of the encoded data.
  */
-function resolveBlockDataOffset(data: Uint8Array, block: BlockHeader): number[] {
+function resolveBlockDataOffset(data: Uint8Array, block: BlockHeader): number {
   const relative = block.headerOffset + block.fileOffset
-  const absolute = block.fileOffset
-  const fits = (offset: number): boolean =>
-    offset >= 0 && offset + block.length <= data.byteLength && block.length >= 0
-  const candidates = [relative, absolute].filter((offset, index, all) => fits(offset) && all.indexOf(offset) === index)
-  if (candidates.length === 0) {
-    throw new InvalidFieldError('dt1', 'block fileOffset', block.headerOffset + 16, Math.max(relative, absolute), 'data fitting the file bounds')
+  if (relative < 0 || relative + block.length > data.byteLength) {
+    throw new InvalidFieldError('dt1', 'block fileOffset', block.headerOffset + 16, relative, 'data fitting the file bounds')
   }
-  return candidates
+  return relative
 }
 
 /** One tile of the library. */
@@ -311,20 +303,19 @@ export function decodeDt1(data: Uint8Array): Dt1 {
     const blocks: BlockHeader[] = []
     for (let blockIndex = 0; blockIndex < numBlocks; blockIndex += 1) {
       const headerAt = blockHeaderPointer + blockIndex * BLOCK_HEADER_SIZE
-      if (headerAt + BLOCK_HEADER_SIZE > data.byteLength) {
+      if (headerAt < 0 || headerAt + BLOCK_HEADER_SIZE > data.byteLength) {
         throw new InvalidFieldError("dt1", "block header offset", at + 72, headerAt + BLOCK_HEADER_SIZE, `<= ${String(data.byteLength)}`)
       }
-      // Block header (20 bytes): X, Y, 2 unused, GridX, GridY, Format,
-      // Length, 2 unused, FileOffset. Note the two unused words: a 16-byte
-      // reading of this record parses every field after Y at the wrong offset.
+      // Block header (20 bytes): X (i16), Y (i16), 2 unused, GridX (u8), GridY (u8),
+      // Format (u16), Length (u16, D2CMP:0x6FE25DC9 movzx), 4 unused, FileOffset (i32).
       const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
       blocks.push({
         x: i16(data, headerAt),
         y: i16(data, headerAt + 2),
         gridX: view.getUint8(headerAt + 6),
         gridY: view.getUint8(headerAt + 7),
-        format: i16(data, headerAt + 8),
-        length: i32(data, headerAt + 10),
+        format: u16(data, headerAt + 8),
+        length: u16(data, headerAt + 10),
         fileOffset: i32(data, headerAt + 16),
         headerOffset: blockHeaderPointer,
       })
@@ -367,7 +358,7 @@ export function decodeDt1(data: Uint8Array): Dt1 {
   // worst case: a wall's art legitimately extends above its cell (that is what
   // makes it a wall), and a shared shift would push every other tile down by the
   // tallest wall in the library.
-  const tiles: Dt1Tile[] = records.map((record, index) => {
+  const tiles: Dt1Tile[] = records.map(record => {
     let minBlockY = 0
     let maxBlockY = 0
     for (const block of record.blocks) {
@@ -380,7 +371,7 @@ export function decodeDt1(data: Uint8Array): Dt1 {
       ...record.tile,
       minBlockY,
       bitmapHeight,
-      blocks: record.blocks.map(block => decodeBlock(data, block, record.tile, yOffset, index, bitmapHeight)),
+      blocks: record.blocks.map(block => decodeBlock(data, block, record.tile, yOffset, bitmapHeight)),
     }
   })
 
@@ -394,7 +385,7 @@ export function decodeDt1(data: Uint8Array): Dt1 {
  * @param block - the block header.
  * @param tile - the owning tile.
  * @param yOffset - vertical shift applied to every block.
- * @param tileIndex - the tile's index, for error messages.
+ * @param bitmapHeight - allocated tile bitmap height.
  * @returns the block with pixels.
  */
 function decodeBlock(
@@ -402,7 +393,6 @@ function decodeBlock(
   block: BlockHeader,
   tile: Omit<Dt1Tile, 'blocks' | 'minBlockY' | 'bitmapHeight'>,
   yOffset: number,
-  tileIndex: number,
   bitmapHeight: number,
 ): Dt1Block {
   const tileWidth = tile.width
@@ -410,35 +400,18 @@ function decodeBlock(
   if (tileWidth <= 0 || tileHeight <= 0 || tileWidth * tileHeight > (1 << 22)) {
     throw new InvalidFieldError('dt1', 'tile bounds', block.headerOffset, `${String(tileWidth)}x${String(tileHeight)}`, `area <= ${String(1 << 22)}`)
   }
+  const offset = resolveBlockDataOffset(data, block)
+  const encoded = data.subarray(offset, offset + block.length)
+  if (encoded.byteLength < block.length) {
+    throw new TruncatedDataError('dt1', 'block stream', offset, block.length, encoded.byteLength, data.byteLength)
+  }
   const pixels = new Uint8Array(tileWidth * tileHeight)
-  const decodeWith = (offset: number): Uint8Array => {
-    const encoded = data.subarray(offset, offset + block.length)
-    if (encoded.byteLength < block.length) {
-      throw new TruncatedDataError('dt1', 'block stream', offset, block.length, encoded.byteLength, data.byteLength)
-    }
-    const target = new Uint8Array(tileWidth * tileHeight)
-    if (block.format === 1) {
-      decodeIsometric(encoded, target, block, tileWidth, tileHeight, yOffset)
-    } else {
-      decodeRunLength(encoded, target, block, tileWidth, tileHeight, yOffset)
-    }
-    return target
+  if (block.format === 1) {
+    decodeIsometric(encoded, pixels, block, tileWidth, tileHeight, yOffset)
+  } else {
+    decodeRunLength(encoded, pixels, block, tileWidth, tileHeight, yOffset)
   }
-  // The offset field's base is not settled by the documentation (`offset in
-  // file`) versus the reference implementation (relative to the block header),
-  // so both readings are tried. An all-transparent result is what a wrong-but-
-  // in-range reading looks like — an RLE stream of zero pairs advances rows and
-  // draws nothing — so a blank first attempt falls through to the alternative
-  // instead of being returned as a silently empty tile.
-  let best: Uint8Array | null = null
-  for (const offset of resolveBlockDataOffset(data, block)) {
-    const decoded = decodeWith(offset)
-    if (decoded.some(value => value !== 0)) return { x: block.x, y: block.y, gridX: block.gridX, gridY: block.gridY, format: block.format, pixels: decoded }
-    best ??= decoded
-  }
-  /* v8 ignore next -- resolveBlockDataOffset guarantees at least one candidate. */
-  if (best === null) throw new FormatError('dt1', 'block decode', block.headerOffset, `tile ${String(tileIndex)} block produced no data`)
-  return { x: block.x, y: block.y, gridX: block.gridX, gridY: block.gridY, format: block.format, pixels: best }
+  return { x: block.x, y: block.y, gridX: block.gridX, gridY: block.gridY, format: block.format, pixels }
 }
 
 /**

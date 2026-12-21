@@ -130,6 +130,25 @@ export function curseVisualRadius113c(auraRangeSubtiles: number): number {
   return Math.max(Math.trunc(auraRangeSubtiles) - 3, 2)
 }
 
+/**
+ * `D2Client.dll 0x6FB78C2F..0x6FB78C5D` (`SKILLS_CltDo30_Curse`):
+ * Frees any prior light (`0x6FB55420`), unconditionally allocates a type-1 red light
+ * (`0x6FB58C20`, `radius = 1`, `intensity = 255`, `R = 255, G = 0, B = 0`, no light-quality gate),
+ * and sets target radius `min(nVisualRadius, 18)` (`0x6FB58BE0`, ignoring `<= 0` so radius stays `1`).
+ */
+export function createCurseCenterLight0x6FB78C49(visualRadius: number): {
+  readonly radius: number
+  readonly targetRadius: number
+  readonly red: number
+  readonly green: number
+  readonly blue: number
+} {
+  const targetRadius = Number.isFinite(visualRadius)
+    ? Math.min(Math.max(1, Math.trunc(visualRadius)), 18)
+    : 1
+  return { radius: 1, targetRadius, red: 255, green: 0, blue: 0 }
+}
+
 /** 0x6fb6bbb4..0x6fb6bbc9: wave on `elapsed < CltParam1 && elapsed % 3 == 0`. */
 export function isCurseCenterWaveTick113c(
   elapsed: number,

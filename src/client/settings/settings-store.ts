@@ -56,6 +56,11 @@ const COMPARE_KEYS: readonly SettingsKey[] = [
   'weatherOverride',
   'audioMuted',
   'masterVolume',
+  'musicVolume',
+  'soundMode',
+  'positionalBias',
+  'npcSpeech',
+  'optionsMusic',
   'alwaysShowStatRanges',
   'showItemLevel',
   'showSocketCount',
@@ -73,6 +78,9 @@ const COMPARE_KEYS: readonly SettingsKey[] = [
   'multiboxAlertSoundEnabled',
   'alwaysRun',
   'popupHirelingDisabled',
+  'showHpText',
+  'showMpText',
+  'automapCenter',
 ] as const
 
 function resolveDefaultStorage(): StorageLike | null {

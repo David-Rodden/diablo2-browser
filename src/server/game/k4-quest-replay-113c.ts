@@ -16,7 +16,7 @@ import {
   DUNGEON_GetRoomCoordinates113c,
 } from '../common/dungeon.ts'
 import { D2COMMON_SGPT_DATATABLES_VA_113C, D2CommonAssertError } from '../common/inline-helpers.ts'
-import { imul32, mulDiv113c, sdiv32 } from '../common/int-math.ts'
+import { imul32 } from '../common/int-math.ts'
 import {
   D2COMMON_GRID0_INFO_VA_113C,
   D2COMMON_GRID1_INFO_VA_113C,
@@ -24,10 +24,7 @@ import {
   INVENTORY_GetNextItem113c,
 } from '../common/inventory.ts'
 import {
-  DATATBLS_FindCodeRecord4C113c,
   DRLGWARP_TestRoomTileBit113c,
-  ITEMS_CheckItemTypeIdMem113c,
-  ITEMS_GetMagicSuffix113c,
   ITEMS_GetRepairAllCost113c,
 } from '../common/items.ts'
 import { DATATBLS_GetItemsTxtRecordMemPort113c } from '../common/k0-d2common-memports.ts'
@@ -43,7 +40,6 @@ import {
 import {
   STATES_ToggleGfxStateFlag113c,
   STATLIST_GetUnitStat113c,
-  STATLIST_SetUnitStat113c,
 } from '../common/statlist.ts'
 import {
   UNIT_MONSTER,
@@ -67,7 +63,6 @@ import {
 import type { Memory113c, SparseMemory113c } from '../mem/sparse-memory.ts'
 import { seedNext, type D2SeedStrc } from '../prng.ts'
 import {
-  DATATBLS_GetQualityItemsTxtRecord113c,
   SGPT_ITEMS_TXT_COUNT_VA,
   SGPT_ITEMS_TXT_PTR_VA,
 } from '../tables/datatbls-113c.ts'
@@ -85,7 +80,6 @@ import {
   SUNIT_HASH_OFFSET_BY_TYPE_113C,
 } from './game-strc.ts'
 import { bindK2KernelGlobals113c } from './k2-d2tv-evaluators-113c.ts'
-import { PLAYER_GetQuestRecordForDifficulty_6FC21020_113c } from './k2-laneH-0x6fc2-w1-113c.ts'
 import {
   AI_InitClearFreezeAndStall_6FC36060_113c,
   AI_ScanOverlordMinionTargetsCallback_6FC35C40_113c,
@@ -364,7 +358,6 @@ import {
   ACT2Q6_StatusFilter_6FCE1D30_113c,
   ACT2Q8_ActiveFilter_6FCE25F0_113c,
   ACT2Q8_Callback00_NpcActivate_6FCE2680_113c,
-  NPC_DeductPlayerGoldAndStash_6FCDCC60_113c,
 } from './k2-w5b4-113c.ts'
 import {
   ACT2Intro_Callback_NpcActivateDialog_6FCE4690_113c,
@@ -2481,93 +2474,6 @@ export function tryRunTownNpcThinkK4_113c(
   return false
 }
 
-function scaleBookCost1024_113c(cost: number, mult: number): number {
-  if (cost > 0xffff && mult !== 0) {
-    return imul32(sdiv32(cost, 1024), mult) | 0
-  }
-  return sdiv32(imul32(mult, cost), 1024) | 0
-}
-
-function computeBookE0TxCostDelta113c(
-  m: Memory113c,
-  pGame: number,
-  pPlayer: number,
-  pNpc: number,
-  pItem: number,
-  txType: number,
-): { readonly fullCost: number; readonly delta: number } {
-  if (
-    pPlayer === 0 ||
-    pNpc === 0 ||
-    pItem === 0 ||
-    ITEMS_CheckItemTypeIdMem113c(m, pItem, 0x12) === 0
-  ) {
-    return { fullCost: 0, delta: 0 }
-  }
-  const pItemData = m.u32((pItem + 0x14) >>> 0) >>> 0
-  if (pItemData !== 0 && (m.u32((pItemData + 0x18) >>> 0) & 0x20000) !== 0) {
-    return { fullCost: 1, delta: 0 }
-  }
-  const pItemsTxt = DATATBLS_GetItemsTxtRecordMemPort113c(m, m.u32((pItem + 0x04) >>> 0) | 0) >>> 0
-  const pQual = DATATBLS_GetQualityItemsTxtRecord113c(
-    m,
-    ITEMS_GetMagicSuffix113c(m, pItem, 0) & 0xffff,
-  ) >>> 0
-  if (pItemsTxt === 0 || pQual === 0) {
-    return { fullCost: 0, delta: 0 }
-  }
-  const addE0 = m.u32((pItemsTxt + 0xe0) >>> 0) | 0
-  if (addE0 === 0) {
-    return { fullCost: 0, delta: 0 }
-  }
-  let nStack = STATLIST_GetUnitStat113c(m, pItem, 0x46, 0) | 0
-  if (nStack <= 0) nStack = 1
-  let nDiscount = STATLIST_GetUnitStat113c(m, pPlayer, 0x57, 0) | 0
-  if (nDiscount >= 0x63) nDiscount = 0x63
-  const nNpcCode = m.u32((pNpc + 0x04) >>> 0) >>> 0
-  const pNpcRec = DATATBLS_FindCodeRecord4C113c(m, nNpcCode) >>> 0
-  if (pNpcRec === 0) {
-    return { fullCost: 0, delta: 0 }
-  }
-  const diff = m.u8((pGame + 0x6d) >>> 0) | 0
-  const pQuestRecord = PLAYER_GetQuestRecordForDifficulty_6FC21020_113c(
-    m as SparseMemory113c,
-    pPlayer,
-    pGame,
-  ) >>> 0
-
-  const evalBookCost = (baseC: number): number => {
-    let buyCost = scaleBookCost1024_113c(baseC, m.u32((pNpcRec + 0x04) >>> 0) | 0)
-    let sellCost = scaleBookCost1024_113c(baseC, m.u32((pNpcRec + 0x08) >>> 0) | 0)
-    for (let i = 0; i < 3; i++) {
-      const qId = m.u32((pNpcRec + 0x10 + i * 4) >>> 0) | 0
-      if (
-        qId !== 0 &&
-        (DRLGWARP_TestRoomTileBit113c(m, pQuestRecord, qId, 0) === 1 ||
-          DRLGWARP_TestRoomTileBit113c(m, pQuestRecord, qId, 1) === 1)
-      ) {
-        buyCost = scaleBookCost1024_113c(buyCost, m.u32((pNpcRec + 0x1c + i * 4) >>> 0) | 0)
-        sellCost = scaleBookCost1024_113c(sellCost, m.u32((pNpcRec + 0x28 + i * 4) >>> 0) | 0)
-      }
-    }
-    const maxSellCap = m.u32((pNpcRec + 0x40 + diff * 4) >>> 0) | 0
-    if (sellCost > maxSellCap) sellCost = maxSellCap
-    if (txType === 1) {
-      return sellCost < 1 ? 1 : sellCost
-    }
-    if (nDiscount !== 0) {
-      buyCost = (buyCost - mulDiv113c(nDiscount, buyCost, 100)) | 0
-    }
-    return buyCost < 1 ? 1 : buyCost
-  }
-
-  const wrongBase = imul32(m.u32((pQual + 0x14) >>> 0) | 0, nStack)
-  const fullBase = (wrongBase + addE0) | 0
-  const wrongCost = evalBookCost(wrongBase)
-  const fullCost = evalBookCost(fullBase)
-  return { fullCost, delta: (fullCost - wrongCost) | 0 }
-}
-
 export function tryApplyQuestAndNpcC2SPacketK4_113c(
   m: Memory113c,
   pGame: number,
@@ -2615,42 +2521,6 @@ export function tryApplyQuestAndNpcC2SPacketK4_113c(
     rc = dispatchC2SHandlerByVa113c(entry.handlerVa, m, pGame, pPlayer, pPkt, nLen)
     if (hadTradeState && pCancelNpc !== 0 && npcInteractRec !== 0 && m.u32(npcInteractRec) === 0) {
       NPCS_FreePlayerGambleInventoryForNpc_6FCAF620_113c(sm, pCancelNpc, pPlayer, pGame)
-    }
-  } else if (op === 0x32) {
-    let bookDeltaDeducted = 0
-    const origGoldInv = pPlayer !== 0 ? (STATLIST_GetUnitStat113c(m, pPlayer, 0x0e, 0) | 0) : 0
-    const origGoldStash = pPlayer !== 0 ? (STATLIST_GetUnitStat113c(m, pPlayer, 0x0f, 0) | 0) : 0
-    const pPlrData = pPlayer !== 0 ? (UNITS_GetPlayerData113c(m, pPlayer) >>> 0) : 0
-    const prevBoughtGuid = pPlrData !== 0 ? (m.u32((pPlrData + 0x6c) >>> 0) >>> 0) : 0
-    if (nLen === 0x11) {
-      const dwNpcGuid = m.u32((pPkt + 0x01) >>> 0) >>> 0
-      const dwSrcGuid = m.u32((pPkt + 0x05) >>> 0) >>> 0
-      const wBuyMode = m.u16((pPkt + 0x09) >>> 0) & 0xffff
-      if (wBuyMode !== 2) {
-        const pNpc = SUNIT_GetServerUnit113c(m, pGame, 1, dwNpcGuid) >>> 0
-        const pSrcItem = SUNIT_GetServerUnit113c(m, pGame, 4, dwSrcGuid) >>> 0
-        const { fullCost, delta } = computeBookE0TxCostDelta113c(
-          m,
-          pGame,
-          pPlayer,
-          pNpc,
-          pSrcItem,
-          0,
-        )
-        if (delta > 0 && ((origGoldInv + origGoldStash) | 0) >= fullCost) {
-          if (NPC_DeductPlayerGoldAndStash_6FCDCC60_113c(sm, pPlayer, delta) !== 0) {
-            bookDeltaDeducted = delta
-          }
-        }
-      }
-    }
-    rc = dispatchC2SHandlerByVa113c(entry.handlerVa, m, pGame, pPlayer, pPkt, nLen)
-    if (bookDeltaDeducted > 0) {
-      const newBoughtGuid = pPlrData !== 0 ? (m.u32((pPlrData + 0x6c) >>> 0) >>> 0) : 0
-      if (newBoughtGuid === prevBoughtGuid) {
-        STATLIST_SetUnitStat113c(m, pPlayer, 0x0e, origGoldInv, 0)
-        STATLIST_SetUnitStat113c(m, pPlayer, 0x0f, origGoldStash, 0)
-      }
     }
   } else if (op === 0x38 || op === 0x49) {
     rc = withTmpArenaIfMissingK4_113c(m, pGame, () =>

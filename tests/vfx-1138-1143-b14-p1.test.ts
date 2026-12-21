@@ -59,71 +59,87 @@ describe('B14-p1 Barbarian & Druid 1.13c Spell VFX Parity (#1138-#1143)', () => 
       expect(wSmall.monsters.has(8600)).toBe(false)
       expect(Array.from(wSmall.monsters.values()).some((m) => m.classId === 345)).toBe(false)
 
-      // At cast frame: ONLY grimwardsmallstart (Range=5), NO corpseexplosion, NO grimwardsmall yet
+      // 1.13c CltDo[41] (0x6FB77000): at cast frame spawns BOTH grimwardsmallstart (Range=5) AND corpseexplosion (#115, 0x6FB77197)
       const castMissiles = Array.from(wSmall.units.values()).filter((u) => u.unitType === 'missile')
-      expect(castMissiles.map((m) => m.missileKey)).toEqual(['grimwardsmallstart'])
-      expect(castMissiles[0]!.maxTicks).toBe(5)
+      expect(castMissiles.map((m) => m.missileKey).sort()).toEqual(['corpseexplosion', 'grimwardsmallstart'])
+      const wardStart = castMissiles.find((m) => m.missileKey === 'grimwardsmallstart')!
+      expect(wardStart.maxTicks).toBe(5)
 
       // Step 5 ticks: grimwardsmallstart expires and chains via pCltHitFunc=29 (0x6FB66120) to grimwardsmall
       // with Skills.txt #150 calc1 = 1000 frames (40s) and preserved direction.
       for (let i = 0; i < 5; i++) {
         ;(wSmall as any).stepDiscreteSimulationTick(40)
       }
-      const loopMissiles = Array.from(wSmall.units.values()).filter((u) => u.unitType === 'missile')
+      const loopMissiles = Array.from(wSmall.units.values()).filter(
+        (u) => u.unitType === 'missile' && u.missileKey !== 'corpseexplosion',
+      )
       expect(loopMissiles.map((m) => m.missileKey)).toEqual(['grimwardsmall'])
       expect(loopMissiles[0]!.maxTicks).toBe(1000)
 
-      // Step 1000 ticks: grimwardsmall expires and chains via pCltHitFunc=29 to grimwardsmallstop (Range=9)
+      // Step 1000 ticks: grimwardsmall expires and chains via pCltHitFunc=29 to grimwardsmallstop (Range=9).
+      // corpseexplosion (#115, pCltDoFunc=11 0x6FB62DC0) persists on the ground layer (UNITFLAG_DEAD 0x10000).
       for (let i = 0; i < 1000; i++) {
         ;(wSmall as any).stepDiscreteSimulationTick(40)
       }
-      const stopMissiles = Array.from(wSmall.units.values()).filter((u) => u.unitType === 'missile')
+      const allAfterStop = Array.from(wSmall.units.values()).filter((u) => u.unitType === 'missile')
+      const decal = allAfterStop.find((m) => m.missileKey === 'corpseexplosion')
+      expect(decal).toBeDefined()
+      expect(((decal!.flags ?? 0) & 0x10000) !== 0).toBe(true)
+      const stopMissiles = allAfterStop.filter((m) => m.missileKey !== 'corpseexplosion')
       expect(stopMissiles.map((m) => m.missileKey)).toEqual(['grimwardsmallstop'])
       expect(stopMissiles[0]!.maxTicks).toBe(9)
     })
 
-    it('spawns grimwardmediumstart (Range=8) -> grimwardmedium (Range=200) -> grimwardmediumstop (Range=9) and grimwardlargestart for large corpses', () => {
+    it('spawns grimwardmediumstart (Range=8) + corpseexplosion on soft medium corpses, skips non-soft skeletons, and spawns grimwardlargestart for large corpses', () => {
+      const { world: wSkel, caster: cSkel } = createBarbarianWorld()
+      addCorpseMonster(wSkel, 501, 0, 104, 100) // skeleton1 (MonStats2 soft=0 -> 0x6FB77000 rejects)
+      ;(wSkel as any).spawnMissilesForSkill(cSkel, 150, 104, 100, 1)
+      expect(Array.from(wSkel.units.values()).filter((u) => u.unitType === 'missile')).toHaveLength(0)
+
       const { world: wMed, caster: cMed } = createBarbarianWorld()
-      addCorpseMonster(wMed, 502, 0, 104, 100) // skeleton1 (neither small nor large)
+      addCorpseMonster(wMed, 502, 5, 104, 100) // zombie1 (MonStats2 soft=1, neither small nor large)
       ;(wMed as any).spawnMissilesForSkill(cMed, 150, 104, 100, 1)
 
       const mStart = Array.from(wMed.units.values()).filter((u) => u.unitType === 'missile')
-      expect(mStart.map((m) => m.missileKey)).toEqual(['grimwardmediumstart'])
-      expect(mStart[0]!.maxTicks).toBe(8)
+      expect(mStart.map((m) => m.missileKey).sort()).toEqual(['corpseexplosion', 'grimwardmediumstart'])
+      expect(mStart.find((m) => m.missileKey === 'grimwardmediumstart')!.maxTicks).toBe(8)
 
       const { world: wLarge, caster: cLarge } = createBarbarianWorld()
-      addCorpseMonster(wLarge, 503, 10, 104, 100) // bighead1 (MonStats2 large=1)
+      addCorpseMonster(wLarge, 503, 10, 104, 100) // bighead1 (MonStats2 soft=1, large=1)
       ;(wLarge as any).spawnMissilesForSkill(cLarge, 150, 104, 100, 1)
 
       const lStart = Array.from(wLarge.units.values()).filter((u) => u.unitType === 'missile')
-      expect(lStart.map((m) => m.missileKey)).toEqual(['grimwardlargestart'])
-      expect(lStart[0]!.maxTicks).toBe(8)
+      expect(lStart.map((m) => m.missileKey).sort()).toEqual(['corpseexplosion', 'grimwardlargestart'])
+      expect(lStart.find((m) => m.missileKey === 'grimwardlargestart')!.maxTicks).toBe(8)
     })
   })
 
-  describe('#1139 Find Potion (#131) & Find Item (#142): consume corpse with state 118 without corpseexplosion', () => {
-    it('adds state 118 (corpse_nodraw) to corpse and spawns zero missiles', () => {
+  describe('#1139 Find Potion (#131) & Find Item (#142): blood spray via 0x6FAFC500 on soft corpses, SOFT gate on #142', () => {
+    it('sprays 5 blood particles and sets caster.flags |= 0x40 on soft corpse; #142 skips non-soft skeleton corpse', () => {
       const { world, caster } = createBarbarianWorld()
-      const corpse1 = addCorpseMonster(world, 601, 19, 102, 100)
+      const corpse1 = addCorpseMonster(world, 601, 19, 102, 100) // fallen1 (soft=1)
 
       ;(world as any).spawnMissilesForSkill(caster, 131, 102, 100, 1)
-      expect(corpse1.states.has(118)).toBe(true)
-      expect(Array.from(world.units.values()).filter((u) => u.unitType === 'missile')).toHaveLength(0)
+      expect((caster.flags & 0x40) !== 0).toBe(true)
+      const blood1 = Array.from(world.units.values()).filter((u) => u.unitType === 'missile')
+      expect(blood1).toHaveLength(5)
+      expect(corpse1.dead).toBe(true)
 
-      const corpse2 = addCorpseMonster(world, 602, 0, 103, 100)
+      const { world: w2, caster: c2 } = createBarbarianWorld()
+      addCorpseMonster(w2, 602, 0, 103, 100) // skeleton1 (soft=0)
 
-      ;(world as any).spawnMissilesForSkill(caster, 142, 103, 100, 1)
-      expect(corpse2.states.has(118)).toBe(true)
-      expect(Array.from(world.units.values()).filter((u) => u.unitType === 'missile')).toHaveLength(0)
+      ;(w2 as any).spawnMissilesForSkill(c2, 142, 103, 100, 1)
+      expect((c2.flags & 0x40) !== 0).toBe(false)
+      expect(Array.from(w2.units.values()).filter((u) => u.unitType === 'missile')).toHaveLength(0)
     })
   })
 
-  describe('#1140 Arctic Blast (#230): no 3-shot burst on cast, maxTicks = floor((35 + (slvl - 1) * 6) / 2)', () => {
-    it('computes arcticBlastRangeFrames113c as floor((35 + (slvl - 1) * 6) / 2)', () => {
+  describe('#1140 Arctic Blast (#230): no 3-shot burst on cast, maxTicks = floor((35 + (slvl - 1) * 2) / 2)', () => {
+    it('computes arcticBlastRangeFrames113c as floor((35 + (slvl - 1) * 2) / 2) per Skills.txt #230 Param1=35, Param2=2', () => {
       expect(arcticBlastRangeFrames113c(1)).toBe(17)
-      expect(arcticBlastRangeFrames113c(2)).toBe(20)
-      expect(arcticBlastRangeFrames113c(5)).toBe(29)
-      expect(arcticBlastRangeFrames113c(20)).toBe(74)
+      expect(arcticBlastRangeFrames113c(2)).toBe(18)
+      expect(arcticBlastRangeFrames113c(5)).toBe(21)
+      expect(arcticBlastRangeFrames113c(20)).toBe(36)
     })
 
     it('emits 1 missile per tick during channeling with maxTicks = arcticBlastRangeFrames113c(slvl) and no 3-shot burst', () => {
@@ -138,12 +154,12 @@ describe('B14-p1 Barbarian & Druid 1.13c Spell VFX Parity (#1138-#1143)', () => 
       const initialMissiles = Array.from(world.units.values()).filter((u) => u.unitType === 'missile')
       expect(initialMissiles).toHaveLength(0)
 
-      // After 1 discrete tick: exactly 1 arcticblast1/2 missile with maxTicks = 29 (slvl 5)
+      // After 1 discrete tick: exactly 1 arcticblast1/2 missile with maxTicks = 21 (slvl 5)
       ;(world as any).stepDiscreteSimulationTick(40)
       const tick1Missiles = Array.from(world.units.values()).filter((u) => u.unitType === 'missile')
       expect(tick1Missiles).toHaveLength(1)
       expect(['arcticblast1', 'arcticblast2']).toContain(tick1Missiles[0]!.missileKey)
-      expect(tick1Missiles[0]!.maxTicks).toBe(29)
+      expect(tick1Missiles[0]!.maxTicks).toBe(21)
     })
   })
 

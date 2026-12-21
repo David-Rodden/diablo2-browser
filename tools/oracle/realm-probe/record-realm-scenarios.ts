@@ -22,14 +22,33 @@ import { fileURLToPath } from 'node:url'
 
 import {
   D2gsS2cFramer,
+  decodeD2gsItemPacket,
   decodeGfStatSection,
   decodePacket,
   encodeGfStatSection,
+  getDefault113cItemDataTables,
   readD2s,
   resolveFramedS2cPacketSize,
   verifyD2sChecksum,
   writeD2sChecksum,
 } from '../../../src/netproto/index.ts'
+import {
+  C2S_INV_PAGE_TRADE,
+  C2S_PARTY_ACTION_ACCEPT_INVITE,
+  C2S_PARTY_ACTION_INVITE,
+  C2S_TRADE_BUTTON_ACCEPT_TRADE_INVITE,
+  C2S_TRADE_BUTTON_ACCEPT_TRADE_OFFER,
+  C2S_TRADE_BUTTON_OFFER_GOLD,
+  C2S_UNIT_TYPE_PLAYER,
+  encodeAddStatPoint,
+  encodeC2sPlaceCursorInBuffer,
+  encodeC2sTradeButton,
+  encodeC2sTradeButtonGold,
+  encodeDropPlayerGold,
+  encodeInteractWithEntity,
+  encodePartyAction,
+  encodePickupInventoryToCursor,
+} from '../bot/index.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, '..', '..', '..')
@@ -222,6 +241,14 @@ interface ClientSpec {
     readonly waitAfterDeathSec: number
     readonly leaveAfterDeath: boolean
   }
+  readonly mpTradeBot?: {
+    readonly role: 'initiator' | 'responder'
+    readonly offerItemCode: string
+    readonly offerGold: number
+  }
+  readonly mpPartyRejoinBot?: {
+    readonly role: 'host' | 'guest_first' | 'guest_rejoin'
+  }
 }
 
 interface ScenarioSpec {
@@ -233,6 +260,7 @@ interface ScenarioSpec {
   readonly season?: { readonly hi: number; readonly lo: number }
   readonly playerInfo?: { readonly hi: number; readonly lo: number }
   readonly rejectToken?: number
+  readonly persistSaves?: boolean
   readonly probeOpts?: readonly string[]
   readonly clients: readonly ClientSpec[]
 }
@@ -345,14 +373,19 @@ async function runBloodMoorDeathBot(
         saw02 = true
       } else if (op === 0x59 && b.byteLength >= 26) {
         const dv = new DataView(b.buffer, b.byteOffset, b.byteLength)
-        playerUnitId = dv.getUint32(1, true)
-        const sx = dv.getUint16(22, true)
-        const sy = dv.getUint16(24, true)
-        if (sx > 0 && sy > 0) {
-          playerX = sx
-          playerY = sy
+        const nameBytes = b.subarray(6, 22)
+        const nul = nameBytes.indexOf(0)
+        const assignName = Buffer.from(nul >= 0 ? nameBytes.subarray(0, nul) : nameBytes).toString('ascii')
+        if (assignName === client.charName) {
+          playerUnitId = dv.getUint32(1, true)
+          const sx = dv.getUint16(22, true)
+          const sy = dv.getUint16(24, true)
+          if (sx > 0 && sy > 0) {
+            playerX = sx
+            playerY = sy
+          }
+          enteredGame = true
         }
-        enteredGame = true
       } else if (op === 0x15 && b.byteLength >= 10) {
         const dv = new DataView(b.buffer, b.byteOffset, b.byteLength)
         if (b[1] === 0 && dv.getUint32(2, true) === playerUnitId) {
@@ -568,6 +601,310 @@ async function runBloodMoorDeathBot(
   }
 }
 
+interface InteractiveTcpSession {
+  readonly sendRaw: (bytes: Uint8Array) => void
+  readonly closeAndWrite: () => void
+  readonly getUnitId: () => number
+  readonly getPos: () => { readonly x: number; readonly y: number }
+  readonly getItemUnitId: (code: string) => number
+  readonly hasTradeButton: (code: number) => boolean
+  readonly hasSawLeaveUnitId: (uid: number) => boolean
+  readonly isClosed: () => boolean
+}
+
+async function openInteractiveRealmClient(
+  client: ClientSpec,
+  gameId: number,
+  outBinPath: string,
+): Promise<InteractiveTcpSession> {
+  const t0 = Date.now()
+  const rawChunks: Buffer[] = []
+  const framer = new D2gsS2cFramer()
+  const tables = getDefault113cItemDataTables()
+
+  let playerUnitId = 0
+  let playerX = 0
+  let playerY = 0
+  let saw02 = false
+  let enteredGame = false
+  let socketClosed = false
+  const itemUnitByCode = new Map<string, number>()
+  const seenTradeButtons = new Set<number>()
+  const seenLeaveUnitIds = new Set<number>()
+
+  const sock = await new Promise<ReturnType<typeof createConnection>>((resolveSock, rejectSock) => {
+    const deadline = Date.now() + 10000
+    const tryConnect = (): void => {
+      const s = createConnection({ host: '127.0.0.1', port: 4000 })
+      s.once('connect', () => resolveSock(s))
+      s.once('error', (err) => {
+        s.destroy()
+        if (Date.now() >= deadline) rejectSock(err)
+        else setTimeout(tryConnect, 100)
+      })
+    }
+    tryConnect()
+  })
+
+  const sendRaw = (bytes: Uint8Array): void => {
+    if (!socketClosed) sock.write(bytes)
+  }
+
+  sock.on('data', (chunk: Buffer) => {
+    const dtSec = (Date.now() - t0) / 1000
+    const hdr = Buffer.alloc(12)
+    hdr.writeDoubleLE(dtSec, 0)
+    hdr.writeUInt32LE(chunk.byteLength, 8)
+    rawChunks.push(hdr, Buffer.from(chunk))
+
+    for (const pkt of framer.push(new Uint8Array(chunk))) {
+      const op = pkt.packetId
+      const b = pkt.bytes
+      if (op === 0x02) {
+        saw02 = true
+      } else if (op === 0x59 && b.byteLength >= 26) {
+        const dv = new DataView(b.buffer, b.byteOffset, b.byteLength)
+        const nameBytes = b.subarray(6, 22)
+        const nul = nameBytes.indexOf(0)
+        const assignName = Buffer.from(nul >= 0 ? nameBytes.subarray(0, nul) : nameBytes).toString('ascii')
+        if (assignName === client.charName) {
+          playerUnitId = dv.getUint32(1, true)
+          const sx = dv.getUint16(22, true)
+          const sy = dv.getUint16(24, true)
+          if (sx > 0 && sy > 0) {
+            playerX = sx
+            playerY = sy
+          }
+          enteredGame = true
+        }
+      } else if (op === 0x15 && b.byteLength >= 10) {
+        const dv = new DataView(b.buffer, b.byteOffset, b.byteLength)
+        if (b[1] === 0 && dv.getUint32(2, true) === playerUnitId) {
+          playerX = dv.getUint16(6, true)
+          playerY = dv.getUint16(8, true)
+        }
+      } else if (op === 0x9c || op === 0x9d) {
+        try {
+          const item = decodeD2gsItemPacket(b, tables)
+          const code = item.code.trim()
+          if (code.length > 0 && (item.action === 0 || item.action === 4)) {
+            itemUnitByCode.set(code, item.id >>> 0)
+          }
+        } catch {
+          // Ignore unrelated item bitstreams
+        }
+      } else if (op === 0x77 && b.byteLength >= 2) {
+        seenTradeButtons.add(b[1]!)
+      } else if (op === 0x5c && b.byteLength >= 5) {
+        const dv = new DataView(b.buffer, b.byteOffset, b.byteLength)
+        seenLeaveUnitIds.add(dv.getUint32(1, true))
+      }
+    }
+  })
+
+  sock.on('close', () => {
+    socketClosed = true
+  })
+  sock.on('error', () => {
+    socketClosed = true
+  })
+
+  await sleepMs(250)
+  sendRaw(encodeC2s68(client.token, gameId, client.classId, client.charName))
+  const wait02End = Date.now() + 5000
+  while (!saw02 && !socketClosed && Date.now() < wait02End) {
+    await sleepMs(25)
+  }
+  if (!saw02 || socketClosed) {
+    throw new Error(`[mp-bot ${client.charName}] never received S2C 0x02`)
+  }
+  sendRaw(new Uint8Array([0x6b]))
+  const wait59End = Date.now() + 5000
+  while ((!enteredGame || playerUnitId === 0) && !socketClosed && Date.now() < wait59End) {
+    await sleepMs(25)
+  }
+  if (!enteredGame || playerUnitId === 0) {
+    throw new Error(`[mp-bot ${client.charName}] never received S2C 0x59`)
+  }
+  await sleepMs(350)
+
+  return {
+    sendRaw,
+    closeAndWrite: () => {
+      sock.end()
+      sock.destroy()
+      writeFileSync(outBinPath, Buffer.concat(rawChunks))
+    },
+    getUnitId: () => playerUnitId,
+    getPos: () => ({ x: playerX, y: playerY }),
+    getItemUnitId: (code: string) => itemUnitByCode.get(code) ?? 0,
+    hasTradeButton: (code: number) => seenTradeButtons.has(code),
+    hasSawLeaveUnitId: (uid: number) => seenLeaveUnitIds.has(uid),
+    isClosed: () => socketClosed,
+  }
+}
+
+interface MpTradeCoordState {
+  p1Id: number
+  p2Id: number
+  p2Pos: { readonly x: number; readonly y: number }
+  p1Offered: boolean
+  p2Offered: boolean
+  p1Accepted: boolean
+  tradeCompleted: boolean
+}
+
+interface MpPartyRejoinCoordState {
+  hostId: number
+  guestFirstId: number
+  guestInvited1: boolean
+  guestAccepted1: boolean
+  guestFirstLeft: boolean
+  guestRejoinId: number
+  guestInvited2: boolean
+  guestRejoinLeft: boolean
+}
+
+async function waitUntilCond(cond: () => boolean, timeoutMs: number, label: string): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (cond()) return
+    await sleepMs(30)
+  }
+  throw new Error(`Timed out after ${timeoutMs}ms waiting for: ${label}`)
+}
+
+async function runMpTradeBot(
+  client: ClientSpec,
+  gameId: number,
+  outBinPath: string,
+  coord: MpTradeCoordState,
+): Promise<void> {
+  if (client.delaySec !== undefined && client.delaySec > 0) {
+    await sleepMs(Math.round(client.delaySec * 1000))
+  }
+  const cfg = client.mpTradeBot!
+  const sess = await openInteractiveRealmClient(client, gameId, outBinPath)
+  try {
+    if (cfg.role === 'initiator') {
+      coord.p1Id = sess.getUnitId()
+      await waitUntilCond(() => coord.p2Id !== 0 && coord.p2Pos.x > 0, 8000, 'responder join')
+      // C2S 0x13 on a player unit automatically walks to the target in Rogue Encampment and requests trade.
+      sess.sendRaw(encodeInteractWithEntity(C2S_UNIT_TYPE_PLAYER, coord.p2Id))
+      await waitUntilCond(() => sess.hasTradeButton(0x06), 7000, 'initiator trade open (0x77 0x06)')
+      const itemUid = sess.getItemUnitId(cfg.offerItemCode)
+      if (itemUid === 0) throw new Error(`initiator missing ${cfg.offerItemCode} in inventory`)
+      sess.sendRaw(encodePickupInventoryToCursor(itemUid))
+      await sleepMs(250)
+      sess.sendRaw(encodeC2sPlaceCursorInBuffer(itemUid, 0, 0, C2S_INV_PAGE_TRADE))
+      await sleepMs(250)
+      if (cfg.offerGold > 0) {
+        sess.sendRaw(encodeC2sTradeButtonGold(C2S_TRADE_BUTTON_OFFER_GOLD, cfg.offerGold))
+        await sleepMs(250)
+      }
+      coord.p1Offered = true
+      await waitUntilCond(() => coord.p2Offered, 6000, 'responder offer ready')
+      await sleepMs(300)
+      sess.sendRaw(encodeC2sTradeButton(C2S_TRADE_BUTTON_ACCEPT_TRADE_OFFER))
+      coord.p1Accepted = true
+      await waitUntilCond(() => sess.hasTradeButton(0x0d), 6000, 'initiator trade complete (0x77 0x0d)')
+      coord.tradeCompleted = true
+      await sleepMs(400)
+      sess.sendRaw(new Uint8Array([0x69]))
+      await sleepMs(1000)
+    } else {
+      coord.p2Id = sess.getUnitId()
+      coord.p2Pos = sess.getPos()
+      await waitUntilCond(() => sess.hasTradeButton(0x01), 8000, 'responder trade request (0x77 0x01)')
+      sess.sendRaw(encodeC2sTradeButton(C2S_TRADE_BUTTON_ACCEPT_TRADE_INVITE))
+      await waitUntilCond(() => sess.hasTradeButton(0x06), 6000, 'responder trade open (0x77 0x06)')
+      const itemUid = sess.getItemUnitId(cfg.offerItemCode)
+      if (itemUid === 0) throw new Error(`responder missing ${cfg.offerItemCode} in inventory`)
+      sess.sendRaw(encodePickupInventoryToCursor(itemUid))
+      await sleepMs(250)
+      sess.sendRaw(encodeC2sPlaceCursorInBuffer(itemUid, 0, 0, C2S_INV_PAGE_TRADE))
+      await sleepMs(250)
+      if (cfg.offerGold > 0) {
+        sess.sendRaw(encodeC2sTradeButtonGold(C2S_TRADE_BUTTON_OFFER_GOLD, cfg.offerGold))
+        await sleepMs(250)
+      }
+      coord.p2Offered = true
+      await waitUntilCond(() => coord.p1Accepted, 6000, 'initiator accept')
+      await sleepMs(250)
+      sess.sendRaw(encodeC2sTradeButton(C2S_TRADE_BUTTON_ACCEPT_TRADE_OFFER))
+      await waitUntilCond(() => sess.hasTradeButton(0x0d), 6000, 'responder trade complete (0x77 0x0d)')
+      await sleepMs(550)
+      sess.sendRaw(new Uint8Array([0x69]))
+      await sleepMs(1000)
+    }
+  } finally {
+    sess.closeAndWrite()
+  }
+}
+
+async function runMpPartyRejoinBot(
+  client: ClientSpec,
+  gameId: number,
+  outBinPath: string,
+  coord: MpPartyRejoinCoordState,
+): Promise<void> {
+  const cfg = client.mpPartyRejoinBot!
+  if (cfg.role === 'guest_rejoin') {
+    await waitUntilCond(() => coord.guestFirstLeft, 12000, 'guest_first leave complete')
+    await sleepMs(1200)
+  } else if (client.delaySec !== undefined && client.delaySec > 0) {
+    await sleepMs(Math.round(client.delaySec * 1000))
+  }
+  const sess = await openInteractiveRealmClient(client, gameId, outBinPath)
+  try {
+    if (cfg.role === 'host') {
+      coord.hostId = sess.getUnitId()
+      await waitUntilCond(() => coord.guestFirstId !== 0, 8000, 'guest_first join')
+      sess.sendRaw(encodePartyAction(C2S_PARTY_ACTION_INVITE, coord.guestFirstId))
+      coord.guestInvited1 = true
+      await waitUntilCond(
+        () => sess.hasSawLeaveUnitId(coord.guestFirstId),
+        10000,
+        'host observes S2C 0x5C for guest_first',
+      )
+      await waitUntilCond(() => coord.guestRejoinId !== 0, 10000, 'guest_rejoin enter')
+      await sleepMs(300)
+      sess.sendRaw(encodePartyAction(C2S_PARTY_ACTION_INVITE, coord.guestRejoinId))
+      coord.guestInvited2 = true
+      await waitUntilCond(() => coord.guestRejoinLeft, 10000, 'guest_rejoin leave')
+      await sleepMs(400)
+      sess.sendRaw(new Uint8Array([0x69]))
+      await sleepMs(1000)
+    } else if (cfg.role === 'guest_first') {
+      coord.guestFirstId = sess.getUnitId()
+      await waitUntilCond(() => coord.guestInvited1 && coord.hostId !== 0, 8000, 'host invite #1')
+      await sleepMs(200)
+      sess.sendRaw(encodePartyAction(C2S_PARTY_ACTION_ACCEPT_INVITE, coord.hostId))
+      coord.guestAccepted1 = true
+      await sleepMs(300)
+      // Mutate state so SaveDatabaseCharacter fires and persists updated .d2s (str+1, gold-1).
+      sess.sendRaw(encodeAddStatPoint(0, 1))
+      await sleepMs(200)
+      sess.sendRaw(encodeDropPlayerGold(coord.guestFirstId, 1))
+      await sleepMs(350)
+      sess.sendRaw(new Uint8Array([0x69]))
+      await sleepMs(900)
+      coord.guestFirstLeft = true
+    } else {
+      coord.guestRejoinId = sess.getUnitId()
+      await waitUntilCond(() => coord.guestInvited2 && coord.hostId !== 0, 8000, 'host invite #2')
+      await sleepMs(200)
+      sess.sendRaw(encodePartyAction(C2S_PARTY_ACTION_ACCEPT_INVITE, coord.hostId))
+      await sleepMs(400)
+      sess.sendRaw(new Uint8Array([0x69]))
+      await sleepMs(900)
+      coord.guestRejoinLeft = true
+    }
+  } finally {
+    sess.closeAndWrite()
+  }
+}
+
 function spawnGsClient(
   client: ClientSpec,
   gameId: number,
@@ -658,6 +995,9 @@ async function recordScenario(spec: ScenarioSpec, scratchRoot: string): Promise<
   if (acctEntries.length > 0) {
     probeArgs.push(`acctmap=${acctEntries.join(';')}`)
   }
+  if (spec.persistSaves === true) {
+    probeArgs.push('persistSaves')
+  }
   if (spec.probeOpts !== undefined) {
     for (const o of spec.probeOpts) probeArgs.push(o)
   }
@@ -690,6 +1030,25 @@ async function recordScenario(spec: ScenarioSpec, scratchRoot: string): Promise<
   const gameId = gameIdMatch !== null ? Number(gameIdMatch[1]) : 1
 
   // Launch all clients
+  const tradeCoord: MpTradeCoordState = {
+    p1Id: 0,
+    p2Id: 0,
+    p2Pos: { x: 0, y: 0 },
+    p1Offered: false,
+    p2Offered: false,
+    p1Accepted: false,
+    tradeCompleted: false,
+  }
+  const partyRejoinCoord: MpPartyRejoinCoordState = {
+    hostId: 0,
+    guestFirstId: 0,
+    guestInvited1: false,
+    guestAccepted1: false,
+    guestFirstLeft: false,
+    guestRejoinId: 0,
+    guestInvited2: false,
+    guestRejoinLeft: false,
+  }
   const clientRuns: Array<{
     readonly spec: ClientSpec
     readonly binPath: string
@@ -703,7 +1062,11 @@ async function recordScenario(spec: ScenarioSpec, scratchRoot: string): Promise<
     const p =
       c.bloodMoorDeathBot !== undefined
         ? runBloodMoorDeathBot(c, gameId, binPath)
-        : spawnGsClient(c, gameId, binPath, metaPath)
+        : c.mpTradeBot !== undefined
+          ? runMpTradeBot(c, gameId, binPath, tradeCoord)
+          : c.mpPartyRejoinBot !== undefined
+            ? runMpPartyRejoinBot(c, gameId, binPath, partyRejoinCoord)
+            : spawnGsClient(c, gameId, binPath, metaPath)
     clientRuns.push({ spec: c, binPath, metaPath, promise: p })
   }
 
@@ -732,16 +1095,21 @@ async function recordScenario(spec: ScenarioSpec, scratchRoot: string): Promise<
     throw new Error(`Missing game_created record in trace.ndjson for ${spec.id}`)
   }
 
-  // Map charName -> clientId from GetDatabaseCharacter callbacks
-  const clientIdByChar = new Map<string, number>()
+  // Map charName -> ordered clientIds from GetDatabaseCharacter callbacks (supports same-char rejoin!)
+  const clientIdsByChar = new Map<string, number[]>()
+  const pushCharCid = (cn: string, cid: number): void => {
+    if (cn.length === 0 || cid <= 0) return
+    let arr = clientIdsByChar.get(cn)
+    if (arr === undefined) {
+      arr = []
+      clientIdsByChar.set(cn, arr)
+    }
+    if (!arr.includes(cid)) arr.push(cid)
+  }
   for (const rec of records) {
     if (rec.kind === 'eng_cb' && rec.name === 'GetDatabaseCharacter') {
       const args = rec.args as Record<string, unknown>
-      const cn = String(args.char ?? '')
-      const cid = Number(args.clientId ?? 0)
-      if (cn.length > 0 && cid > 0 && !clientIdByChar.has(cn)) {
-        clientIdByChar.set(cn, cid)
-      }
+      pushCharCid(String(args.char ?? ''), Number(args.clientId ?? 0))
     }
   }
   // Fallback from c2s_recv 0x68 if GetDatabaseCharacter never fired (e.g. rejected token)
@@ -754,10 +1122,7 @@ async function recordScenario(spec: ScenarioSpec, scratchRoot: string): Promise<
         let end = nameSlice.indexOf(0)
         if (end < 0) end = nameSlice.length
         const cn = Buffer.from(nameSlice.subarray(0, end)).toString('ascii')
-        const cid = Number(rec.clientId ?? 0)
-        if (cn.length > 0 && cid > 0 && !clientIdByChar.has(cn)) {
-          clientIdByChar.set(cn, cid)
-        }
+        pushCharCid(cn, Number(rec.clientId ?? 0))
       }
     }
   }
@@ -864,9 +1229,12 @@ async function recordScenario(spec: ScenarioSpec, scratchRoot: string): Promise<
   const expectedS2cByClient: Record<string, unknown> = {}
   const clientsOut: Array<Record<string, unknown>> = []
 
+  const charConnCursor = new Map<string, number>()
   for (const cr of clientRuns) {
     const c = cr.spec
-    const cid = clientIdByChar.get(c.charName) ?? 0
+    const cursor = charConnCursor.get(c.charName) ?? 0
+    charConnCursor.set(c.charName, cursor + 1)
+    const cid = clientIdsByChar.get(c.charName)?.[cursor] ?? 0
     const saveBytes = new Uint8Array(readFileSync(join(OUT_SAVES_DIR, `${c.charName}.d2s`)))
     clientsOut.push({
       charName: c.charName,
@@ -971,6 +1339,7 @@ async function recordScenario(spec: ScenarioSpec, scratchRoot: string): Promise<
       playerInfo: { lo: playerInfo.lo, hi: playerInfo.hi },
       playerData: DEFAULT_PLAYER_DATA,
       rejectToken: spec.rejectToken ?? null,
+      ...(spec.persistSaves === true ? { persistSaves: true } : {}),
       accountsByChar,
     },
     clients: clientsOut,
@@ -1233,6 +1602,78 @@ const SCENARIOS: readonly ScenarioSpec[] = [
           waitAfterDeathSec: 2.0,
           leaveAfterDeath: true,
         },
+      },
+    ],
+  },
+  {
+    id: 'mp-trade-and-save',
+    description: 'Closed-realm 2-client atomic item+gold trade (RealmHero r01+250g <-> RealmMate r02+100g) followed by dual C2S 0x69 leave -> SaveDatabaseCharacter x2 with exact item & gold conservation.',
+    serveSec: 12,
+    flags: 0x00100004,
+    clients: [
+      {
+        charName: 'RealmHero',
+        accountName: 'TestAcct',
+        classId: 1,
+        token: 0x1234,
+        holdSec: 10.0,
+        mode: 'leave',
+        mpTradeBot: {
+          role: 'initiator',
+          offerItemCode: 'r01',
+          offerGold: 250,
+        },
+      },
+      {
+        charName: 'RealmMate',
+        accountName: 'TestAcctTwo',
+        classId: 3,
+        token: 0x5678,
+        delaySec: 1.0,
+        holdSec: 10.0,
+        mode: 'leave',
+        mpTradeBot: {
+          role: 'responder',
+          offerItemCode: 'r02',
+          offerGold: 100,
+        },
+      },
+    ],
+  },
+  {
+    id: 'mp-party-leave-rejoin',
+    description: 'Closed-realm 2-client party + state mutation + C2S 0x69 leave (S2C 0x5C + SaveDatabaseCharacter persisted) + same-room rejoin with saved .d2s (FindPlayerToken x3, GetDatabaseCharacter x3, EnterGame x3).',
+    serveSec: 15,
+    flags: 0x00100004,
+    persistSaves: true,
+    clients: [
+      {
+        charName: 'RealmHero',
+        accountName: 'TestAcct',
+        classId: 1,
+        token: 0x1234,
+        holdSec: 13.0,
+        mode: 'leave',
+        mpPartyRejoinBot: { role: 'host' },
+      },
+      {
+        charName: 'RealmMate',
+        accountName: 'TestAcctTwo',
+        classId: 3,
+        token: 0x5678,
+        delaySec: 1.0,
+        holdSec: 6.0,
+        mode: 'leave',
+        mpPartyRejoinBot: { role: 'guest_first' },
+      },
+      {
+        charName: 'RealmMate',
+        accountName: 'TestAcctTwo',
+        classId: 3,
+        token: 0x5679,
+        holdSec: 6.0,
+        mode: 'leave',
+        mpPartyRejoinBot: { role: 'guest_rejoin' },
       },
     ],
   },

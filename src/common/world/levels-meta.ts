@@ -34,6 +34,10 @@ export interface LevelLightingDef {
   readonly rain: boolean
   /** Levels.txt Mud: mud bubbles spawn on visible water floor tiles. Read through D2Common #10499. */
   readonly mud: boolean
+  /** Levels.txt DrawEdges (+0x09): stamps 3-cell Act default floor borders in DrawFloors (0x6FAC40BA). */
+  readonly drawEdges: boolean
+  /** Levels.txt FloorFilter (+0x214): enables layer-1 floor filtering in DrawFloors (0x6FAC41DC). */
+  readonly floorFilter: boolean
 }
 
 export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>> = Object.freeze({
@@ -50,6 +54,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   2: {
     id: 2,
@@ -64,6 +70,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: false,
+    drawEdges: true,
+    floorFilter: true,
   },
   3: {
     id: 3,
@@ -78,6 +86,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: false,
+    drawEdges: true,
+    floorFilter: true,
   },
   4: {
     id: 4,
@@ -92,6 +102,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: false,
+    drawEdges: true,
+    floorFilter: true,
   },
   5: {
     id: 5,
@@ -106,6 +118,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: false,
+    drawEdges: true,
+    floorFilter: true,
   },
   6: {
     id: 6,
@@ -120,6 +134,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: false,
+    drawEdges: true,
+    floorFilter: true,
   },
   7: {
     id: 7,
@@ -134,6 +150,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: false,
+    drawEdges: true,
+    floorFilter: true,
   },
   8: {
     id: 8,
@@ -148,6 +166,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   9: {
     id: 9,
@@ -162,6 +182,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   10: {
     id: 10,
@@ -176,6 +198,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   11: {
     id: 11,
@@ -190,6 +214,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   12: {
     id: 12,
@@ -204,6 +230,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   13: {
     id: 13,
@@ -218,6 +246,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   14: {
     id: 14,
@@ -232,6 +262,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   15: {
     id: 15,
@@ -246,6 +278,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   16: {
     id: 16,
@@ -260,6 +294,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   17: {
     id: 17,
@@ -274,6 +310,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: false,
+    drawEdges: true,
+    floorFilter: true,
   },
   18: {
     id: 18,
@@ -288,6 +326,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   19: {
     id: 19,
@@ -302,6 +342,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   20: {
     id: 20,
@@ -316,6 +358,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   21: {
     id: 21,
@@ -330,6 +374,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   22: {
     id: 22,
@@ -344,6 +390,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   23: {
     id: 23,
@@ -358,6 +406,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   24: {
     id: 24,
@@ -372,6 +422,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   25: {
     id: 25,
@@ -386,6 +438,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   26: {
     id: 26,
@@ -400,6 +454,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   27: {
     id: 27,
@@ -414,6 +470,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   28: {
     id: 28,
@@ -428,6 +486,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   29: {
     id: 29,
@@ -442,6 +502,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   30: {
     id: 30,
@@ -456,6 +518,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   31: {
     id: 31,
@@ -470,6 +534,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   32: {
     id: 32,
@@ -484,6 +550,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   33: {
     id: 33,
@@ -498,6 +566,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   34: {
     id: 34,
@@ -512,6 +582,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   35: {
     id: 35,
@@ -526,6 +598,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   36: {
     id: 36,
@@ -540,6 +614,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   37: {
     id: 37,
@@ -554,6 +630,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   38: {
     id: 38,
@@ -568,6 +646,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: false,
+    drawEdges: true,
+    floorFilter: true,
   },
   39: {
     id: 39,
@@ -582,6 +662,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   40: {
     id: 40,
@@ -596,6 +678,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: true,
+    floorFilter: true,
   },
   41: {
     id: 41,
@@ -610,6 +694,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: true,
+    floorFilter: true,
   },
   42: {
     id: 42,
@@ -624,6 +710,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: true,
+    floorFilter: true,
   },
   43: {
     id: 43,
@@ -638,6 +726,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: true,
+    floorFilter: true,
   },
   44: {
     id: 44,
@@ -652,6 +742,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: true,
+    floorFilter: true,
   },
   45: {
     id: 45,
@@ -666,6 +758,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: true,
+    floorFilter: true,
   },
   46: {
     id: 46,
@@ -680,6 +774,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: true,
     rain: false,
     mud: false,
+    drawEdges: true,
+    floorFilter: true,
   },
   47: {
     id: 47,
@@ -694,6 +790,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   48: {
     id: 48,
@@ -708,6 +806,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   49: {
     id: 49,
@@ -722,6 +822,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   50: {
     id: 50,
@@ -736,6 +838,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   51: {
     id: 51,
@@ -750,6 +854,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   52: {
     id: 52,
@@ -764,6 +870,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   53: {
     id: 53,
@@ -778,6 +886,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   54: {
     id: 54,
@@ -792,6 +902,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   55: {
     id: 55,
@@ -806,6 +918,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   56: {
     id: 56,
@@ -820,6 +934,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   57: {
     id: 57,
@@ -834,6 +950,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   58: {
     id: 58,
@@ -848,6 +966,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   59: {
     id: 59,
@@ -862,6 +982,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   60: {
     id: 60,
@@ -876,6 +998,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   61: {
     id: 61,
@@ -890,6 +1014,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   62: {
     id: 62,
@@ -904,6 +1030,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   63: {
     id: 63,
@@ -918,6 +1046,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   64: {
     id: 64,
@@ -932,6 +1062,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   65: {
     id: 65,
@@ -946,6 +1078,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   66: {
     id: 66,
@@ -960,6 +1094,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   67: {
     id: 67,
@@ -974,6 +1110,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   68: {
     id: 68,
@@ -988,6 +1126,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   69: {
     id: 69,
@@ -1002,6 +1142,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   70: {
     id: 70,
@@ -1016,6 +1158,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   71: {
     id: 71,
@@ -1030,6 +1174,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   72: {
     id: 72,
@@ -1044,6 +1190,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   73: {
     id: 73,
@@ -1058,6 +1206,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: true,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   74: {
     id: 74,
@@ -1072,6 +1222,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: true,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   75: {
     id: 75,
@@ -1086,6 +1238,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: true,
+    drawEdges: false,
+    floorFilter: true,
   },
   76: {
     id: 76,
@@ -1100,6 +1254,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: true,
+    drawEdges: false,
+    floorFilter: true,
   },
   77: {
     id: 77,
@@ -1114,6 +1270,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: true,
+    drawEdges: false,
+    floorFilter: true,
   },
   78: {
     id: 78,
@@ -1128,6 +1286,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: true,
+    drawEdges: false,
+    floorFilter: true,
   },
   79: {
     id: 79,
@@ -1142,6 +1302,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: true,
+    drawEdges: true,
+    floorFilter: true,
   },
   80: {
     id: 80,
@@ -1156,6 +1318,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: true,
+    drawEdges: true,
+    floorFilter: true,
   },
   81: {
     id: 81,
@@ -1170,6 +1334,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: true,
+    drawEdges: true,
+    floorFilter: true,
   },
   82: {
     id: 82,
@@ -1184,6 +1350,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: true,
+    drawEdges: true,
+    floorFilter: true,
   },
   83: {
     id: 83,
@@ -1198,6 +1366,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: true,
+    drawEdges: true,
+    floorFilter: true,
   },
   84: {
     id: 84,
@@ -1212,6 +1382,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   85: {
     id: 85,
@@ -1226,6 +1398,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   86: {
     id: 86,
@@ -1240,6 +1414,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   87: {
     id: 87,
@@ -1254,6 +1430,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   88: {
     id: 88,
@@ -1268,6 +1446,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   89: {
     id: 89,
@@ -1282,6 +1462,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   90: {
     id: 90,
@@ -1296,6 +1478,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   91: {
     id: 91,
@@ -1310,6 +1494,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   92: {
     id: 92,
@@ -1324,6 +1510,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   93: {
     id: 93,
@@ -1338,6 +1526,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   94: {
     id: 94,
@@ -1352,6 +1542,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   95: {
     id: 95,
@@ -1366,6 +1558,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   96: {
     id: 96,
@@ -1380,6 +1574,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   97: {
     id: 97,
@@ -1394,6 +1590,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   98: {
     id: 98,
@@ -1408,6 +1606,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   99: {
     id: 99,
@@ -1422,6 +1622,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   100: {
     id: 100,
@@ -1436,6 +1638,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   101: {
     id: 101,
@@ -1450,6 +1654,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   102: {
     id: 102,
@@ -1464,6 +1670,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   103: {
     id: 103,
@@ -1478,6 +1686,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   104: {
     id: 104,
@@ -1492,6 +1702,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   105: {
     id: 105,
@@ -1506,6 +1718,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   106: {
     id: 106,
@@ -1520,6 +1734,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   107: {
     id: 107,
@@ -1534,6 +1750,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   108: {
     id: 108,
@@ -1548,6 +1766,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   109: {
     id: 109,
@@ -1562,6 +1782,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   110: {
     id: 110,
@@ -1576,6 +1798,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: false,
+    drawEdges: false,
+    floorFilter: false,
   },
   111: {
     id: 111,
@@ -1590,6 +1814,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: false,
+    drawEdges: false,
+    floorFilter: false,
   },
   112: {
     id: 112,
@@ -1604,6 +1830,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: false,
+    drawEdges: false,
+    floorFilter: false,
   },
   113: {
     id: 113,
@@ -1618,6 +1846,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   114: {
     id: 114,
@@ -1632,6 +1862,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   115: {
     id: 115,
@@ -1646,6 +1878,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   116: {
     id: 116,
@@ -1660,6 +1894,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   117: {
     id: 117,
@@ -1674,6 +1910,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: false,
+    drawEdges: false,
+    floorFilter: false,
   },
   118: {
     id: 118,
@@ -1688,6 +1926,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   119: {
     id: 119,
@@ -1702,6 +1942,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   120: {
     id: 120,
@@ -1716,6 +1958,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: true,
     rain: true,
     mud: false,
+    drawEdges: false,
+    floorFilter: false,
   },
   121: {
     id: 121,
@@ -1730,6 +1974,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: false,
+    drawEdges: false,
+    floorFilter: false,
   },
   122: {
     id: 122,
@@ -1744,6 +1990,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   123: {
     id: 123,
@@ -1758,6 +2006,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   124: {
     id: 124,
@@ -1772,6 +2022,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   125: {
     id: 125,
@@ -1786,6 +2038,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   126: {
     id: 126,
@@ -1800,6 +2054,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   127: {
     id: 127,
@@ -1814,6 +2070,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   128: {
     id: 128,
@@ -1828,6 +2086,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   129: {
     id: 129,
@@ -1842,6 +2102,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   130: {
     id: 130,
@@ -1856,6 +2118,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   131: {
     id: 131,
@@ -1870,6 +2134,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   132: {
     id: 132,
@@ -1884,6 +2150,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   133: {
     id: 133,
@@ -1898,6 +2166,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   134: {
     id: 134,
@@ -1912,6 +2182,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: true,
     rain: false,
     mud: false,
+    drawEdges: true,
+    floorFilter: true,
   },
   135: {
     id: 135,
@@ -1926,6 +2198,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: false,
     mud: false,
+    drawEdges: false,
+    floorFilter: true,
   },
   136: {
     id: 136,
@@ -1940,6 +2214,8 @@ export const CANONICAL_LEVEL_LIGHTING: Readonly<Record<number, LevelLightingDef>
     noPer: false,
     rain: true,
     mud: false,
+    drawEdges: true,
+    floorFilter: true,
   },
 })
 

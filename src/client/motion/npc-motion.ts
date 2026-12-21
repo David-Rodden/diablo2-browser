@@ -332,6 +332,8 @@ export class NpcMotionUnit implements PathUnit {
   /** `STAT_PIERCE_IDX` (stat `0x148` = 328): seeded to `(x + y) & 0xffff` on `0xAC`, incremented on `0x6D` (`0x6FB5F309..0x6FB5F320`). */
   stat148 = 0
 
+  /** `unit+0x3C`: sequence speed in 8-bit fixed-point (`0x100` init per `0x6FD8285A`; `0` halts `MONMODE_SEQUENCE`). */
+  wSeqSpeed = 0x100
   /** `unit+0x44`: animation frame in 8-bit fixed-point (`frame << 8`). */
   wFrame = 0
   /** `unit+0x48`: animation frame count in 8-bit fixed-point (`dwFrames << 8`). */
@@ -370,6 +372,9 @@ export class NpcMotionUnit implements PathUnit {
   targetUnitType = 0
   targetUnitId = 0
 
+  /** Monster alignment (`UNITSTAT_alignment = 172`, `D2Client.dll 0x6FB559E0`: `2` = good/friendly). */
+  alignment = 0
+
   /** Active states (e.g. `1` = `STATE_FREEZE`, `143` = `STATE_ATTACHED`). */
   readonly states = new Set<number>()
 
@@ -389,6 +394,11 @@ export class NpcMotionUnit implements PathUnit {
     let flags = 0
     if (params.isDead || params.mode === MONMODE_DEATH || params.mode === MONMODE_DEAD) {
       flags |= UNITFLAG_ISDEAD
+    } else {
+      // D2Client.dll 0x6FAFD396..0x6FAFD3FA: living monsters carry targetability bits 0x0E
+      // (UNITFLAG_TARGETABLE 0x02 | UNITFLAG_CANBEATTACKED 0x04 | UNITFLAG_ISVALIDTARGET 0x08)
+      // until cleared by CltSt[33] (0x6FB06BB0) / CltSt[37] (0x6FB069C0).
+      flags |= 0x0e
     }
     if (params.isAsync) {
       flags |= UNITFLAG_ISASYNC
@@ -1033,6 +1043,33 @@ export class NpcMotion {
     return unit
   }
 
+  /**
+   * Synchronizes fractional sub-tile position (and optional facing) from client-stepped monster movement skills
+   * (`#198 DiabRun`, `#352 SerpentCharge`, `#151 Whirlwind`, `#132/#143 Leap/Leap Attack`, `STATE_ATTACHED`)
+   * without triggering `onUnitUpdated` overwrite or integer-tile spiral snapping.
+   */
+  syncSkillDisplacement(unitId: number, x: number, y: number, direction?: number): void {
+    const unit = this.units.get(unitId >>> 0)
+    if (!unit || !unit.pDynamicPath) return
+    const px = u32(Math.round(x * 65536) + 0x8000)
+    const py = u32(Math.round(y * 65536) + 0x8000)
+    const sx = Math.floor(x)
+    const sy = Math.floor(y)
+    unit.pDynamicPath.dwPrecisionX = px
+    unit.pDynamicPath.dwPrecisionY = py
+    const room = this.roomStore.findOrCreateRoomAt(sx, sy, UNITS_GetRoom(unit))
+    if (room) {
+      unit.pDynamicPath.pRoom = room
+    }
+    unit.lastServerX = sx
+    unit.lastServerY = sy
+    if (direction !== undefined) {
+      const d = direction & 0x3f
+      unit.pDynamicPath.nDirection = d
+      unit.pDynamicPath.nNewDirection = d
+    }
+  }
+
   // -------------------------------------------------------------------------
   // NPC Interaction Lock (0x6FAB1E40: C2S 0x59 set / C2S 0x30 clear)
   // -------------------------------------------------------------------------
@@ -1119,12 +1156,17 @@ export class NpcMotion {
    * clears `UNITFLAG_ISDEAD` (`0x10000`), restores living collision (`PATH_SetUnitAliveCollision`),
    * updates `lifeByte`, and transitions to `mode`.
    */
-  reviveMonster(unitId: number, lifeByte = 128, mode = MONMODE_NEUTRAL): NpcMotionUnit | null {
+  reviveMonster(unitId: number, lifeByte = 128, mode = MONMODE_NEUTRAL, isReviveState = false): NpcMotionUnit | null {
     const unit = this.units.get(unitId >>> 0)
     if (!unit) return null
-    unit.dwFlags = u32(unit.dwFlags & ~UNITFLAG_ISDEAD)
+    unit.dwFlags = u32((unit.dwFlags & ~(UNITFLAG_ISDEAD | (isReviveState ? 0x40 : 0))) | (isReviveState ? 0x80000000 : 0))
     unit.dwFlagEx = u32(unit.dwFlagEx & ~0x40000)
     PATH_SetUnitAliveCollision(unit, 0)
+    if (isReviveState) {
+      // D2Client.dll 0x6FB235A9 -> D2Common.#10704 (`D2Common_10214`): recompute collision pattern
+      // (remapping 1->3 / 2->4 via MONSTERS_CanBeInTown + UNITFLAG_ISREVIVE) and re-stamp footprint.
+      D2Common_10214(unit)
+    }
     unit.lifeByte = Math.max(1, Math.min(128, Math.round(lifeByte)))
     this.changeAnimMode0x6FADA6C0(unit, mode, true)
     return unit
@@ -1189,7 +1231,7 @@ export class NpcMotion {
    * Updates `dwClassId` (bounds-checked `< 734`), refreshes base velocity (`MonStats.velocity << 8`),
    * resets stats 67/68/69 = 100, sets `MONMODE_NEUTRAL`, and reinitializes anim start frame.
    */
-  changeMonsterClass0x6FAFD610(unitId: number, newClassId: number): NpcMotionUnit | null {
+  changeMonsterClass0x6FAFD610(unitId: number, newClassId: number, nextMode: number = MONMODE_NEUTRAL): NpcMotionUnit | null {
     if (!Number.isInteger(newClassId) || newClassId < 0 || newClassId >= MONSTATS_TXT_RECORD_COUNT) {
       return null
     }
@@ -1199,7 +1241,7 @@ export class NpcMotion {
     unit.stat67 = 100
     unit.stat68 = 100
     unit.stat69 = 100
-    unit.dwAnimMode = MONMODE_NEUTRAL
+    unit.dwAnimMode = nextMode
     const rec = getMonsterPathRecord(newClassId)
     if (unit.pDynamicPath) {
       PATH_SetVelocity(unit.pDynamicPath, rec.velocity << 8)
@@ -1210,7 +1252,7 @@ export class NpcMotion {
       const randFrame = ((Math.imul(unit.dwUnitId ^ newClassId, 0x6ac690c5) + 666) >>> 0) % totalFrames
       unit.wFrame = randFrame << 8
     }
-    this.callbacks.onUnitUpdated?.(unit, MONMODE_NEUTRAL, true)
+    this.callbacks.onUnitUpdated?.(unit, nextMode, true)
     return unit
   }
 
@@ -1790,6 +1832,7 @@ export class NpcMotion {
   initAnimStartFrame10595(unit: NpcMotionUnit): void {
     unit.lastAnimRestarted = true
     unit.wActionFrame = 0
+    unit.wSeqSpeed = 0x100
     unit.wFrame = 0
     const metrics = this.callbacks.getAnimMetrics?.(unit.dwClassId, unit.dwAnimMode, unit.dwUnitId)
     const frames = metrics && metrics.frameCount > 0 ? metrics.frameCount : 8
@@ -2088,6 +2131,7 @@ export class NpcMotion {
    * `#10426` (`0x6FD7EF30`): returns true when `wFrame + wAnimSpeed >= wFrameCount` (or `wFrameCount <= 0`).
    */
   private isAnimAtEnd10426(unit: NpcMotionUnit): boolean {
+    if (unit.dwAnimMode === MONMODE_SEQUENCE && unit.wSeqSpeed === 0) return false
     if (unit.wFrameCount <= 0) return true
     return unit.wFrame + unit.wAnimSpeed >= unit.wFrameCount
   }
@@ -2115,6 +2159,12 @@ export class NpcMotion {
       this.isAnimAtEnd10426(unit)
     ) {
       this.executeCmd0x6FAFDC70(unit, 0x09, null)
+    }
+
+    // D2Common.dll 0x6FD82460: dwSeqSpeed (+0x3C) == 0 halts sequence frame advancement and
+    // dwFrameRemain decrement (set by CltDo[46] 0x6FB06780, CltDo[47] 0x6FB06740, CltDo[52] 0x6FB06700).
+    if (unit.dwAnimMode === MONMODE_SEQUENCE && unit.wSeqSpeed === 0) {
+      return false
     }
 
     switch (entry.anim) {

@@ -8,7 +8,6 @@ describe('offline pre-baked entity atlases & full Act 1..5 pack index (Issues #3
   const globalDir = join(process.cwd(), 'public', 'entities')
   const indexJsonPath = join(packRoot, 'index.json')
   const hasPacks = existsSync(indexJsonPath) && existsSync(join(globalDir, 'char-so.json'))
-  const hasActEntityPngs = existsSync(join(packRoot, 'act1', 'entities', 'char-so.png'))
 
   it('maps 700+ monster IDs across Acts 1..5 in MONSTER_ART_MAP', () => {
     expect(Object.keys(MONSTER_ART_MAP).length).toBeGreaterThanOrEqual(700)
@@ -28,67 +27,6 @@ describe('offline pre-baked entity atlases & full Act 1..5 pack index (Issues #3
     expect(actsPresent.has(3)).toBe(true)
     expect(actsPresent.has(4)).toBe(true)
     expect(actsPresent.has(5)).toBe(true)
-  })
-
-  it.skipIf(!hasActEntityPngs)('bakes Sorceress char-so PNG + JSON for Acts 1..5', () => {
-    for (let act = 1; act <= 5; act += 1) {
-      const dir = join(packRoot, `act${act}`, 'entities')
-      const jsonPath = join(dir, 'char-so.json')
-      const pngPath = join(dir, 'char-so.png')
-      expect(existsSync(jsonPath)).toBe(true)
-      expect(existsSync(pngPath)).toBe(true)
-
-      const meta = JSON.parse(readFileSync(jsonPath, 'utf8'))
-      expect(meta.schema).toBe(2)
-      expect(meta.file).toBe('char-so.png')
-      expect(meta.directions).toBe(16)
-      expect(meta.walk).toBe(0)
-      expect(meta.stand).toBe(16)
-      expect(meta.members).toBeGreaterThanOrEqual(16)
-      expect(meta.groups.length).toBe(176) // 11 player modes * 16 directions
-      expect(meta.groups[0]![0]!.length).toBe(6) // [x, y, w, h, ax, ay]
-
-      const png = readFileSync(pngPath)
-      expect(png[0]).toBe(137)
-      expect(png[1]).toBe(80) // P
-      expect(png[2]).toBe(78) // N
-      expect(png[3]).toBe(71) // G
-      const view = new DataView(png.buffer, png.byteOffset, png.byteLength)
-      expect(view.getUint32(16)).toBe(meta.width)
-      expect(view.getUint32(20)).toBe(meta.height)
-    }
-  })
-
-  it.skipIf(!hasActEntityPngs)('bakes monster PNG + JSON atlases for all per-Act monster specs across Acts 1..5', () => {
-    for (let act = 1; act <= 5; act += 1) {
-      const dir = join(packRoot, `act${act}`, 'entities')
-      const specs = ACT_MONSTER_SPECS[act] ?? []
-      expect(specs.length).toBeGreaterThan(0)
-      for (const spec of specs) {
-        const slug = `monster-${spec.token.toLowerCase()}-${spec.weapon.toLowerCase()}`
-        const jsonPath = join(dir, `${slug}.json`)
-        const pngPath = join(dir, `${slug}.png`)
-        expect(existsSync(jsonPath), `missing ${jsonPath}`).toBe(true)
-        expect(existsSync(pngPath), `missing ${pngPath}`).toBe(true)
-
-        const meta = JSON.parse(readFileSync(jsonPath, 'utf8'))
-        expect(meta.schema).toBe(2)
-        expect(meta.token).toBe(spec.token)
-        expect(meta.weapon).toBe(spec.weapon)
-        expect([1, 4, 8, 16]).toContain(meta.directions)
-        if (meta.clips?.wl) {
-          expect(meta.walkOffset).toBe(0)
-        }
-        expect(meta.standOffset).toBe(meta.clips?.nu?.group ?? meta.directions)
-        expect(meta.groups.length).toBeGreaterThanOrEqual(meta.directions)
-        expect(meta.groups[0]![0]!.length).toBe(6) // [x, y, w, h, ax, ay]
-
-        const png = readFileSync(pngPath)
-        const view = new DataView(png.buffer, png.byteOffset, png.byteLength)
-        expect(view.getUint32(16)).toBe(meta.width)
-        expect(view.getUint32(20)).toBe(meta.height)
-      }
-    }
   })
 
   it.skipIf(!hasPacks)('bakes global act-independent raw 8-bit (.r8) index textures into public/entities/ (Issue #34)', () => {

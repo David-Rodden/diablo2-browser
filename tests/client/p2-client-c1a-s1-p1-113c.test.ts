@@ -1371,7 +1371,8 @@ describe('Phase 2 Client Stage 1 P1 cleanup — #2174 UnitSnd (all 13 findings)'
 
     const vamp = new ClientUnit({ unitType: 'player', id: 3, classId: 2, x: 10, y: 10, mode: 2 })
     vamp.states.add(176)
-    expect(resolveSndUnitIdentity113c(vamp)).toEqual({ unitType: 'monster', classId: 131, mode: 2, transformed: true })
+    // Patch_D2.mpq states.bin[176] (monsterset) gfxclass = 135 (vampire5); D2Client 0x6FAD2490 -> D2Common.#10350.
+    expect(resolveSndUnitIdentity113c(vamp)).toEqual({ unitType: 'monster', classId: 135, mode: 2, transformed: true })
   })
 
   it('0x6FAD2FB0 / 0x6FAD3050 / 0x6FAD26A0 / 0x6FAD3C00: snow=+16, wood=+20, DT1 flags, vulture1 mode 8 only, 2/3 debounce', () => {

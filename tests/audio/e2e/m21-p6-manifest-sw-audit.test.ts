@@ -841,6 +841,7 @@ describe('F26 (#948) — D9 Unshipped-WAV exception list (4 monster 1595..1598 +
       const SoundRecordsCtor = requireExport<
         new (o: Record<string, unknown>) => {
           play(id: number, o?: Record<string, unknown>): number
+          update(): void
           setSoloActive?(active: boolean): void
           setSoloDuck?(active: boolean): void
         }
@@ -862,6 +863,7 @@ describe('F26 (#948) — D9 Unshipped-WAV exception list (4 monster 1595..1598 +
       })
       const activeHandle = sr.play(3) // cursor_button_click
       expect(activeHandle).toBeGreaterThan(0)
+      sr.update() // D2Client:0x6FB38A70 defers StartSound to SoundUpdate (0x6FB38DD0)
       const startedVoice = voices.starts()[0]!.voice
       const baselineGain = voices.lastGains(startedVoice)!.left
 

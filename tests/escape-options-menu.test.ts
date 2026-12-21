@@ -117,9 +117,9 @@ describe('In-Game Options Menu (Options / Sound / Video / Configure Controls)', 
     expect(hud.escapeMenuScreen).toBe('sound')
     expect(hud.worldPanels.optionsSubmenuSelectedIndex).toBe(0)
 
-    // Default masterVolume is 0.80 -> ArrowLeft decreases by 5% to 0.75
+    // Default masterVolume is 1.00 (D2sound.#10042 = 100) -> ArrowLeft decreases by 5% to 0.95
     hud.handleKeyDown({ key: 'ArrowLeft' })
-    expect(store.get().masterVolume).toBeCloseTo(0.75, 2)
+    expect(store.get().masterVolume).toBeCloseTo(0.95, 2)
 
     // Drag/click slider to 50%
     const soundLayout = computeOptionsSubmenuLayout(
@@ -147,11 +147,11 @@ describe('In-Game Options Menu (Options / Sound / Video / Configure Controls)', 
     hud.handleHudMouseUp(midX, midY, 0)
     expect(hud.worldPanels.soundDraggingSlider).toBe(false)
 
-    // Navigate to row 1 ('MUSIC') and adjust with ArrowLeft
+    // Navigate to row 1 ('MUSIC') and adjust with ArrowLeft (D2sound.#10042 default 0.50 -> 0.45)
     hud.handleKeyDown({ key: 'ArrowDown' })
     expect(hud.worldPanels.optionsSubmenuSelectedIndex).toBe(1)
     hud.handleKeyDown({ key: 'ArrowLeft' })
-    expect(hud.worldPanels.escapeMenuFallbackSettings.musicVolume).toBeCloseTo(0.75, 2)
+    expect(hud.worldPanels.escapeMenuFallbackSettings.musicVolume).toBeCloseTo(0.45, 2)
 
     // Navigate to row 2 ('NPC SPEECH') and cycle Audio and Text -> Audio Only -> Text Only
     hud.handleKeyDown({ key: 'ArrowDown' })

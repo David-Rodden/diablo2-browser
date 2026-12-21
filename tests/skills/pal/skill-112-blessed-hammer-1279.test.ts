@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { ClientWorld } from '../../../src/client/world/client-world.ts'
 
-describe('Issue #1279: Paladin Blessed Hammer (#112) 1.13c Archimedean spiral kinematics', () => {
-  it('expands blessedhammer spiral at dR = 0.09277 sub-tiles/tick and dTheta = 0.12435 rad/tick (~8.8 sub-tiles max radius over 95 ticks)', () => {
+describe('Issue #1279: Paladin Blessed Hammer (#112) 1.13c PATHTYPE_BLESSEDHAMMER (0x0E) spiral', () => {
+  it('follows the 77-waypoint cursor-independent Fog-LUT spiral (D2Common 0x6FDB6920) with Accel=250', () => {
     const world = new ClientWorld()
     world.selfId = 1
     world.areaId = 2
@@ -19,18 +19,23 @@ describe('Issue #1279: Paladin Blessed Hammer (#112) 1.13c Archimedean spiral ki
     )!
     expect(hammer).toBeDefined()
     expect(hammer.maxTicks).toBe(120)
+    expect(hammer.pathType).toBe(0x0e)
+    expect(hammer.pathWaypoints).toHaveLength(0x4d)
+    expect(hammer.pathWaypoints![0]).toEqual({ x: 5000, y: 5001 })
+    expect(hammer.pathWaypoints![0x4c]).toEqual({ x: 5013, y: 4995 })
 
-    // Step 1 tick
-    world.tick(40, 1040)
-    expect(hammer.spiralRadius).toBeCloseTo(0.09277, 5)
-    expect(hammer.spiralAngle).toBeCloseTo(0.12435, 5)
+    // Step 1 tick: advances toward first waypoint (5000, 5001) at Vel=18*256*75/100
+    ;(world as any).stepMissileUnit(hammer)
+    expect(hammer.x).toBe(5000)
+    expect(hammer.y).toBeGreaterThan(5000)
 
-    // Step 94 more ticks (tick 95): radius stays compact (~8.81 sub-tiles, never 42+ sub-tiles)
-    for (let t = 2; t <= 95; t++) {
-      world.tick(40, 1000 + t * 40)
+    // Step through tick 95: accelerates via D2Common 0x6FD5CEB0 up to MaxVel=30<<8 and stays on the spiral (r < 15)
+    for (let t = 2; t <= 95; t += 1) {
+      ;(world as any).stepMissileUnit(hammer)
     }
-    expect(hammer.spiralRadius).toBeCloseTo(95 * 0.09277, 3)
-    expect(hammer.spiralRadius!).toBeLessThan(9.0)
-    expect(Math.hypot(hammer.x - 5000, hammer.y - 5000)).toBeCloseTo(95 * 0.09277, 3)
+    expect(hammer.dwVelocity).toBe(30 << 8)
+    expect(hammer.pathWaypointIndex).toBeGreaterThan(50)
+    expect(Math.hypot(hammer.x - 5000, hammer.y - 5000)).toBeGreaterThan(8)
+    expect(Math.hypot(hammer.x - 5000, hammer.y - 5000)).toBeLessThan(15)
   })
 })

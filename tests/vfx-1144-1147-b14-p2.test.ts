@@ -39,6 +39,9 @@ describe('VFX-B14-p2 Druid Elemental Client VFX Parity (#1144, #1145, #1146, #11
     ;(world as any).spawnMissilesForSkill(caster, 250, 100, 100, 5)
 
     expect(caster.states.has(144)).toBe(true)
+    // 1.13c Skills.txt #250 cltdofunc is empty; active state 144 runs CltDo[90] (0x6FB79BE0) every simulation tick (9 orbitals/tick).
+    ;(world as any).stepDiscreteSimulationTick(40)
+    ;(world as any).stepDiscreteSimulationTick(40)
     const initialMissiles = getMissileUnits(world)
     const swoosh0 = initialMissiles.find((m) => m.missileKey === 'hurricaneswoosh')
     const rock0 = initialMissiles.find((m) => m.missileKey === 'hurricanerock')
@@ -79,11 +82,24 @@ describe('VFX-B14-p2 Druid Elemental Client VFX Parity (#1144, #1145, #1146, #11
     expect(CANONICAL_113C_MISSILES['volcanorock' as keyof typeof CANONICAL_113C_MISSILES]).toBeUndefined()
 
     const { world, caster } = createDruidWorld()
+    // 1.13c Skills.txt #244 Volcano has blank cltdofunc and cltprgfunc1 = 91 (0x6FB794E0):
+    // Do spawns 0 missiles; the pair spawns strictly on S2C 0xA3 UnitSkillEvent.
     ;(world as any).spawnMissilesForSkill(caster, 244, 110, 106, 5)
+    expect(getMissileUnits(world)).toHaveLength(0)
+    world.apply({
+      type: 'UnitSkillEvent',
+      flag: 0,
+      skill: 244,
+      level: 5,
+      caster: { rawUnitType: 0, id: caster.id },
+      target: { rawUnitType: 6, id: 0xffffffff },
+      x: 110,
+      y: 106,
+    })
 
-    // Cast spawns ONLY 'volcano' and 'volcano overlay fire' (no initial 'volcano debris 2' or 'fireexplode')
+    // S2C 0xA3 spawns ONLY 'volcano overlay fire' then 'volcano' (no initial 'volcano debris 2' or 'fireexplode')
     const castMissiles = getMissileUnits(world)
-    expect(castMissiles.map((m) => m.missileKey).sort()).toEqual(['volcano', 'volcano overlay fire'])
+    expect(castMissiles.map((m) => m.missileKey)).toEqual(['volcano overlay fire', 'volcano'])
     for (const m of castMissiles) {
       expect(m.maxTicks).toBe(150)
     }
@@ -165,7 +181,24 @@ describe('VFX-B14-p2 Druid Elemental Client VFX Parity (#1144, #1145, #1146, #11
     expect(CANONICAL_113C_MISSILES['armageddonground' as keyof typeof CANONICAL_113C_MISSILES]).toBeUndefined()
 
     const { world, caster } = createDruidWorld()
+    // 1.13c Skills.txt #249 Armageddon: cltdofunc is empty (sets state 145); meteors arrive via S2C 0xA3 -> CltPrgFunc1[92] (0x6FB7A1E0).
     ;(world as any).spawnMissilesForSkill(caster, 249, 106, 104, 5)
+    expect(caster.states.has(145)).toBe(true)
+    expect(getMissileUnits(world)).toHaveLength(0)
+
+    const sendArmageddonDrop = (x: number, y: number) => {
+      world.applyEvent({
+        type: 'UnitSkillEvent',
+        flag: 1,
+        skill: 249,
+        level: 5,
+        caster: { rawUnitType: 0, id: caster.id },
+        target: { rawUnitType: 0, id: 0 },
+        x,
+        y,
+      } as any)
+    }
+    sendArmageddonDrop(106, 104)
 
     const castRock = getMissileUnits(world).find((m) => m.missileKey === 'armageddonrock')
     const castTail = getMissileUnits(world).find((m) => m.missileKey === 'armageddontail')
@@ -175,11 +208,12 @@ describe('VFX-B14-p2 Druid Elemental Client VFX Parity (#1144, #1145, #1146, #11
     expect(castTail?.maxTicks).toBe(25)
     expect(castRock?.explosionMissile ?? '').toBe('')
 
-    // Step through tick 25 (initial rock impact) and through tick 45 (periodic state 145 rock impact)
+    // Step through tick 25 (first S2C 0xA3 meteor impact) and emit a second S2C 0xA3 drop at tick 10
     let impactExplosionCount = 0
     let impactFireCount = 0
     const seenIds = new Set<number>()
     for (let t = 0; t < 45; t++) {
+      if (t === 10) sendArmageddonDrop(108, 106)
       ;(world as any).stepDiscreteSimulationTick(40)
       for (const m of getMissileUnits(world)) {
         if (m.missileKey === 'armageddonrock') {
@@ -199,7 +233,7 @@ describe('VFX-B14-p2 Druid Elemental Client VFX Parity (#1144, #1145, #1146, #11
         }
       }
     }
-    // Both the initial meteor and at least one periodic state-145 meteor must have impacted with both children
+    // Both S2C 0xA3 meteors must have impacted with both children
     expect(impactExplosionCount).toBeGreaterThanOrEqual(2)
     expect(impactFireCount).toBeGreaterThanOrEqual(2)
     expect(impactExplosionCount).toBe(impactFireCount)

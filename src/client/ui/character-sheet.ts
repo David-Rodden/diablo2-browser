@@ -14,6 +14,11 @@
  */
 
 import type { D2FontRenderer, D2ColorCode } from './font.ts'
+import { withD2rHdSheetDrawImage } from './d2r-hd-sheet.ts'
+import {
+  formatInt32WithCommas113c,
+  formatUint32WithCommas113c,
+} from '../../common/ui/d2lang-text-113c.ts'
 import { LevelPlusButton, LEVEL_BTN_CELL_SIZE } from './level-button.ts'
 import { PanelCloseButton } from './close-button.ts'
 import { getTblLang, lookupTbl, requireTbl, type TblLang } from '../i18n/lang.ts'
@@ -1638,9 +1643,8 @@ export class CharacterSheetPanel {
       color: 'tan',
       align: 'center',
     })
-    // D2Lang.#10006 (0x6FC09A80..0x6FC09B4B): inserts ASCII 0x2C (',') every 3 digits when strlen > 3,
-    // matching `toLocaleString('en-US')` for non-negative integers.
-    font.drawText(ctx, Math.floor(this.attrs.xp).toLocaleString('en-US'), ox + 124, oy + 62, {
+    // D2Lang.#10006 (0x6FC09A80..0x6FC09B4B): invariant ASCII 0x2C (',') every 3 digits.
+    font.drawText(ctx, formatUint32WithCommas113c(this.attrs.xp), ox + 124, oy + 62, {
       font: 'font6',
       color: 'white',
       align: 'center',
@@ -1651,7 +1655,7 @@ export class CharacterSheetPanel {
       color: 'tan',
       align: 'center',
     })
-    font.drawText(ctx, Math.floor(this.attrs.nextLevelXp).toLocaleString('en-US'), ox + 252, oy + 62, {
+    font.drawText(ctx, formatUint32WithCommas113c(this.attrs.nextLevelXp), ox + 252, oy + 62, {
       font: 'font6',
       color: 'white',
       align: 'center',
@@ -1680,7 +1684,7 @@ export class CharacterSheetPanel {
           align: 'center',
         })
       } else {
-        font.drawText(ctx, String(r.val), ox + 95, oy + r.y, {
+        font.drawText(ctx, formatInt32WithCommas113c(r.val), ox + 95, oy + r.y, {
           font: 'fontexocet10',
           color: this.attrs[r.key + 'Color'] || 'white',
           align: 'center',
@@ -1849,7 +1853,7 @@ export class CharacterSheetPanel {
     const formatSkillArLabel = (skillName: string, skillId: number | null | undefined): [string, string] => {
       const tmpl = requireTbl(skillId === 0 ? 'string#4065' : 'strchratr', this.lang)
       const formatted = tmpl.includes('%s') ? tmpl.replace('%s', skillName) : `${skillName}\n${tmpl}`
-      const parts = formatted.split('\n').map(s => s.trim()).filter(Boolean)
+      const parts = formatted.split('\n').map(s => s.trim()).filter((s) => s.length > 0)
       return [parts[0] ?? skillName, parts[1] ?? '']
     }
     // Box 1: Left-hand Attack Rating (y=138..159, baseline oy + 153) — gated by doesSkillUseAttackRating (0x6FADE350)
@@ -2111,8 +2115,10 @@ export class CharacterSheetPanel {
     cctx.imageSmoothingEnabled = false
     const panelX = CHAR_ADV_STATS_BTN_BOUNDS.x - CHAR_PANEL_ORIGIN.x
     const panelY = CHAR_ADV_STATS_BTN_BOUNDS.y - CHAR_PANEL_ORIGIN.y
-    cctx.drawImage(charSheetImg, 126, 386, 36, 36, panelX - 2, panelY - 2, 36, 36)
-    cctx.drawImage(questLastImg, frame * 30, 0, 30, 30, panelX + 1, panelY + 1, 30, 30)
+    withD2rHdSheetDrawImage(cctx, true, () => {
+      cctx.drawImage(charSheetImg, 126, 386, 36, 36, panelX - 2, panelY - 2, 36, 36)
+      cctx.drawImage(questLastImg, frame * 30, 0, 30, 30, panelX + 1, panelY + 1, 30, 30)
+    })
     this.advStatsCompositeCache.frames[frame] = canvas
     return canvas
   }
@@ -2610,6 +2616,9 @@ export class CharacterSheetPanel {
         this.hoveredElement === 'leftAr'
           ? (this.attrs.leftAttackRating ?? this.attrs.leftAR ?? this.attrs.attackRating)
           : (this.attrs.rightAttackRating ?? this.attrs.rightAR ?? this.attrs.attackRating)
+      // D2Client.dll 0x6FB6CB97 (`if (!nAttackRating) return 0`) -> 0x6FB6C9B8 (`if (!hitPct) suppress`):
+      // suppress the AR hover box when attack rating is 0 (e.g. throwing potion or non-AR attack).
+      if (!Number.isFinite(ar) || ar <= 0) return []
       const atkMonLvl = Math.max(1, Math.trunc(this.attrs.lastMonsterLevel ?? hoverStats?.level ?? 1))
       const atkMonName = resolveMonName(this.attrs.lastMonsterName, hoverStats?.nameKey)
       const monDef = this.attrs.lastMonsterDefense ?? hoverStats?.defense ?? 0
