@@ -22,22 +22,33 @@ import {
   RoomControlError,
   type D2gsRealmCloseGameInfo113c,
   type RealmFileTime113c,
+  type RealmSaveReason,
   type RoomControlCommand,
   type RoomControlExecuteResult,
   type RoomControlSnapshot,
 } from '../src/server-host/index.ts'
 import type { RealmWorkerMode } from './config.ts'
 import type { SharedDrlgBundle } from './drlg-loader.ts'
-import { RealmWorkerHost, createEmptyTickHistogram } from './game-worker.ts'
+import { RealmWorkerHost, createEmptyTickHistogram, mergeTickHistograms } from './game-worker.ts'
 import type { RealmLogger } from './logger.ts'
 import type {
   GameWorkerInitData,
   MainToWorkerMessage,
+  TickLatencyHistogramSnapshot,
   WorkerClientAuthPayload,
   WorkerCreateGamePayload,
   WorkerRealmCallbackPayload,
+  WorkerSojSoldEvent,
   WorkerStatsSnapshot,
   WorkerToMainMessage,
+  WorkerWorldEventSojNotifyResult,
+  WorkerWorldEventTriggerDcloneResult,
+} from './worker-protocol.ts'
+
+export type {
+  WorkerSojSoldEvent,
+  WorkerWorldEventSojNotifyResult,
+  WorkerWorldEventTriggerDcloneResult,
 } from './worker-protocol.ts'
 
 export interface WorkerCrashEvent {
@@ -46,6 +57,14 @@ export interface WorkerCrashEvent {
   readonly exitCode: number
   readonly errorMessage: string
   readonly affectedGameIds: readonly number[]
+}
+
+export interface WorkerRoomControlStateSnapshot {
+  readonly paused: boolean
+  readonly sandbox: boolean
+  readonly locked?: boolean | undefined
+  readonly maxPlayers?: number | undefined
+  readonly slowMo?: boolean | undefined
 }
 
 export interface WorkerSchedulerHandlers {
@@ -65,7 +84,15 @@ export interface WorkerSchedulerHandlers {
     leaveGameFired: boolean,
   ) => void
   readonly onRealmCallback: (workerId: number, payload: WorkerRealmCallbackPayload) => void
-  readonly onRoomControlState?: (gameId: number, paused: boolean, sandbox: boolean) => void
+  readonly onRoomControlState?: (
+    gameId: number,
+    paused: boolean,
+    sandbox: boolean,
+    locked?: boolean | undefined,
+    maxPlayers?: number | undefined,
+    slowMo?: boolean | undefined,
+  ) => void
+  readonly onWorldEventSojSold?: (event: WorkerSojSoldEvent) => void
   readonly onGameClosed: (workerId: number, gameId: number, info: D2gsRealmCloseGameInfo113c) => void
   readonly onWorkerCrash: (event: WorkerCrashEvent) => Promise<void> | void
 }
@@ -150,9 +177,11 @@ export class WorkerScheduler {
 
   private readonly workers = new Map<number, WorkerSlot>()
   private readonly gameToWorker = new Map<number, number>()
+  private readonly roomControlStateByGameId = new Map<number, WorkerRoomControlStateSnapshot>()
   private readonly respawnTimers = new Set<ReturnType<typeof setTimeout>>()
   private readonly pendingCrashRecoveries = new Set<Promise<void>>()
   private readonly respawnDelayHistoryMs: number[] = []
+  private retiredTickHistogram: TickLatencyHistogramSnapshot = createEmptyTickHistogram()
   private nextWorkerId = 0
   private nextRpcId = 1
   private crashCount = 0
@@ -476,6 +505,12 @@ export class WorkerScheduler {
             pending.reject(new RoomControlError(msg.code, msg.message, rcStatus))
             break
           }
+          if (msg.code === 'ROOM_LOCKED') {
+            pending.reject(
+              new RealmDomainError('BAD_REQUEST', msg.message, 409, { apiCode: 'ROOM_LOCKED' }),
+            )
+            break
+          }
           const status =
             msg.code === 'GAME_NOT_FOUND'
               ? 404
@@ -514,10 +549,35 @@ export class WorkerScheduler {
         this.handlers.onRealmCallback(slot.workerId, msg.payload)
         break
       case 'room_control_state':
-        this.handlers.onRoomControlState?.(msg.gameId, msg.paused, msg.sandbox)
+        this.roomControlStateByGameId.set(msg.gameId, {
+          paused: msg.paused,
+          sandbox: msg.sandbox,
+          ...(msg.locked !== undefined ? { locked: msg.locked } : {}),
+          ...(msg.maxPlayers !== undefined ? { maxPlayers: msg.maxPlayers } : {}),
+          ...(msg.slowMo !== undefined ? { slowMo: msg.slowMo } : {}),
+        })
+        this.handlers.onRoomControlState?.(
+          msg.gameId,
+          msg.paused,
+          msg.sandbox,
+          msg.locked,
+          msg.maxPlayers,
+          msg.slowMo,
+        )
+        break
+      case 'world_event_soj_sold':
+        this.handlers.onWorldEventSojSold?.({
+          workerId: slot.workerId,
+          gameId: msg.gameId,
+          clientId: msg.clientId,
+          charName: msg.charName,
+          accountName: msg.accountName,
+          itemId: msg.itemId,
+        })
         break
       case 'game_closed':
         slot.gameIds.delete(msg.gameId)
+        this.roomControlStateByGameId.delete(msg.gameId)
         if (this.gameToWorker.get(msg.gameId) === slot.workerId) {
           this.gameToWorker.delete(msg.gameId)
         }
@@ -560,10 +620,16 @@ export class WorkerScheduler {
     const affectedGameIds = Array.from(slot.gameIds)
     slot.gameIds.clear()
     for (const gid of affectedGameIds) {
+      this.roomControlStateByGameId.delete(gid)
       if (this.gameToWorker.get(gid) === slot.workerId) {
         this.gameToWorker.delete(gid)
       }
     }
+    const finalHist =
+      slot.mode === 'inline' && slot.inlineHost !== null
+        ? slot.inlineHost.getStatsSnapshot().histogram
+        : slot.lastStats.histogram
+    this.retiredTickHistogram = mergeTickHistograms([this.retiredTickHistogram, finalHist])
     this.workers.delete(slot.workerId)
 
     for (const [reqId, pending] of slot.pendingRpcs.entries()) {
@@ -823,13 +889,14 @@ export class WorkerScheduler {
     }))
   }
 
-  async endGame(gameId: number): Promise<boolean> {
+  async endGame(gameId: number, saveReason?: RealmSaveReason): Promise<boolean> {
     const slot = this.getSlotForGame(gameId)
     if (slot === null) return false
     return await this.sendRpc<boolean>(slot, (reqId) => ({
       type: 'end_game',
       reqId,
       gameId,
+      ...(saveReason !== undefined ? { saveReason } : {}),
     }))
   }
 
@@ -900,6 +967,66 @@ export class WorkerScheduler {
     }))
   }
 
+  async notifyWorldEventSoj(
+    gameId: number,
+    sojCount: number,
+    emitS2c0x26: boolean,
+  ): Promise<WorkerWorldEventSojNotifyResult> {
+    const slot = this.getSlotForGame(gameId)
+    if (slot === null || slot.state !== 'ready') {
+      return { accepted: false, deliveredClients: 0 }
+    }
+    try {
+      return await this.sendRpc<WorkerWorldEventSojNotifyResult>(slot, (reqId) => ({
+        type: 'world_event_soj_notify',
+        reqId,
+        gameId,
+        sojCount,
+        emitS2c0x26,
+      }))
+    } catch (err) {
+      this.logger.warn('scheduler', 'World event SoJ notification RPC failed', {
+        workerId: slot.workerId,
+        gameId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return { accepted: false, deliveredClients: 0 }
+    }
+  }
+
+  async triggerWorldEventDclone(
+    gameId: number,
+    opts: {
+      readonly sojCount?: number | undefined
+      readonly forceRearm?: boolean | undefined
+      readonly emitS2c0x26: boolean
+      readonly allowSandbox?: boolean | undefined
+    },
+  ): Promise<WorkerWorldEventTriggerDcloneResult> {
+    const slot = this.getSlotForGame(gameId)
+    if (slot === null || slot.state !== 'ready') {
+      return { armed: false, alreadyWalked: false, alreadySpawned: false, deliveredClients: 0 }
+    }
+    try {
+      return await this.sendRpc<WorkerWorldEventTriggerDcloneResult>(slot, (reqId) => ({
+        type: 'world_event_trigger_dclone',
+        reqId,
+        gameId,
+        ...(opts.sojCount !== undefined ? { sojCount: opts.sojCount } : {}),
+        ...(opts.forceRearm !== undefined ? { forceRearm: opts.forceRearm } : {}),
+        emitS2c0x26: opts.emitS2c0x26,
+        ...(opts.allowSandbox !== undefined ? { allowSandbox: opts.allowSandbox } : {}),
+      }))
+    } catch (err) {
+      this.logger.warn('scheduler', 'World event DClone trigger RPC failed', {
+        workerId: slot.workerId,
+        gameId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return { armed: false, alreadyWalked: false, alreadySpawned: false, deliveredClients: 0 }
+    }
+  }
+
   /** Returns latest cached stats snapshot for all active workers (live for inline shards). */
   getWorkerStats(): readonly WorkerStatsSnapshot[] {
     const out: WorkerStatsSnapshot[] = []
@@ -948,6 +1075,10 @@ export class WorkerScheduler {
     return this.gameToWorker.get(gameId)
   }
 
+  getRoomControlState(gameId: number): WorkerRoomControlStateSnapshot | undefined {
+    return this.roomControlStateByGameId.get(gameId)
+  }
+
   get activeWorkerCount(): number {
     return this.workers.size
   }
@@ -970,6 +1101,15 @@ export class WorkerScheduler {
 
   get workerRespawnCount(): number {
     return this.respawnCount
+  }
+
+  /** Returns accumulated tick latency histogram from all retired (crashed) workers. */
+  getRetiredTickHistogram(): TickLatencyHistogramSnapshot {
+    return {
+      ...this.retiredTickHistogram,
+      labels: [...this.retiredTickHistogram.labels],
+      counts: [...this.retiredTickHistogram.counts],
+    }
   }
 
   /** Awaits any currently running crash-recovery handlers. */
@@ -1080,6 +1220,7 @@ export class WorkerScheduler {
     }
     this.workers.clear()
     this.gameToWorker.clear()
+    this.roomControlStateByGameId.clear()
     await this.waitForCrashRecoveries()
   }
 }

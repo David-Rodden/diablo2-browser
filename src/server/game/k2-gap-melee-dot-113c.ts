@@ -169,6 +169,10 @@ import { SUNITDMG_GetDefenderColdEffect113c } from './k2-combat-core-w1-113c.ts'
 import { SKILLS_ActivateAuraSkillOnUnit113c } from './k2-gap-itemdef-113c.ts'
 import { MONUMOD_DispatchOnKillEvent5_113c } from './k2-items-tc-w1-113c.ts'
 import {
+  getRoomControlKernelStateForUnits113c,
+  matchesRoomControlTargetPlayer113c,
+} from './room-controls-hooks-113c.ts'
+import {
   SKILLS_OnCurseExpireResetAlignmentA_6FC6EB90_113c,
   SKILLS_OnCurseExpireResetAlignmentB_6FC6EBE0_113c,
 } from './k2-laneL-0x6fc6-w1-113c.ts'
@@ -1340,6 +1344,14 @@ export function ITEMS_GetUnitAndLeaderMagicFind113c(m: Memory113c, pUnit: number
   const pLeader = AIGENERAL_GetPackLeaderUnit113c(m, esi)
   if (pLeader !== 0) {
     mf = (mf + (STATLIST_GetUnitStatWithLayer113c(m, pLeader, 0x50, 0) | 0)) | 0
+  }
+  const rc = getRoomControlKernelStateForUnits113c(m, esi, pLeader)
+  if (
+    rc !== undefined &&
+    rc.bonusMf > 0 &&
+    matchesRoomControlTargetPlayer113c(m, esi, rc.bonusMfTarget)
+  ) {
+    return (mf + rc.bonusMf) | 0
   }
   return mf
 }

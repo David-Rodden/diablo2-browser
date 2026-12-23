@@ -366,6 +366,10 @@ import { ACT2Q4_CompleteJerhynIntroAndActivateArcane_6FCE6CA0_113c } from './k2-
 import { SUNIT_IsDeadOrDying113c, UNITS_ChangeAnimMode113c } from './monster-events'
 import { OBJECTS_InitObjectUnit113c } from './objects-populate-113c'
 import {
+  hasBattleNetNoResellSoj113c,
+  isBattleNetSojResellSuppressed113c,
+} from './pandemonium-world-event-113c'
+import {
   AI_InitMonsterAiThinkFn113c,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
   MONSTER_Create113c,
@@ -5036,6 +5040,17 @@ export function D2Game_6FCDF990_113c(
   if (ITEMS_CheckItemFlag113c(m, pItem, 0x400000, 0x50c, 0x6fd1b3a4) !== 0) bCanResell = 0;
   if (ITEMS_HasSocketedSubItems113c(m, pItem) !== 0) bCanResell = 0;
   if (ITEMS_IsUniqueItemDisabled_6FC217E0_113c(m, pItem) !== 0) bCanResell = 0;
+  if (
+    bCanResell !== 0 &&
+    hasBattleNetNoResellSoj113c(m, pGame) &&
+    isBattleNetSojResellSuppressed113c(
+      ITEMS_GetBaseCode113c(m, pItem) >>> 0,
+      ITEMS_GetItemQuality113c(m, pItem) | 0,
+      ITEMS_GetItemCell113c(m, pItem) | 0,
+    )
+  ) {
+    bCanResell = 0;
+  }
 
   const sp = k2W13B1StackPtr;
   k2W13B1StackPtr = (sp + 0x28) >>> 0;

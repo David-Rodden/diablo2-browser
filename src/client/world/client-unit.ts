@@ -201,6 +201,15 @@ export interface UnitCastState {
    * the spinning sequence frames `3..7`.
    */
   whirlwindBaseDir64?: number | undefined
+  /** Computed `D2Common.#10334` (`PATHTYPE_STRAIGHT`) waypoints for Whirlwind (`CltSt[31]` `0x6FB77370`). */
+  whirlwindPathPoints?: readonly { readonly x: number; readonly y: number }[] | undefined
+  /** Current waypoint cursor in `whirlwindPathPoints`. */
+  whirlwindPathIdx?: number | undefined
+  /**
+   * Set when `CltSt[29/30/31]` validated/truncated the destination locally so S2C `0x4C`/`0x4D`
+   * self-echo packets carrying raw click coordinates do not overwrite `targetX`/`targetY`.
+   */
+  movementDestLocked?: boolean | undefined
   /**
    * 1.13c Leap (#132, CltDoFunc 46 `0x6FB765B0`) & Leap Attack (#143, CltDoFunc 47 `0x6FB76AA0`)
    * 3D parabolic vertical trajectory state (`D2LeapSetupTableStrc` at `0x6FB85F54`,

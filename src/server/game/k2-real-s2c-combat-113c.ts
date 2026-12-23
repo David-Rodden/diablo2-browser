@@ -306,6 +306,12 @@ import {
   UNIT_GetPosY113c,
 } from './regpop-spawn-113c.ts'
 import {
+  getRoomControlKernelState113c,
+  isRoomControlHostileMonsterAttacker113c,
+  isRoomControlPvpDamagePair113c,
+  matchesRoomControlTargetPlayer113c,
+} from './room-controls-hooks-113c.ts'
+import {
   MONSTER_SetLastHitModeField54_113c,
   MONSTER_StartModeRun113c,
   SKILLS_ItemEventThorns113c,
@@ -3434,6 +3440,16 @@ export function SUNITDMG_AddPlayerExperienceAndCheckLevelUp113c(
 ): number {
   hitD2GameVa113c(0x6FCFE6D0)
   if (pPlayer === 0 || m.u32(pPlayer) !== UNIT_PLAYER) return 0
+  let effXpGain = xpGain | 0
+  const rc = pGame !== 0 ? getRoomControlKernelState113c(m, pGame) : undefined
+  if (
+    rc !== undefined &&
+    rc.xpMult !== 1 &&
+    effXpGain > 0 &&
+    matchesRoomControlTargetPlayer113c(m, pPlayer, rc.xpTarget)
+  ) {
+    effXpGain = Math.min(0x7fffffff, Math.max(1, Math.round(effXpGain * rc.xpMult))) | 0
+  }
   const pExpBin = safeReadU32K2(m, 0x6fdf0b50)
   const hasExpBin = pExpBin !== 0 && safeReadU32K2(m, (pExpBin + 0x60) >>> 0) !== 0
   const expClassId = m.u32((pPlayer + 4) >>> 0) | 0
@@ -3441,7 +3457,7 @@ export function SUNITDMG_AddPlayerExperienceAndCheckLevelUp113c(
     const oldExp = STATLIST_GetUnitBaseStat113c(m, pPlayer, 0x0d, 0) >>> 0
     const maxLvl = DATATBLS_GetMaxLevel113c(m, expClassId) | 0
     const maxCap = DATATBLS_GetStartExpForLevel113c(m, expClassId, (maxLvl - 1) | 0) >>> 0
-    let nextExp = (oldExp + (xpGain | 0)) >>> 0
+    let nextExp = (oldExp + effXpGain) >>> 0
     if (nextExp > maxCap) nextExp = maxCap
     STATLIST_SetUnitStat113c(m, pPlayer, 0x1d, (nextExp - oldExp) | 0, 0)
     STATLIST_SetUnitStat113c(m, pPlayer, 0x0d, nextExp | 0, 0)
@@ -3457,7 +3473,7 @@ export function SUNITDMG_AddPlayerExperienceAndCheckLevelUp113c(
     return nextExp >>> 0
   }
 
-  if ((xpGain | 0) <= 0) {
+  if (effXpGain <= 0) {
     return 0
   }
 
@@ -3470,7 +3486,7 @@ export function SUNITDMG_AddPlayerExperienceAndCheckLevelUp113c(
 
   const curExp = STATLIST_GetUnitStat113c(m, pPlayer, 13, 0) >>> 0
   const maxCap = EXPERIENCE_THRESHOLDS_113C[98]! >>> 0
-  let nextExp = curExp + (xpGain >>> 0)
+  let nextExp = curExp + (effXpGain >>> 0)
   if (nextExp > maxCap) nextExp = maxCap
   STATLIST_SetUnitStat113c(m, pPlayer, 0x1d, (nextExp - curExp) | 0, 0)
   STATLIST_SetUnitStat113c(m, pPlayer, 13, nextExp | 0, 0)
@@ -3905,6 +3921,37 @@ export function SUNITDMG_ApplyDamage113c(
     if (MONSTATS_CheckFlagBit113c(m, m.u32((def + 4) >>> 0) | 0, 0x0f) === 0) return 0
   }
   if (SUNIT_IsDeadOrDying113c(m, def) !== 0) return 0
+
+  const rc = g !== 0 ? getRoomControlKernelState113c(m, g) : undefined
+  if (
+    rc !== undefined &&
+    ((rc.disablePvp && att !== 0 && isRoomControlPvpDamagePair113c(m, att, def, g)) ||
+      (rc.godMode &&
+        defType === UNIT_PLAYER &&
+        matchesRoomControlTargetPlayer113c(m, def, rc.godModeTarget, g)))
+  ) {
+    m.set(dmg, D2DamageStrc.dwDmgTotal, 0)
+    m.set(dmg, D2DamageStrc.dwPhysDamage, 0)
+    m.set(dmg, D2DamageStrc.dwFireDamage, 0)
+    m.set(dmg, D2DamageStrc.dwBurnDamage, 0)
+    m.set(dmg, D2DamageStrc.dwBurnLen, 0)
+    m.set(dmg, D2DamageStrc.dwLtngDamage, 0)
+    m.set(dmg, D2DamageStrc.dwMagDamage, 0)
+    m.set(dmg, D2DamageStrc.dwColdDamage, 0)
+    m.set(dmg, D2DamageStrc.dwColdLen, 0)
+    m.set(dmg, D2DamageStrc.dwFrzLen, 0)
+    m.set(dmg, D2DamageStrc.dwPoisDamage, 0)
+    m.set(dmg, D2DamageStrc.dwPoisLen, 0)
+    m.set(dmg, D2DamageStrc.dwLifeLeech, 0)
+    m.set(dmg, D2DamageStrc.dwManaLeech, 0)
+    m.set(dmg, D2DamageStrc.dwStamLeech, 0)
+    m.set(dmg, D2DamageStrc.dwStunLen, 0)
+    m.set(dmg, D2DamageStrc.dwAbsorbLife, 0)
+    const clearedResFlags = (m.get(dmg, D2DamageStrc.wResultFlags) & ~0x019f) >>> 0
+    m.set(dmg, D2DamageStrc.wResultFlags, clearedResFlags & 0xffff)
+    return 0
+  }
+
   UNITS_SetOwner113c(m, def, att)
 
   let resFlags = m.get(dmg, D2DamageStrc.wResultFlags) >>> 0
@@ -3973,7 +4020,7 @@ export function SUNITDMG_ApplyDamage113c(
   // 0x6FCFE242..0x6FCFE247: `mov edi, [ebp+0x4c]; test edi, edi; jle` reads signed `dwDmgTotal`
   // directly rather than re-summing channels (e.g. Bash `+0x08` after `0x6FCFDDE0`, and negative
   // DR/MDR overflow skips HP loss while keeping signed `pDmg->dwDmgTotal` intact).
-  const hitTotal =
+  let hitTotal =
     presetTotal > 0
       ? presetTotal
       : presetTotal < 0 || bApplyResists !== 0
@@ -3983,6 +4030,35 @@ export function SUNITDMG_ApplyDamage113c(
           : 0
   if (presetTotal === 0 && bApplyResists === 0) {
     m.set(dmg, D2DamageStrc.dwDmgTotal, hitTotal >>> 0)
+  }
+
+  if (
+    rc !== undefined &&
+    rc.monDmgMult !== 1 &&
+    att !== 0 &&
+    isRoomControlHostileMonsterAttacker113c(m, att, g)
+  ) {
+    const mult = rc.monDmgMult
+    const scaleDmg = (v: number): number =>
+      v > 0 ? Math.min(0x7fffffff, Math.max(0, Math.round(v * mult))) | 0 : v
+    if (hitTotal > 0) {
+      hitTotal = scaleDmg(hitTotal)
+      m.set(dmg, D2DamageStrc.dwDmgTotal, hitTotal >>> 0)
+    }
+    const scaledPhys = scaleDmg(m.get(dmg, D2DamageStrc.dwPhysDamage) | 0)
+    const scaledFire = scaleDmg(m.get(dmg, D2DamageStrc.dwFireDamage) | 0)
+    const scaledBurn = scaleDmg(m.get(dmg, D2DamageStrc.dwBurnDamage) | 0)
+    const scaledLtng = scaleDmg(m.get(dmg, D2DamageStrc.dwLtngDamage) | 0)
+    const scaledMag = scaleDmg(m.get(dmg, D2DamageStrc.dwMagDamage) | 0)
+    const scaledCold = scaleDmg(m.get(dmg, D2DamageStrc.dwColdDamage) | 0)
+    const scaledPois = scaleDmg(m.get(dmg, D2DamageStrc.dwPoisDamage) | 0)
+    m.set(dmg, D2DamageStrc.dwPhysDamage, scaledPhys >>> 0)
+    m.set(dmg, D2DamageStrc.dwFireDamage, scaledFire >>> 0)
+    m.set(dmg, D2DamageStrc.dwBurnDamage, scaledBurn >>> 0)
+    m.set(dmg, D2DamageStrc.dwLtngDamage, scaledLtng >>> 0)
+    m.set(dmg, D2DamageStrc.dwMagDamage, scaledMag >>> 0)
+    m.set(dmg, D2DamageStrc.dwColdDamage, scaledCold >>> 0)
+    m.set(dmg, D2DamageStrc.dwPoisDamage, scaledPois >>> 0)
   }
 
   // Mana burn & Damage Taken Goes To Mana (`STAT_ITEM_DAMAGETOMANA = 114`)

@@ -3,23 +3,27 @@
  * SPEC.md §§7.2–7.3).
  *
  * Endpoints:
- * - UI: `GET /`, `GET /admin` -> `302 /admin/`; `GET /admin/`, `GET /admin/index.html` -> standalone UI
+ * - UI: `GET /`, `GET /admin` -> `302 /admin/`; `GET/HEAD /favicon.ico` -> `204`; `GET /admin/`, `GET /admin/index.html` -> standalone UI
  * - Rooms: `GET /admin/api/rooms`, `GET /admin/api/rooms/:gameId`
  * - Players: `GET /admin/api/players`, `POST /admin/api/players/:charName/kick`
  * - Saves: `GET /admin/api/saves`, `GET /admin/api/saves/:charName`,
  *   `GET /admin/api/saves/:charName/export`, `POST /admin/api/saves/:charName/import` (32 KiB cap),
  *   `GET /admin/api/saves/:charName/backups`, `POST /admin/api/saves/:charName/rollback`
  * - Broadcasts: `POST /admin/api/broadcast` (`global` | `room` | `channel`, real-DLL `S2C 0x26`)
+ * - World Events: `GET /admin/api/world-events`, `POST /admin/api/world-events/soj`,
+ *   `POST /admin/api/world-events/trigger-dclone` (SoJ counter & DClone walk)
  * - Accounts: `GET /admin/api/accounts?q=&limit=&offset=`, `GET /admin/api/accounts/:username`,
  *   `POST /admin/api/accounts/:username/ban`, `POST /admin/api/accounts/:username/unban`,
  *   `POST /admin/api/accounts/:username/reset-password`
  * - Server Status & Audit: `GET /admin/api/status`, `GET /admin/api/audit?limit=100`
+ * - Prometheus Metrics: `GET /admin/metrics`, `HEAD /admin/metrics` (text exposition v0.0.4)
  *
  * Security & integrity guarantees:
  * - Mandatory CSP, Referrer-Policy, X-Content-Type-Options, Cache-Control on EVERY response;
  *   never emits wildcard CORS headers.
- * - Constant-time SHA-256 + `crypto.timingSafeEqual` Bearer authentication on `/admin/api/**`;
- *   never accepts `?token=` query parameters; per-IP failed-auth brute-force rate limit (`429`).
+ * - Constant-time SHA-256 + `crypto.timingSafeEqual` Bearer authentication on `/admin/api/**`
+ *   and `/admin/metrics`; never accepts `?token=` query parameters; per-IP failed-auth
+ *   brute-force rate limit (`429`).
  * - Save import/rollback ALWAYS validates `.d2s` checksum + structure BEFORE kicking any player
  *   and uses TOCTOU-free `admin_maintenance` / `kickAndAcquireAdminHold` locking (`409 CHAR_ONLINE`
  *   when locked and `kickFirst !== true`).
@@ -38,6 +42,9 @@ import {
   type ItemDataTables,
 } from '../../src/netproto/index.ts'
 import {
+  DEFAULT_MAX_MOTD_LENGTH,
+  MAX_MOTD_LINES,
+  MAX_MOTD_LINE_LEN,
   RealmDomainError,
   RoomControlError,
   canonicalRealmKey,
@@ -47,22 +54,31 @@ import {
   type RoomControlCommand,
   type RoomControlValue,
 } from '../../src/server-host/index.ts'
+import type { RealmWorldEventBucketKey } from '../config.ts'
 import type {
   AdminOnlinePlayerView,
   AdminRoomDetail,
   AdminRoomPlayerView,
   AdminRoomSummary,
 } from '../game-manager.ts'
+import { mergeTickHistograms } from '../game-worker.ts'
 import { parseIncomingUrl } from '../http-routes.ts'
 import { normalizeIpAddress } from '../rate-limit.ts'
-import type { RealmServerHandle } from '../server.ts'
+import type { RealmServerHandle, RealmServerStatusSnapshot } from '../server.ts'
 import type { TickLatencyHistogramSnapshot } from '../worker-protocol.ts'
+import {
+  MAX_ADMIN_SOJ_DELTA,
+  MAX_WORLD_EVENT_NEXT_THRESHOLD,
+  MAX_WORLD_EVENT_SOJ_COUNT,
+  isValidBucketForScope,
+} from '../world-events.ts'
 import {
   DEFAULT_AUDIT_READ_LIMIT,
   MAX_AUDIT_READ_LIMIT,
   sanitizeAuditText,
   type AdminAuditLog,
 } from './audit-log.ts'
+import { PROMETHEUS_CONTENT_TYPE, formatPrometheusMetrics } from './prometheus-metrics.ts'
 
 export const ADMIN_SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'Content-Security-Policy':
@@ -99,6 +115,14 @@ const FORBIDDEN_QUERY_TOKEN_KEYS = new Set<string>([
 ])
 // eslint-disable-next-line no-control-regex
 const CTRL_CHAR_RE = /[\x00-\x1f\x7f]/
+// Allows \t (0x09), \n (0x0a), \r (0x0d); rejects all other C0, DEL, and C1 control characters.
+// eslint-disable-next-line no-control-regex
+const MOTD_DISALLOWED_CTRL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/
+// eslint-disable-next-line no-control-regex
+const CTRL_CHAR_GLOBAL_RE = /[\x00-\x1f\x7f]+/g
+const MAX_ROOM_CONTROL_VALUE_LEN = 64
+const MAX_ROOM_CONTROL_OPT_TEXT_LEN = 200
+const MAX_ROOM_CONTROL_OPT_KEYS = 32
 const ENCODED_CTRL_CHAR_RE = /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i
 const ENCODED_BACKSLASH_RE = /%5c/i
 const PRINTABLE_ASCII_RE = /^[\x20-\x7e]{1,15}$/
@@ -312,6 +336,140 @@ function parseOptionalReason(raw: unknown, label = 'reason'): string | undefined
   }
   const cleaned = sanitizeAuditText(raw, 200)
   return cleaned.length > 0 ? cleaned : undefined
+}
+
+function formatUntrustedForError(value: unknown): string {
+  if (typeof value === 'string') return sanitizeAuditText(value, 64)
+  if (
+    typeof value === 'number' ||
+    typeof value === 'boolean' ||
+    value === null ||
+    value === undefined
+  ) {
+    return String(value)
+  }
+  return typeof value
+}
+
+function sanitizeRoomControlValue(raw: unknown): RoomControlValue {
+  if (typeof raw === 'boolean') return raw
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw
+  if (typeof raw === 'string') {
+    if (raw.length > MAX_ROOM_CONTROL_VALUE_LEN) {
+      throw new AdminHttpError(
+        400,
+        'BAD_REQUEST',
+        `value string must be at most ${MAX_ROOM_CONTROL_VALUE_LEN} characters`,
+      )
+    }
+    return raw.replace(CTRL_CHAR_GLOBAL_RE, '')
+  }
+  throw new AdminHttpError(
+    400,
+    'BAD_REQUEST',
+    'value must be a boolean, finite number, or string',
+  )
+}
+
+function sanitizeRoomControlOpts(raw: unknown): Readonly<Record<string, unknown>> {
+  if (!isPlainObject(raw)) {
+    throw new AdminHttpError(400, 'BAD_REQUEST', 'opts must be a JSON object')
+  }
+  const entries = Object.entries(raw)
+  if (entries.length > MAX_ROOM_CONTROL_OPT_KEYS) {
+    throw new AdminHttpError(
+      400,
+      'BAD_REQUEST',
+      `opts must have at most ${MAX_ROOM_CONTROL_OPT_KEYS} entries`,
+    )
+  }
+  const cleaned: Record<string, unknown> = {}
+  for (let i = 0; i < entries.length; i++) {
+    const [key, val] = entries[i]!
+    if (val === undefined) continue
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue
+    const safeKey = sanitizeAuditText(key, 32) || 'key'
+    if (key === 'text') {
+      if (typeof val !== 'string') {
+        throw new AdminHttpError(400, 'BAD_REQUEST', 'opts.text must be a string')
+      }
+      if (val.length > MAX_ROOM_CONTROL_OPT_TEXT_LEN) {
+        throw new AdminHttpError(
+          400,
+          'BAD_REQUEST',
+          `opts.text must be at most ${MAX_ROOM_CONTROL_OPT_TEXT_LEN} characters`,
+        )
+      }
+      cleaned.text = val.replace(CTRL_CHAR_GLOBAL_RE, '')
+      continue
+    }
+    if (typeof val === 'string') {
+      if (val.length > MAX_ROOM_CONTROL_OPT_TEXT_LEN) {
+        throw new AdminHttpError(
+          400,
+          'BAD_REQUEST',
+          `opts.${safeKey} must be at most ${MAX_ROOM_CONTROL_OPT_TEXT_LEN} characters`,
+        )
+      }
+      cleaned[key] = val.replace(CTRL_CHAR_GLOBAL_RE, '')
+    } else if (typeof val === 'number') {
+      if (!Number.isFinite(val)) {
+        throw new AdminHttpError(400, 'BAD_REQUEST', `opts.${safeKey} must be a finite number`)
+      }
+      cleaned[key] = val
+    } else if (typeof val === 'boolean' || val === null) {
+      cleaned[key] = val
+    } else {
+      throw new AdminHttpError(400, 'BAD_REQUEST', `opts.${safeKey} must be a primitive value`)
+    }
+  }
+  return cleaned
+}
+
+function truncateUtf8(input: string, maxBytes: number): string {
+  if (maxBytes <= 0 || input.length === 0) return ''
+  let out = ''
+  let usedBytes = 0
+  for (const ch of input) {
+    const codePoint = ch.codePointAt(0)!
+    if (codePoint >= 0xd800 && codePoint <= 0xdfff) continue
+    const chBytes = codePoint <= 0x7f ? 1 : codePoint <= 0x7ff ? 2 : codePoint <= 0xffff ? 3 : 4
+    if (usedBytes + chBytes > maxBytes) break
+    out += ch
+    usedBytes += chBytes
+  }
+  return out
+}
+
+function parseBroadcastOption(
+  raw: unknown,
+  buildAutoMessage: () => string,
+): string | undefined {
+  if (raw === undefined || raw === false) return undefined
+  if (raw === true) {
+    return truncateUtf8(buildAutoMessage(), 255)
+  }
+  if (typeof raw === 'string') {
+    if (raw.trim().length === 0) {
+      throw new AdminHttpError(400, 'BAD_REQUEST', 'broadcast message must not be empty')
+    }
+    if (CTRL_CHAR_RE.test(raw)) {
+      throw new AdminHttpError(
+        400,
+        'BAD_REQUEST',
+        'broadcast message must not contain control characters',
+      )
+    }
+    if (Buffer.byteLength(raw, 'utf8') > 255) {
+      throw new AdminHttpError(
+        400,
+        'BAD_REQUEST',
+        'broadcast message must be at most 255 UTF-8 bytes',
+      )
+    }
+    return raw
+  }
+  throw new AdminHttpError(400, 'BAD_REQUEST', 'broadcast must be a boolean or string')
 }
 
 function readRawBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
@@ -783,9 +941,11 @@ function mapErrorToHttp(err: unknown): {
     }
   }
   if (err instanceof RealmDomainError) {
+    const overrideCode =
+      typeof err.details?.apiCode === 'string' ? err.details.apiCode : undefined
     return {
       status: err.httpStatus,
-      code: err.code,
+      code: overrideCode ?? err.code,
       message: err.message,
       closeConnection: false,
     }
@@ -906,7 +1066,6 @@ export function createAdminRequestHandler(
       }
       if (pathname === '/favicon.ico') {
         res.statusCode = 204
-        res.setHeader('Content-Length', '0')
         res.end()
         return
       }
@@ -919,12 +1078,12 @@ export function createAdminRequestHandler(
       }
     }
 
-    if (!pathname.startsWith('/admin/api/')) {
+    if (!pathname.startsWith('/admin/api/') && pathname !== '/admin/metrics') {
       sendJson(req, res, 404, { ok: false, code: 'NOT_FOUND', message: 'Endpoint not found' })
       return
     }
 
-    // ── Mandatory constant-time Bearer token auth on every /admin/api/** endpoint ──
+    // ── Mandatory constant-time Bearer token auth on /admin/api/** and /admin/metrics ──
     const clientIp = normalizeIpAddress(req.socket.remoteAddress)
     const nowMs = Date.now()
     const blockState = authLimiter.checkBlocked(clientIp, nowMs)
@@ -982,6 +1141,59 @@ export function createAdminRequestHandler(
     let auditSummary = `${method} ${pathname}`
 
     try {
+      // ── Prometheus Metrics (`GET` / `HEAD` only) ─────────────────────────
+      if (pathname === '/admin/metrics') {
+        if (method === 'GET' || method === 'HEAD') {
+          const snap = await realm.refreshStatus().catch(() => realm.getStatus())
+          const retiredHist = realm.scheduler.getRetiredTickHistogram()
+          const mergedTickHistogram =
+            retiredHist.tickCount > 0
+              ? mergeTickHistograms([snap.tickHistogram, retiredHist])
+              : snap.tickHistogram
+          const metricsSnap: RealmServerStatusSnapshot = {
+            ...snap,
+            tickHistogram: mergedTickHistogram,
+            totalOverrunCount: mergedTickHistogram.overrunCount,
+          }
+          const text = formatPrometheusMetrics(metricsSnap, {
+            savesSucceededTotal: realm.saveCoordinator.totalSucceeded,
+            saveRetriesTotal: realm.saveCoordinator.totalRetries,
+            savePersistentFailuresTotal: realm.saveCoordinator.persistentFailures,
+          })
+          const payload = Buffer.from(text, 'utf8')
+          if (!res.writableEnded && !res.destroyed) {
+            res.statusCode = 200
+            res.setHeader('Content-Type', PROMETHEUS_CONTENT_TYPE)
+            res.setHeader('Content-Length', String(payload.byteLength))
+            finishResponse(req, res, method === 'HEAD' ? undefined : payload, false)
+          }
+          return
+        }
+
+        await flushAuditAndSendJson(
+          req,
+          res,
+          {
+            required: isMutating,
+            actor,
+            method,
+            path: pathname,
+            params: {},
+            ok: false,
+            statusCode: 405,
+            summary: 'METHOD_NOT_ALLOWED: Method not allowed; use GET or HEAD',
+          },
+          {
+            ok: false,
+            code: 'METHOD_NOT_ALLOWED',
+            message: 'Method not allowed; use GET or HEAD',
+          },
+          { Allow: 'GET, HEAD' },
+          isMutating,
+        )
+        return
+      }
+
       // ── Rooms ────────────────────────────────────────────────────────────
       if (method === 'GET' && pathname === '/admin/api/rooms') {
         await realm.scheduler.refreshWorkerStats(1_000).catch(() => [])
@@ -1000,6 +1212,65 @@ export function createAdminRequestHandler(
             throw new AdminHttpError(404, 'GAME_NOT_FOUND', `Room ${gameId} not found`)
           }
           sendJson(req, res, 200, { ok: true, room: formatRoomDetail(detail) })
+          return
+        }
+
+        if (parts.length === 2 && parts[1] === 'close' && method === 'POST') {
+          const gameId = parseGameIdParam(parts[0]!)
+          auditParams.gameId = gameId
+          const body = await readJsonObjectBody(req, deps.maxJsonBodyBytes)
+
+          const customReason = parseOptionalReason(body.reason)
+          const reason = customReason ?? 'Closed by administrator'
+          const broadcastMessage = parseBroadcastOption(body.broadcast, () =>
+            customReason !== undefined
+              ? `Room is closing: ${customReason}`
+              : 'Room is being closed by administrator.',
+          )
+
+          auditParams.reason = reason
+          if (broadcastMessage !== undefined) {
+            auditParams.broadcast = sanitizeAuditText(broadcastMessage, 255)
+          }
+
+          if (realm.isShuttingDown) {
+            throw new AdminHttpError(503, 'SERVER_DOWN', 'Realm server is shutting down')
+          }
+
+          const result = await realm.forceCloseRoom(gameId, {
+            reason,
+            ...(broadcastMessage !== undefined ? { broadcastMessage } : {}),
+            saveReason: 'admin_close',
+          })
+
+          auditParams.roomName = result.roomName
+          auditParams.sandbox = result.sandbox
+          auditParams.kickedPlayers = result.kickedPlayers
+          auditParams.savedPlayers = result.savedPlayers
+          auditParams.saveFailures = result.saveFailures
+          auditParams.cancelledPendingJoins = result.cancelledPendingJoins
+          auditParams.broadcastSent = result.broadcastSent
+          auditParams.broadcastRecipients = result.broadcastRecipients
+          auditSummary = `Force-closed room #${result.gameId} ("${result.roomName}", kicked=${result.kickedPlayers}, saved=${result.savedPlayers}, sandbox=${String(result.sandbox)}, reason=${result.reason})`
+
+          await flushAuditAndSendJson(
+            req,
+            res,
+            {
+              required: true,
+              actor,
+              method,
+              path: pathname,
+              params: auditParams,
+              ok: true,
+              statusCode: 200,
+              summary: auditSummary,
+            },
+            {
+              ok: true,
+              ...result,
+            },
+          )
           return
         }
 
@@ -1035,39 +1306,27 @@ export function createAdminRequestHandler(
             if (typeof body.controlId !== 'string' || body.controlId.trim().length === 0) {
               throw new AdminHttpError(400, 'BAD_REQUEST', 'controlId string is required')
             }
+            if (body.controlId.trim().length > 64) {
+              throw new AdminHttpError(400, 'BAD_REQUEST', 'controlId must be at most 64 characters')
+            }
             const controlId = sanitizeAuditText(body.controlId.trim(), 64)
             if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
               throw new AdminHttpError(400, 'BAD_REQUEST', 'enabled must be a boolean')
             }
             let parsedValue: RoomControlValue | undefined
             if (body.value !== undefined) {
-              if (
-                typeof body.value === 'boolean' ||
-                (typeof body.value === 'number' && Number.isFinite(body.value)) ||
-                typeof body.value === 'string'
-              ) {
-                parsedValue = body.value
-              } else {
-                throw new AdminHttpError(
-                  400,
-                  'BAD_REQUEST',
-                  'value must be a boolean, finite number, or string',
-                )
-              }
+              parsedValue = sanitizeRoomControlValue(body.value)
             }
             let parsedOpts: Readonly<Record<string, unknown>> | undefined
             if (body.opts !== undefined) {
-              if (!isPlainObject(body.opts)) {
-                throw new AdminHttpError(400, 'BAD_REQUEST', 'opts must be a JSON object')
-              }
-              parsedOpts = body.opts
+              parsedOpts = sanitizeRoomControlOpts(body.opts)
             }
             let parsedTarget: string | undefined
             if (body.target !== undefined) {
               if (typeof body.target !== 'string' || body.target.trim().length > 32) {
                 throw new AdminHttpError(400, 'BAD_REQUEST', 'target must be a string (<= 32 chars)')
               }
-              parsedTarget = sanitizeAuditText(body.target.trim(), 32)
+              parsedTarget = body.target.trim().replace(CTRL_CHAR_GLOBAL_RE, '')
             }
             if (
               body.durationSec !== undefined &&
@@ -1109,6 +1368,9 @@ export function createAdminRequestHandler(
           } else if (subAction === 'cancel') {
             if (typeof body.controlId !== 'string' || body.controlId.trim().length === 0) {
               throw new AdminHttpError(400, 'BAD_REQUEST', 'controlId string is required')
+            }
+            if (body.controlId.trim().length > 64) {
+              throw new AdminHttpError(400, 'BAD_REQUEST', 'controlId must be at most 64 characters')
             }
             const controlId = sanitizeAuditText(body.controlId.trim(), 64)
             if (body.autoBroadcast !== undefined && typeof body.autoBroadcast !== 'boolean') {
@@ -1861,6 +2123,527 @@ export function createAdminRequestHandler(
         }
       }
 
+      // ── Battle.net World Events (SoJ Counter & DClone Trigger) ───────────
+      if (method === 'GET' && pathname === '/admin/api/world-events') {
+        const snap = realm.getWorldEventsStatus()
+        sendJson(req, res, 200, {
+          ok: true,
+          enabled: snap.enabled,
+          scope: snap.scope,
+          config: snap.config,
+          buckets: snap.buckets,
+        })
+        return
+      }
+
+      if (method === 'POST' && pathname === '/admin/api/world-events/soj') {
+        const body = await readJsonObjectBody(req, deps.maxJsonBodyBytes)
+
+        if (realm.isShuttingDown) {
+          throw new AdminHttpError(503, 'SERVER_DOWN', 'Realm server is shutting down')
+        }
+        if (!realm.config.enableBattleNetEvents) {
+          throw new AdminHttpError(
+            409,
+            'WORLD_EVENTS_DISABLED',
+            'Battle.net world events are disabled (enableBattleNetEvents=false)',
+          )
+        }
+
+        const scope = realm.config.worldEvents.scope
+        let bucket: RealmWorldEventBucketKey
+        if (body.bucket === undefined) {
+          if (scope === 'global') {
+            bucket = 'global'
+          } else {
+            throw new AdminHttpError(
+              400,
+              'BAD_REQUEST',
+              `bucket is required when worldEvents.scope is "${scope}"`,
+            )
+          }
+        } else if (isValidBucketForScope(scope, body.bucket)) {
+          bucket = body.bucket
+        } else {
+          throw new AdminHttpError(
+            400,
+            'BAD_REQUEST',
+            `Invalid bucket "${formatUntrustedForError(body.bucket)}" for scope "${scope}"`,
+          )
+        }
+        auditParams.bucket = bucket
+
+        const hasDelta = body.delta !== undefined
+        const hasSojCount = body.sojCount !== undefined
+        const hasNextThreshold = body.nextThreshold !== undefined
+        if (!hasDelta && !hasSojCount && !hasNextThreshold) {
+          throw new AdminHttpError(
+            400,
+            'BAD_REQUEST',
+            'At least one of delta, sojCount, or nextThreshold must be provided',
+          )
+        }
+        if (hasDelta && hasSojCount) {
+          throw new AdminHttpError(400, 'BAD_REQUEST', 'delta and sojCount are mutually exclusive')
+        }
+
+        let delta: number | undefined
+        if (hasDelta) {
+          if (
+            typeof body.delta !== 'number' ||
+            !Number.isSafeInteger(body.delta) ||
+            body.delta < 1 ||
+            body.delta > MAX_ADMIN_SOJ_DELTA
+          ) {
+            throw new AdminHttpError(
+              400,
+              'BAD_REQUEST',
+              `delta must be an integer in [1, ${MAX_ADMIN_SOJ_DELTA}]`,
+            )
+          }
+          delta = body.delta
+          auditParams.delta = delta
+        }
+
+        let sojCount: number | undefined
+        if (hasSojCount) {
+          if (
+            typeof body.sojCount !== 'number' ||
+            !Number.isSafeInteger(body.sojCount) ||
+            body.sojCount < 0 ||
+            body.sojCount > MAX_WORLD_EVENT_SOJ_COUNT
+          ) {
+            throw new AdminHttpError(
+              400,
+              'BAD_REQUEST',
+              `sojCount must be an integer in [0, ${MAX_WORLD_EVENT_SOJ_COUNT}]`,
+            )
+          }
+          sojCount = body.sojCount
+          auditParams.sojCount = sojCount
+        }
+
+        let nextThreshold: number | undefined
+        if (hasNextThreshold) {
+          if (
+            typeof body.nextThreshold !== 'number' ||
+            !Number.isSafeInteger(body.nextThreshold) ||
+            body.nextThreshold < 1 ||
+            body.nextThreshold > MAX_WORLD_EVENT_NEXT_THRESHOLD
+          ) {
+            throw new AdminHttpError(
+              400,
+              'BAD_REQUEST',
+              `nextThreshold must be an integer in [1, ${MAX_WORLD_EVENT_NEXT_THRESHOLD}]`,
+            )
+          }
+          nextThreshold = body.nextThreshold
+          auditParams.nextThreshold = nextThreshold
+        }
+
+        if (body.broadcast !== undefined && typeof body.broadcast !== 'boolean') {
+          throw new AdminHttpError(400, 'BAD_REQUEST', 'broadcast must be a boolean')
+        }
+        if (body.triggerIfReached !== undefined && typeof body.triggerIfReached !== 'boolean') {
+          throw new AdminHttpError(400, 'BAD_REQUEST', 'triggerIfReached must be a boolean')
+        }
+        const broadcast = body.broadcast as boolean | undefined
+        const triggerIfReached = body.triggerIfReached as boolean | undefined
+        const reason = parseOptionalReason(body.reason)
+        if (reason !== undefined) {
+          auditParams.reason = reason
+        }
+
+        const result = await realm.adjustWorldEventSoj({
+          bucket,
+          ...(delta !== undefined ? { delta } : {}),
+          ...(sojCount !== undefined ? { sojCount } : {}),
+          ...(nextThreshold !== undefined ? { nextThreshold } : {}),
+          ...(broadcast !== undefined ? { broadcast } : {}),
+          ...(triggerIfReached !== undefined ? { triggerIfReached } : {}),
+          ...(reason !== undefined ? { reason } : {}),
+        })
+
+        auditParams.bucket = result.bucket
+        auditParams.previousSojCount = result.previousSojCount
+        auditParams.sojCount = result.sojCount
+        auditParams.nextThreshold = result.nextThreshold
+        auditParams.walkCount = result.walkCount
+        auditParams.triggeredWalk = result.triggeredWalk
+        auditParams.notifiedRooms = result.notifiedRooms
+        auditParams.notifiedClients = result.notifiedClients
+        auditParams.triggeredRooms = result.triggeredRooms
+        auditParams.alreadyWalkedRooms = result.alreadyWalkedRooms
+        auditParams.deliveredWalkClients = result.deliveredWalkClients
+        auditSummary = `Adjusted world event SoJ bucket "${result.bucket}" (${result.previousSojCount} -> ${result.sojCount}, nextThreshold=${result.nextThreshold}, triggeredWalk=${String(result.triggeredWalk)}, notifiedRooms=${result.notifiedRooms}, triggeredRooms=${result.triggeredRooms}${reason !== undefined ? `, reason=${reason}` : ''})`
+
+        await flushAuditAndSendJson(
+          req,
+          res,
+          {
+            required: true,
+            actor,
+            method,
+            path: pathname,
+            params: auditParams,
+            ok: true,
+            statusCode: 200,
+            summary: auditSummary,
+          },
+          {
+            ok: true,
+            ...result,
+          },
+        )
+        return
+      }
+
+      if (method === 'POST' && pathname === '/admin/api/world-events/trigger-dclone') {
+        const body = await readJsonObjectBody(req, deps.maxJsonBodyBytes)
+
+        if (realm.isShuttingDown) {
+          throw new AdminHttpError(503, 'SERVER_DOWN', 'Realm server is shutting down')
+        }
+        if (!realm.config.enableBattleNetEvents) {
+          throw new AdminHttpError(
+            409,
+            'WORLD_EVENTS_DISABLED',
+            'Battle.net world events are disabled (enableBattleNetEvents=false)',
+          )
+        }
+
+        const scope = realm.config.worldEvents.scope
+        const hasGameId = body.gameId !== undefined
+        const hasBucket = body.bucket !== undefined
+        if (hasGameId && hasBucket) {
+          throw new AdminHttpError(400, 'BAD_REQUEST', 'gameId and bucket are mutually exclusive')
+        }
+
+        let gameId: number | undefined
+        let bucket: RealmWorldEventBucketKey | 'all' | undefined
+        if (hasGameId) {
+          if (
+            typeof body.gameId !== 'number' ||
+            !Number.isSafeInteger(body.gameId) ||
+            body.gameId < 1 ||
+            body.gameId > 0x7fffffff
+          ) {
+            throw new AdminHttpError(
+              400,
+              'BAD_REQUEST',
+              'gameId must be a positive integer in [1, 2147483647]',
+            )
+          }
+          gameId = body.gameId
+          auditParams.gameId = gameId
+        } else if (hasBucket) {
+          if (body.bucket === 'all') {
+            bucket = 'all'
+          } else if (isValidBucketForScope(scope, body.bucket)) {
+            bucket = body.bucket
+          } else {
+            throw new AdminHttpError(
+              400,
+              'BAD_REQUEST',
+              `Invalid bucket "${formatUntrustedForError(body.bucket)}" for scope "${scope}"`,
+            )
+          }
+          auditParams.bucket = bucket
+        } else if (scope === 'global') {
+          bucket = 'global'
+          auditParams.bucket = bucket
+        } else {
+          throw new AdminHttpError(
+            400,
+            'BAD_REQUEST',
+            `Specify either gameId or bucket when worldEvents.scope is "${scope}"`,
+          )
+        }
+
+        if (body.force !== undefined && typeof body.force !== 'boolean') {
+          throw new AdminHttpError(400, 'BAD_REQUEST', 'force must be a boolean')
+        }
+        if (body.resetThreshold !== undefined && typeof body.resetThreshold !== 'boolean') {
+          throw new AdminHttpError(400, 'BAD_REQUEST', 'resetThreshold must be a boolean')
+        }
+        const force = body.force === true
+        const resetThreshold = body.resetThreshold === true
+        const reason = parseOptionalReason(body.reason)
+        auditParams.force = force
+        auditParams.resetThreshold = resetThreshold
+        if (reason !== undefined) {
+          auditParams.reason = reason
+        }
+
+        const result = await realm.triggerWorldEventDclone({
+          ...(gameId !== undefined ? { gameId } : {}),
+          ...(bucket !== undefined ? { bucket } : {}),
+          force,
+          resetThreshold,
+          ...(reason !== undefined ? { reason } : {}),
+        })
+
+        auditParams.target = result.target
+        auditParams.triggeredRooms = result.triggeredRooms
+        auditParams.alreadyWalkedRooms = result.alreadyWalkedRooms
+        auditParams.deliveredWalkClients = result.deliveredWalkClients
+        if (result.target === 'room') {
+          auditParams.roomName = result.roomName
+          auditParams.sandbox = result.sandbox
+          auditParams.bucket = result.bucket
+          auditParams.armed = result.armed
+          auditSummary = `Triggered DClone in room #${result.gameId} ("${result.roomName}", armed=${String(result.armed)}, sandbox=${String(result.sandbox)}, clients=${result.deliveredWalkClients}${reason !== undefined ? `, reason=${reason}` : ''})`
+        } else {
+          auditParams.buckets = result.buckets
+          auditSummary = `Triggered DClone for ${result.target === 'all' ? 'all buckets' : `bucket "${result.buckets[0] ?? ''}"`} (triggeredRooms=${result.triggeredRooms}, alreadyWalked=${result.alreadyWalkedRooms}, clients=${result.deliveredWalkClients}${reason !== undefined ? `, reason=${reason}` : ''})`
+        }
+
+        await flushAuditAndSendJson(
+          req,
+          res,
+          {
+            required: true,
+            actor,
+            method,
+            path: pathname,
+            params: auditParams,
+            ok: true,
+            statusCode: 200,
+            summary: auditSummary,
+          },
+          {
+            ok: true,
+            ...result,
+          },
+        )
+        return
+      }
+
+      // ── Lobby MOTD ───────────────────────────────────────────────────────
+      if (pathname === '/admin/api/motd') {
+        if (method === 'GET') {
+          const motd = realm.getMotd()
+          sendJson(req, res, 200, { ok: true, motd })
+          return
+        }
+        if (method === 'PUT') {
+          const body = await readJsonObjectBody(req, deps.maxJsonBodyBytes)
+          if (realm.isShuttingDown) {
+            throw new AdminHttpError(503, 'SERVER_DOWN', 'Realm server is shutting down')
+          }
+          if (typeof body.text !== 'string') {
+            throw new AdminHttpError(400, 'BAD_REQUEST', 'text string is required')
+          }
+          if (body.text.length > DEFAULT_MAX_MOTD_LENGTH) {
+            throw new AdminHttpError(
+              400,
+              'BAD_REQUEST',
+              `MOTD text must be at most ${DEFAULT_MAX_MOTD_LENGTH} characters`,
+            )
+          }
+          if (MOTD_DISALLOWED_CTRL_RE.test(body.text)) {
+            throw new AdminHttpError(
+              400,
+              'BAD_REQUEST',
+              'MOTD text must not contain control characters',
+            )
+          }
+          const rawLines = body.text.replace(/\r\n?/g, '\n').split('\n')
+          if (rawLines.length > MAX_MOTD_LINES) {
+            throw new AdminHttpError(
+              400,
+              'BAD_REQUEST',
+              `MOTD text must have at most ${MAX_MOTD_LINES} lines`,
+            )
+          }
+          for (let i = 0; i < rawLines.length; i++) {
+            if (rawLines[i]!.length > MAX_MOTD_LINE_LEN) {
+              throw new AdminHttpError(
+                400,
+                'BAD_REQUEST',
+                `MOTD line ${i + 1} exceeds maximum length of ${MAX_MOTD_LINE_LEN} characters`,
+              )
+            }
+          }
+          if (body.broadcast !== undefined && typeof body.broadcast !== 'boolean') {
+            throw new AdminHttpError(400, 'BAD_REQUEST', 'broadcast must be a boolean')
+          }
+          const broadcast = body.broadcast === true
+          const result = await realm.setMotd(body.text, {
+            updatedBy: actor,
+            broadcast,
+          })
+          auditParams.lineCount = result.motd.lines.length
+          auditParams.textLength = result.motd.text.length
+          auditParams.cleared = result.motd.text.length === 0
+          auditParams.broadcast = broadcast
+          auditParams.broadcastSent = result.broadcast.sent
+          auditParams.chatRecipients = result.broadcast.chatRecipients
+          auditSummary =
+            result.motd.text.length === 0
+              ? 'Cleared realm MOTD'
+              : `Updated realm MOTD (${result.motd.lines.length} line(s), broadcastSent=${String(result.broadcast.sent)}, chatRecipients=${result.broadcast.chatRecipients})`
+          await flushAuditAndSendJson(
+            req,
+            res,
+            {
+              required: true,
+              actor,
+              method,
+              path: pathname,
+              params: auditParams,
+              ok: true,
+              statusCode: 200,
+              summary: auditSummary,
+            },
+            {
+              ok: true,
+              motd: result.motd,
+              broadcast: result.broadcast,
+            },
+          )
+          return
+        }
+      }
+
+      // ── Drain Mode ───────────────────────────────────────────────────────
+      if (method === 'POST' && pathname === '/admin/api/drain') {
+        const body = await readJsonObjectBody(req, deps.maxJsonBodyBytes)
+        if (typeof body.enabled !== 'boolean') {
+          throw new AdminHttpError(400, 'BAD_REQUEST', 'enabled boolean is required')
+        }
+        const enabled = body.enabled
+        auditParams.enabled = enabled
+
+        if (body.timeoutSec !== undefined && body.deadlineMs !== undefined) {
+          throw new AdminHttpError(
+            400,
+            'BAD_REQUEST',
+            'Specify at most one of timeoutSec or deadlineMs',
+          )
+        }
+        if (!enabled && (body.timeoutSec !== undefined || body.deadlineMs !== undefined)) {
+          throw new AdminHttpError(
+            400,
+            'BAD_REQUEST',
+            'timeoutSec and deadlineMs are only valid when enabled is true',
+          )
+        }
+
+        const reason = parseOptionalReason(body.reason)
+        if (enabled && reason !== undefined) {
+          auditParams.reason = reason
+        }
+
+        const nowMs = Date.now()
+        let timeoutSec: number | undefined
+        let deadlineMs: number | undefined
+        if (body.timeoutSec !== undefined) {
+          if (
+            typeof body.timeoutSec !== 'number' ||
+            !Number.isFinite(body.timeoutSec) ||
+            body.timeoutSec <= 0 ||
+            body.timeoutSec > 86_400
+          ) {
+            throw new AdminHttpError(
+              400,
+              'BAD_REQUEST',
+              'timeoutSec must be a finite number in (0, 86400]',
+            )
+          }
+          timeoutSec = body.timeoutSec
+          auditParams.timeoutSec = timeoutSec
+        }
+        if (body.deadlineMs !== undefined) {
+          if (
+            typeof body.deadlineMs !== 'number' ||
+            !Number.isSafeInteger(body.deadlineMs) ||
+            body.deadlineMs <= nowMs ||
+            body.deadlineMs > nowMs + 86_400_000
+          ) {
+            throw new AdminHttpError(
+              400,
+              'BAD_REQUEST',
+              'deadlineMs must be a future safe integer epoch ms within 24 hours',
+            )
+          }
+          deadlineMs = body.deadlineMs
+          auditParams.deadlineMs = deadlineMs
+        }
+
+        if (
+          body.broadcast !== undefined &&
+          typeof body.broadcast !== 'boolean' &&
+          typeof body.broadcast !== 'string'
+        ) {
+          throw new AdminHttpError(400, 'BAD_REQUEST', 'broadcast must be a boolean or string')
+        }
+        if (typeof body.broadcast === 'string') {
+          if (body.broadcast.trim().length === 0) {
+            throw new AdminHttpError(400, 'BAD_REQUEST', 'broadcast message must not be empty')
+          }
+          if (CTRL_CHAR_RE.test(body.broadcast)) {
+            throw new AdminHttpError(
+              400,
+              'BAD_REQUEST',
+              'broadcast message must not contain control characters',
+            )
+          }
+          if (Buffer.byteLength(body.broadcast, 'utf8') > 255) {
+            throw new AdminHttpError(
+              400,
+              'BAD_REQUEST',
+              'broadcast message must be at most 255 UTF-8 bytes',
+            )
+          }
+          auditParams.broadcast = sanitizeAuditText(body.broadcast, 255)
+        }
+
+        if (realm.isShuttingDown) {
+          throw new AdminHttpError(503, 'SERVER_DOWN', 'Realm server is shutting down')
+        }
+
+        const result = await realm.setDrainMode({
+          enabled,
+          ...(reason !== undefined ? { reason } : {}),
+          ...(timeoutSec !== undefined ? { timeoutSec } : {}),
+          ...(deadlineMs !== undefined ? { deadlineMs } : {}),
+          ...(body.broadcast !== undefined ? { broadcast: body.broadcast } : {}),
+        })
+
+        auditParams.changed = result.changed
+        auditParams.reason = result.drain.reason
+        auditParams.deadlineMs = result.drain.deadlineMs
+        auditParams.activeGames = result.activeGames
+        auditParams.onlinePlayers = result.onlinePlayers
+        auditParams.broadcastSent = result.broadcast.sent
+        auditParams.deliveredInGame = result.broadcast.inGameRecipients
+        auditParams.deliveredChat = result.broadcast.chatRecipients
+        auditSummary = enabled
+          ? `Enabled drain mode (deadlineMs=${String(result.drain.deadlineMs)}, activeGames=${result.activeGames}${result.drain.reason ? `, reason=${result.drain.reason}` : ''})`
+          : `Disabled drain mode (${result.changed ? 'cancelled' : 'already disabled'})`
+
+        await flushAuditAndSendJson(
+          req,
+          res,
+          {
+            required: true,
+            actor,
+            method,
+            path: pathname,
+            params: auditParams,
+            ok: true,
+            statusCode: 200,
+            summary: auditSummary,
+          },
+          {
+            ok: true,
+            ...result,
+          },
+        )
+        return
+      }
+
       // ── Server Status & Audit ────────────────────────────────────────────
       if (method === 'GET' && pathname === '/admin/api/status') {
         const snap = await realm.refreshStatus()
@@ -1870,6 +2653,8 @@ export function createAdminRequestHandler(
         )
         sendJson(req, res, 200, {
           ok: true,
+          draining: snap.draining,
+          drain: snap.drain,
           status: {
             ...snap,
             connections: {

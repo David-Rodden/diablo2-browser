@@ -14,6 +14,12 @@ import {
   type StateSetEntry,
   type UnitType,
 } from '../../netproto/index.ts'
+import {
+  COLLIDE_BLANK,
+  COLLIDE_MASK_INVALID,
+  COLLIDE_MASK_PLAYER_PATH,
+  COLLIDE_WALL,
+} from '../../common/world/d2map.ts'
 import type { Environment } from '../../common/world/environment.ts'
 import { isObjectInInteractRange113c } from '../../common/world/objects-meta.ts'
 import { isTownLevel } from '../../common/world/scene-population.ts'
@@ -238,6 +244,72 @@ export function isWorldSubTileCollisionMaskBlocked(
 }
 
 /**
+ * Reads the raw 16-bit 1.13c collision mask word at `(subX, subY)` across the active `LevelView`
+ * and its connected outdoor neighbour views (`D2Common.COLLISION_CheckCollisionMask` `0x6FD9B510`).
+ *
+ * - Returns `undefined` when no level map is configured or expected (e.g. mapless unit tests).
+ * - Returns `COLLIDE_MASK_INVALID` (`0x0027`) fail-closed when a map is expected but missing,
+ *   or when `(subX, subY)` falls outside every loaded view / into void.
+ * - Across overlapping gate boundaries, prefers a non-void / non-wall cell from a neighbour view,
+ *   matching `isWorldSubTileBlocked`.
+ */
+export function getWorldSubTileCollisionWord(
+  host: SessionLevelNavigationHost,
+  subX: number,
+  subY: number,
+): number | undefined {
+  const activeView = host.resolveCollisionLevelView()
+  if (!activeView) {
+    const mapExpected =
+      host.levelView !== undefined ||
+      host.world.areaId > 0 ||
+      host.world.getRevealedAreaIds().length > 0 ||
+      Boolean(host.mapService) ||
+      Boolean(host.automapView.getLevelView())
+    return mapExpected ? COLLIDE_MASK_INVALID : undefined
+  }
+  let bestWord = COLLIDE_MASK_INVALID
+  let matchedAny = false
+  if (isSubTileWithinLevelViewBounds(activeView, subX, subY)) {
+    bestWord = getSubTileCollisionWordInView(activeView, subX, subY)
+    matchedAny = true
+    if ((bestWord & (COLLIDE_BLANK | COLLIDE_WALL)) === 0) {
+      return bestWord
+    }
+  }
+  if (host.levelView === undefined && host.mapService) {
+    const candidates = host.getCandidateAreaIds()
+    if (typeof host.mapService.findAllLevelViewsAtWorldSubTile === 'function') {
+      const matchingViews = host.mapService.findAllLevelViewsAtWorldSubTile(
+        subX,
+        subY,
+        candidates,
+      )
+      for (const v of matchingViews) {
+        if (v === activeView || !isSubTileWithinLevelViewBounds(v, subX, subY)) continue
+        const w = getSubTileCollisionWordInView(v, subX, subY)
+        if (!matchedAny || (w & (COLLIDE_BLANK | COLLIDE_WALL)) === 0) {
+          bestWord = w
+          matchedAny = true
+          if ((w & (COLLIDE_BLANK | COLLIDE_WALL)) === 0) {
+            return w
+          }
+        }
+      }
+    } else if (typeof host.mapService.findLevelViewAtWorldSubTile === 'function') {
+      const v = host.mapService.findLevelViewAtWorldSubTile(subX, subY, candidates)
+      if (v && v !== activeView && isSubTileWithinLevelViewBounds(v, subX, subY)) {
+        const w = getSubTileCollisionWordInView(v, subX, subY)
+        if (!matchedAny || (w & (COLLIDE_BLANK | COLLIDE_WALL)) === 0) {
+          bestWord = w
+        }
+      }
+    }
+  }
+  return bestWord
+}
+
+/**
  * Check an authoritative local-player position with the 1.13c tolerance gate (D2Client
  * 0x6FADA1B0, `LocalMovementPredictor.verifyServerPosition`). The player is never moved toward
  * it: out of tolerance the client sends C2S `0x5F` with its own sub-tile, and the server
@@ -349,6 +421,42 @@ export function isSubTileMissileBlockedInView(
   if (activeView.blocked && activeView.blocked[idx] === 1) return true
   if (activeView.walkable) return activeView.walkable[idx] === 0
   return false
+}
+
+export function getSubTileCollisionWordInView(
+  activeView: LevelView,
+  subX: number,
+  subY: number,
+): number {
+  const localX = Math.floor(subX - (activeView.subOriginX ?? 0))
+  const localY = Math.floor(subY - (activeView.subOriginY ?? 0))
+  if (
+    localX < 0 ||
+    localY < 0 ||
+    localX >= activeView.subWidth ||
+    localY >= activeView.subHeight
+  ) {
+    return COLLIDE_MASK_INVALID
+  }
+  const idx = localY * activeView.subWidth + localX
+  const collisionMask = ((activeView as any).collision ??
+    (activeView as any).collisionMask ??
+    (activeView as any).collisionMasks) as Uint16Array | undefined
+  if (collisionMask) {
+    return (collisionMask[idx] ?? COLLIDE_MASK_INVALID) & 0xffff
+  }
+  if (typeof (activeView as any).isWalkableWorldSubTile === 'function') {
+    return (activeView as any).isWalkableWorldSubTile(subX, subY)
+      ? 0
+      : COLLIDE_MASK_INVALID | COLLIDE_MASK_PLAYER_PATH
+  }
+  if (activeView.blocked && activeView.blocked[idx] === 1) {
+    return COLLIDE_MASK_INVALID | COLLIDE_MASK_PLAYER_PATH
+  }
+  if (activeView.walkable) {
+    return activeView.walkable[idx] === 0 ? COLLIDE_MASK_INVALID | COLLIDE_MASK_PLAYER_PATH : 0
+  }
+  return 0
 }
 
 export function isSubTileCollisionMaskBlockedInView(

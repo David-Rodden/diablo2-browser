@@ -911,6 +911,20 @@ export interface D2gsKernelBridgeOptions113c {
   readonly enableBattleNetEvents?: boolean | undefined
   /** Optional initial World Event SoJ counter/threshold config when `enableBattleNetEvents: true`. */
   readonly battleNetWorldEvent?: WorldEventInitOptions113c | undefined
+  /**
+   * Optional cross-room RealmServer callback invoked after a Stone of Jordan (`rin #122`) is
+   * sold to a merchant (`C2S 0x33`) in an Expansion game with `enableBattleNetEvents: true`.
+   * Returning `true` suppresses local per-game counter/broadcast handling so the external
+   * coordinator owns counting and fan-out.
+   */
+  readonly onBattleNetSojSold?:
+    | ((info: {
+        readonly clientId: number
+        readonly charName: string
+        readonly accountName: string
+        readonly itemId: number
+      }) => boolean | void)
+    | undefined
 }
 
 export type D2gsEmptyRealmGameOptions113c = Omit<
@@ -1241,7 +1255,10 @@ export class D2gsKernelBridge113c {
   readonly tables: ItemDataTables
   /** Opt-in Battle.net Pandemonium & World Event controller (`#2106` Layer 3; default disabled). */
   readonly battleNetEvents: BattleNetEventsController113c
+  private battleNetEventHooksInstalled = false
   private readonly endGameHooks = new Set<() => void>()
+  private adminUberAiController: BattleNetEventsController113c | null = null
+  private primeEvilAiHookInstalled = false
   private uberMinionsDespawned = false
   private readonly scheduledOraclePortals: OracleSpawnPortalSpec113c[] = []
   private readonly scheduledOracleMonsters: OracleSpawnMonsterSpec113c[] = []
@@ -1299,9 +1316,11 @@ export class D2gsKernelBridge113c {
   private readonly resolveAreaBootstrap: LocalAreaBootstrapResolver | undefined
   private readonly onAreaChange: ((areaId: number, act: 0 | 1 | 2 | 3 | 4) => void) | undefined
   private readonly onPlayersXChange: ((playersX: number) => void) | undefined
+  private readonly onBattleNetSojSold: D2gsKernelBridgeOptions113c['onBattleNetSojSold']
   private readonly realmHost: D2gsRealmHost113c | undefined
   private readonly emptyRealmGame: boolean
-  private readonly maxRealmClients: number
+  private readonly initialMaxRealmClients: number
+  private maxRealmClients: number
   private readonly shouldFailRealmClientAlloc:
     | ((clientId: number, charName: string, accountName: string) => boolean)
     | undefined
@@ -1413,10 +1432,12 @@ export class D2gsKernelBridge113c {
     this.resolveAreaBootstrap = options.resolveAreaBootstrap
     this.onAreaChange = options.onAreaChange
     this.onPlayersXChange = options.onPlayersXChange
+    this.onBattleNetSojSold = options.onBattleNetSojSold
     this.realmHost = options.realmHost
     this.emptyRealmGame = options.emptyRealmGame === true
     this.maxRealmClients =
       options.maxRealmClients !== undefined ? Math.max(0, options.maxRealmClients | 0) : 8
+    this.initialMaxRealmClients = this.maxRealmClients
     this.shouldFailRealmClientAlloc = options.shouldFailRealmClientAlloc
     if (this.emptyRealmGame && options.realmHost === undefined) {
       throw new RangeError('1.13c bridge options: emptyRealmGame requires realmHost')
@@ -1546,6 +1567,7 @@ export class D2gsKernelBridge113c {
       this.battleNetEvents = new BattleNetEventsController113c({
         enableBattleNetEvents: false,
         difficulty: this.difficultyValue,
+        expansion: this.m.u32((this.pGame + 0x70) >>> 0) !== 0,
         gameInitSeed: this.m.u32((this.pGame + 0x7c) >>> 0) >>> 0,
       })
       return
@@ -1679,9 +1701,11 @@ export class D2gsKernelBridge113c {
     }
 
     const gameInitSeed = this.m.u32((this.pGame + 0x7c) >>> 0) >>> 0
+    const gameExpansion = this.m.u32((this.pGame + 0x70) >>> 0) !== 0
     this.battleNetEvents = new BattleNetEventsController113c({
       enableBattleNetEvents: options.enableBattleNetEvents === true,
       difficulty: this.difficultyValue,
+      expansion: gameExpansion,
       gameInitSeed,
       ...(options.battleNetWorldEvent !== undefined
         ? { worldEvent: options.battleNetWorldEvent }
@@ -4922,6 +4946,21 @@ export class D2gsKernelBridge113c {
         callbacksCleared = true
         registerRealmKernelCallbacks113c(m, this.pGame, null)
         registerBeforeClientFreeSaveHook113c(m, this.pGame, null)
+        if (this.battleNetEventHooksInstalled) {
+          this.battleNetEventHooksInstalled = false
+          registerPandemoniumPresetAnchorObserver113c(m, null)
+          registerSuperUniqueSpawnOverride113c(m, null)
+          registerBattleNetPrimeEvilAiHook113c(m, null)
+          this.primeEvilAiHookInstalled = false
+        }
+        if (this.adminUberAiController !== null || this.primeEvilAiHookInstalled) {
+          if (this.primeEvilAiHookInstalled) {
+            registerBattleNetPrimeEvilAiHook113c(m, null)
+            this.primeEvilAiHookInstalled = false
+          }
+          this.adminUberAiController = null
+        }
+        this.battleNetEvents.unbindKernelNoResellSoj(m, this.pGame)
       }
       const drainEndGameHooks = (): void => {
         const hooks = [...this.endGameHooks]
@@ -5379,6 +5418,26 @@ export class D2gsKernelBridge113c {
     readonly pGame: number
     readonly sliceWorld: FallenSliceWorld113c
     readonly isClosed: () => boolean
+    readonly isExpansion: () => boolean
+    readonly getInitialMaxPlayers: () => number
+    readonly setMaxRealmClients: (maxClients: number) => void
+    readonly resetEmptySinceTimer: () => void
+    readonly ensureUberPrimeEvilAiReady: () => void
+    readonly ensureMonRegForArea: (areaId: number) => number
+    readonly spawnMonsterInRoomRaw: (
+      pRoom: number,
+      classId: number,
+      x: number,
+      y: number,
+      maxRadius: number,
+      flags: number,
+    ) => number
+    readonly sendRawS2cToClient: (clientId: number, bytes: Uint8Array) => boolean
+    readonly broadcastRawS2cToActClients: (actIdx: number, bytes: Uint8Array) => number
+    readonly broadcastRawS2cToInGameClients: (bytes: Uint8Array) => number
+    readonly saveAllPlayers: () => number
+    readonly sendMonsterAssignToActClients: (actIdx: number, pMonster: number) => number
+    readonly isRoomTown: (pRoom: number) => boolean
     readonly getActIdx: () => number
     readonly getAreaId: () => number
     readonly getDefaultRoomPtr: () => number
@@ -5404,6 +5463,31 @@ export class D2gsKernelBridge113c {
       pGame: this.pGame,
       sliceWorld: this.sliceWorld,
       isClosed: () => this.realmGameClosed,
+      isExpansion: () => this.pGame !== 0 && this.m.u32((this.pGame + 0x70) >>> 0) !== 0,
+      getInitialMaxPlayers: () => this.initialMaxRealmClients,
+      setMaxRealmClients: (maxClients: number) => {
+        if (typeof maxClients !== 'number' || !Number.isFinite(maxClients)) return
+        this.maxRealmClients = Math.max(1, Math.min(8, Math.trunc(maxClients)))
+      },
+      resetEmptySinceTimer: () => {
+        this.realmEmptySinceMs = 0
+        if (this.pGame !== 0) {
+          this.m.setU32((this.pGame + 0x1dc0) >>> 0, 0)
+        }
+      },
+      ensureUberPrimeEvilAiReady: () => this.ensureUberPrimeEvilAiReady(),
+      ensureMonRegForArea: (areaId: number) => this.ensureMonRegForArea(areaId),
+      spawnMonsterInRoomRaw: (pRoom, classId, x, y, maxRadius, flags) =>
+        this.spawnMonsterInRoomRaw(pRoom, classId, x, y, maxRadius, flags),
+      sendRawS2cToClient: (clientId, bytes) => this.sendRawS2cToClient(clientId, bytes),
+      broadcastRawS2cToActClients: (actIdx, bytes) =>
+        this.broadcastRawS2cToActClients(actIdx, bytes),
+      broadcastRawS2cToInGameClients: (bytes) => this.broadcastRawS2cToInGameClients(bytes),
+      saveAllPlayers: () => this.saveAllPlayers(),
+      sendMonsterAssignToActClients: (actIdx, pMonster) =>
+        this.sendMonsterAssignToActClients(actIdx, pMonster),
+      isRoomTown: (pRoom: number) =>
+        pRoom !== 0 && (DUNGEON_CheckRoomIsTown113c(this.m, pRoom >>> 0) | 0) !== 0,
       getActIdx: () => this.actIdx,
       getAreaId: () => this.areaId,
       getDefaultRoomPtr: () => this.defaultRoomPtr,
@@ -5514,14 +5598,45 @@ export class D2gsKernelBridge113c {
     return plrAct === actIdx
   }
 
-  private broadcastRawS2cToActClients(actIdx: number, bytes: Uint8Array): void {
+  private broadcastRawS2cToActClients(actIdx: number, bytes: Uint8Array): number {
+    let sent = 0
     for (const recipient of this.clients.values()) {
       if (recipient.closed || recipient.pClient === 0) continue
       if (!this.isClientLinkedInGame(recipient.pClient)) continue
       if (this.m.u32((recipient.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) !== 4) continue
       if (!this.isClientInAct(recipient, actIdx)) continue
       this.queueBytesToClientBuffer(this.m, recipient.pClient, bytes)
+      sent++
     }
+    return sent
+  }
+
+  private sendRawS2cToClient(clientId: number, bytes: Uint8Array): boolean {
+    const recipient = this.clients.get(clientId >>> 0)
+    if (recipient === undefined || recipient.closed || recipient.pClient === 0) return false
+    if (!this.isClientLinkedInGame(recipient.pClient)) return false
+    if (this.m.u32((recipient.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) !== 4) return false
+    this.queueBytesToClientBuffer(this.m, recipient.pClient, bytes)
+    return true
+  }
+
+  private sendMonsterAssignToActClients(actIdx: number, pMonster: number): number {
+    let sent = 0
+    for (const entry of this.clients.values()) {
+      if (entry.closed || entry.pClient === 0) continue
+      if (!this.isClientLinkedInGame(entry.pClient)) continue
+      if (this.m.u32((entry.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) !== 4) continue
+      if (!this.isClientInAct(entry, actIdx)) continue
+      D2GAME_PACKET_SendMonsterAssign113c(
+        this.m,
+        pMonster >>> 0,
+        entry.pClient,
+        D2COMMON_SGPT_DATATABLES_VA_113C,
+        this.gapBCallees,
+      )
+      sent++
+    }
+    return sent
   }
 
   /**
@@ -8524,6 +8639,7 @@ export class D2gsKernelBridge113c {
     if (
       !this.adoptedSnapshot &&
       this.battleNetEvents.enabled &&
+      this.battleNetEvents.expansion &&
       firstOp === 0x33 &&
       pktLen === 0x11 &&
       entry.pPlayer !== 0 &&
@@ -8798,7 +8914,7 @@ export class D2gsKernelBridge113c {
       pktLen,
       callees,
     )
-    if (pendingSojSellSnap !== null && entry.pPlayer !== 0) {
+    if (dispatchRc === pktLen && pendingSojSellSnap !== null && entry.pPlayer !== 0) {
       const pPlrInv = this.m.get(entry.pPlayer, D2UnitStrc.pInventory) >>> 0
       const pAfter =
         SUNIT_GetServerUnit113c(this.m, this.pGame, UNIT_ITEM_113C, pendingSojSellSnap.itemId) >>> 0
@@ -8806,14 +8922,28 @@ export class D2gsKernelBridge113c {
         pPlrInv !== 0 &&
         pAfter !== 0 &&
         INVENTORY_IsItemOwnedByInventory113c(this.m, pPlrInv, pAfter) !== 0
-      if (!stillOwned) {
-        const sale = this.battleNetEvents.onItemSoldToMerchant(
-          pendingSojSellSnap,
-          this.m,
-          this.pGame,
-        )
-        for (let i = 0; i < sale.packets.length; i++) {
-          this.broadcastRawS2cToInGameClients(sale.packets[i]!)
+      if (
+        !stillOwned &&
+        this.battleNetEvents.expansion &&
+        this.battleNetEvents.isStoneOfJordan(pendingSojSellSnap)
+      ) {
+        const handledExternally =
+          this.onBattleNetSojSold !== undefined &&
+          this.onBattleNetSojSold({
+            clientId: entry.clientId,
+            charName: entry.charName,
+            accountName: entry.realmAccountName,
+            itemId: pendingSojSellSnap.itemId,
+          }) === true
+        if (!handledExternally) {
+          const sale = this.battleNetEvents.onItemSoldToMerchant(
+            pendingSojSellSnap,
+            this.m,
+            this.pGame,
+          )
+          for (let i = 0; i < sale.packets.length; i++) {
+            this.broadcastRawS2cToInGameClients(sale.packets[i]!)
+          }
         }
       }
     }
@@ -9077,6 +9207,117 @@ export class D2gsKernelBridge113c {
     return res
   }
 
+  /**
+   * Applies an externally coordinated Realm-wide SoJ counter update to this Expansion room,
+   * syncing `pGame+0x1DCC` and broadcasting 40B `S2C 0x5A (0x11)` (plus optional gold `S2C 0x26`
+   * system notice) to all active in-game clients.
+   */
+  notifyRealmSojCount(
+    sojCount: number,
+    opts?: {
+      readonly emitS2c0x26?: boolean | undefined
+      readonly color?: number | undefined
+    },
+  ): { readonly accepted: boolean; readonly deliveredClients: number } {
+    if (
+      this.realmGameClosed ||
+      this.pGame === 0 ||
+      !this.battleNetEvents.enabled ||
+      !this.battleNetEvents.expansion
+    ) {
+      return { accepted: false, deliveredClients: 0 }
+    }
+    const res = this.battleNetEvents.applyExternalSojCount(
+      sojCount,
+      this.m,
+      this.pGame,
+      opts?.color,
+    )
+    if (!res.accepted || res.packet === null) {
+      return { accepted: false, deliveredClients: 0 }
+    }
+    const delivered = this.broadcastRawS2cToInGameClients(res.packet)
+    if (opts?.emitS2c0x26 !== false) {
+      this.sendSystemChatMessage(
+        'all',
+        `${this.battleNetEvents.worldEvent.sojCount} Stones of Jordan Sold to Merchants`,
+        {
+          chatType: 0x04,
+          color: opts?.color ?? 0x04,
+          senderName: '',
+        },
+      )
+    } else if (delivered > 0) {
+      this.flushAllClientQueuesToSink()
+      this.drainSinkToConsumers()
+    }
+    return { accepted: true, deliveredClients: delivered }
+  }
+
+  /**
+   * Arms `"Diablo Walks the Earth"` from an externally coordinated Realm-wide trigger in a Hell
+   * Expansion room, syncing `pGame+0x1DD0` (and optional `pGame+0x1DCC`) and broadcasting 40B
+   * `S2C 0x5A (0x12)` (plus optional gold `S2C 0x26` system notice) to all active in-game clients.
+   */
+  triggerRealmDiabloWalks(opts?: {
+    readonly sojCount?: number | undefined
+    readonly forceRearm?: boolean | undefined
+    readonly emitS2c0x26?: boolean | undefined
+    readonly color?: number | undefined
+  }): {
+    readonly armed: boolean
+    readonly alreadyWalked: boolean
+    readonly alreadySpawned: boolean
+    readonly deliveredClients: number
+  } {
+    if (
+      this.realmGameClosed ||
+      this.pGame === 0 ||
+      !this.battleNetEvents.enabled ||
+      !this.battleNetEvents.expansion ||
+      this.difficultyValue !== 2
+    ) {
+      return {
+        armed: false,
+        alreadyWalked: this.battleNetEvents.worldEvent.diabloWalks,
+        alreadySpawned: this.battleNetEvents.worldEvent.dcloneSpawned,
+        deliveredClients: 0,
+      }
+    }
+    const res = this.battleNetEvents.armExternalDiabloWalks({
+      sojCount: opts?.sojCount,
+      forceRearm: opts?.forceRearm,
+      memory: this.m,
+      pGame: this.pGame,
+      color: opts?.color,
+    })
+    if (!res.armed || res.packet === null) {
+      return {
+        armed: false,
+        alreadyWalked: res.alreadyWalked,
+        alreadySpawned: res.alreadySpawned,
+        deliveredClients: 0,
+      }
+    }
+    const delivered = this.broadcastRawS2cToInGameClients(res.packet)
+    if (opts?.emitS2c0x26 !== false) {
+      this.sendSystemChatMessage('all', 'Diablo Walks the Earth', {
+        chatType: 0x04,
+        color: opts?.color ?? 0x04,
+        senderName: '',
+      })
+    } else if (delivered > 0) {
+      this.flushAllClientQueuesToSink()
+      this.drainSinkToConsumers()
+    }
+    return {
+      armed: true,
+      alreadyWalked: res.alreadyWalked,
+      alreadySpawned: res.alreadySpawned,
+      deliveredClients: delivered,
+    }
+  }
+
   private findFirstGamePlayerUnit(): number {
     for (let b = 0; b < 128; b++) {
       const pUnit = this.m.u32((this.pGame + 0x1120 + (b << 2)) >>> 0) >>> 0
@@ -9139,20 +9380,42 @@ export class D2gsKernelBridge113c {
     }
   }
 
-  private broadcastRawS2cToInGameClients(bytes: Uint8Array): void {
+  private broadcastRawS2cToInGameClients(bytes: Uint8Array): number {
+    let delivered = 0
     for (const recipient of this.clients.values()) {
       if (recipient.closed || recipient.pClient === 0) continue
       if (!this.isClientLinkedInGame(recipient.pClient)) continue
       if (this.m.u32((recipient.pClient + D2ClientStrcOffsets.dwClientState) >>> 0) !== 4) continue
       this.queueBytesToClientBuffer(this.m, recipient.pClient, bytes)
+      delivered++
+    }
+    return delivered
+  }
+
+  private ensureUberPrimeEvilAiReady(): void {
+    if (!this.battleNetEvents.enabled && this.adminUberAiController === null) {
+      this.adminUberAiController = new BattleNetEventsController113c({
+        enableBattleNetEvents: true,
+        difficulty: this.difficultyValue,
+        gameInitSeed: this.initSeedValue,
+      })
+    }
+    if (!this.primeEvilAiHookInstalled) {
+      this.primeEvilAiHookInstalled = true
+      registerBattleNetPrimeEvilAiHook113c(this.m, (_mem, pGame, pUnit, pfnThink, pAiParam) => {
+        if (this.realmGameClosed || (pGame >>> 0) !== (this.pGame >>> 0)) return
+        this.executeBattleNetPrimeEvilAi(pUnit >>> 0, pfnThink >>> 0, pAiParam >>> 0)
+      })
     }
   }
 
   private installBattleNetEventHooks(): void {
+    this.battleNetEventHooksInstalled = true
+    this.battleNetEvents.bindKernelNoResellSoj(this.m, this.pGame)
     registerPandemoniumPresetAnchorObserver113c(
       this.m,
       (_mem, pGame, pRoom, levelId, unitType, classId, x, y, externalL134ObjectCount) => {
-        if ((pGame >>> 0) !== (this.pGame >>> 0)) return
+        if (this.realmGameClosed || (pGame >>> 0) !== (this.pGame >>> 0)) return
         const decision = this.battleNetEvents.onPresetUnit(
           levelId,
           { unitType, classId, x, y },
@@ -9178,7 +9441,7 @@ export class D2gsKernelBridge113c {
     registerSuperUniqueSpawnOverride113c(
       this.m,
       (_mem, pGame, pRoom, nX, nY, nSuperUniqueId, baseClassId, isAutoPos) => {
-        if ((pGame >>> 0) !== (this.pGame >>> 0)) return null
+        if (this.realmGameClosed || (pGame >>> 0) !== (this.pGame >>> 0)) return null
         const resolved = this.battleNetEvents.resolveSuperUniqueSpawn(baseClassId, nSuperUniqueId)
         if (!resolved.replaced) return null
         let pDclone = this.spawnMonsterInRoomRaw(pRoom, resolved.classId, nX, nY, 4, 0)
@@ -9198,8 +9461,9 @@ export class D2gsKernelBridge113c {
         return pDclone
       },
     )
+    this.primeEvilAiHookInstalled = true
     registerBattleNetPrimeEvilAiHook113c(this.m, (_mem, pGame, pUnit, pfnThink, pAiParam) => {
-      if ((pGame >>> 0) !== (this.pGame >>> 0)) return
+      if (this.realmGameClosed || (pGame >>> 0) !== (this.pGame >>> 0)) return
       this.executeBattleNetPrimeEvilAi(pUnit >>> 0, pfnThink >>> 0, pAiParam >>> 0)
     })
   }
@@ -9321,7 +9585,10 @@ export class D2gsKernelBridge113c {
       (classId === 704 &&
         STATES_CheckState113c(this.m, pUnit, UBER_SKILLS_AND_STATES_113C.STATE_CONVICTION) !== 0) ||
       (classId === 709 && STATES_CheckState113c(this.m, pUnit, 20) !== 0)
-    const action = this.battleNetEvents.decidePrimeEvilAi({
+    const aiController = this.battleNetEvents.enabled
+      ? this.battleNetEvents
+      : (this.adminUberAiController ?? this.battleNetEvents)
+    const action = aiController.decidePrimeEvilAi({
       classId,
       x: selfX,
       y: selfY,

@@ -6,6 +6,7 @@ import {
   hitTestCompactD2rHud,
   JOYSTICK_FIXED_HIT_PADDING,
   JOYSTICK_OUTER_RADIUS,
+  selectBestConeTargets,
   TouchControlsHud,
 } from '../../src/client/ui/touch-controls.ts'
 import {
@@ -152,6 +153,126 @@ describe('#1966 multi-touch routing & joystick hold loop', () => {
     mapper.handleTouchEnd(1, 180, 450, 1600)
     expect(hud.touchControls.joystick.active).toBe(false)
     expect(mapper.activeTouches.size).toBe(0)
+  })
+
+  it('guards touch joystick against hijacking/cancellation, suppresses movement while holding primary skill, and keeps mouse joystick working', () => {
+    const hud = makeTouchHud(1068, 600)
+    hud.touchControls.activeSkillBank = 1
+    hud.hotkeys.setAvailableSkills([
+      { skillId: 12, name: 'Multiple Shot', nameZh: '多重箭', level: 1, manaCost: 4, leftUsable: false, rightUsable: true },
+    ])
+    hud.hotkeys.rightSkillId = 12
+    const sent: any[] = []
+    const mapper = makeMapper(hud, sent)
+    const m = computeCompactD2rHudMetrics(1068, 600)
+
+    expect(mapper.handleTouchStart(1, 160, 450, 1000)).toBe('joystick')
+    mapper.handleTouchMove(1, 125, 450, 1010)
+    const beforeDx = hud.touchControls.joystick.dx
+    const beforeDy = hud.touchControls.joystick.dy
+    const beforeAngle = hud.touchControls.lastFacingAngleRad
+    expect(beforeDx).toBeLessThan(-0.4)
+    expect(Math.abs(beforeDy)).toBeLessThan(1e-6)
+    expect(Math.abs(beforeAngle - Math.PI)).toBeLessThan(0.05)
+    expect(hud.touchControls.joystick.locomotionMode).toBe('walk')
+
+    expect(mapper.handleTouchStart(2, m.wheel.cx, m.wheel.cy, 1020)).toBe('skillWheel')
+    expect(hud.touchControls.joystick.active).toBe(true)
+    expect(hud.touchControls.joystick.pointerId).toBe(1 + TOUCH_POINTER_ID_OFFSET)
+    expect(hud.touchControls.joystick.dx).toBeCloseTo(beforeDx, 6)
+    expect(hud.touchControls.joystick.dy).toBeCloseTo(beforeDy, 6)
+    expect(hud.touchControls.lastFacingAngleRad).toBeCloseTo(beforeAngle, 6)
+    expect(hud.touchControls.joystick.locomotionMode).toBe('walk')
+
+    hud.handleMouseMove(980, 480)
+    expect(hud.touchControls.joystick.dx).toBeCloseTo(beforeDx, 6)
+    expect(mapper.handleTouchStart(3, 540, 260, 1030)).toBe('hud')
+    mapper.handleTouchEnd(3, 540, 260, 1040)
+    expect(hud.touchControls.joystick.active).toBe(true)
+    expect(hud.touchControls.joystick.pointerId).toBe(1 + TOUCH_POINTER_ID_OFFSET)
+
+    const movesWhileHolding = sent.filter((c) => c.type === 'Move').length
+    mapper.handleTouchMove(1, 100, 440, 1100)
+    mapper.tick(1200)
+    mapper.tick(1400)
+    expect(sent.filter((c) => c.type === 'Move').length).toBe(movesWhileHolding)
+
+    mapper.handleTouchEnd(2, m.wheel.cx, m.wheel.cy, 1450)
+    mapper.tick(1600)
+    expect(sent.filter((c) => c.type === 'Move').length).toBeGreaterThan(movesWhileHolding)
+
+    expect(hud.touchControls.handlePointerDown(1, 150, 450, 1068, 600, false)).toBe(false)
+    expect(hud.touchControls.joystick.pointerId).toBe(1 + TOUCH_POINTER_ID_OFFSET)
+
+    mapper.handleTouchEnd(1, 100, 440, 1650)
+    expect(hud.touchControls.joystick.active).toBe(false)
+
+    expect(hud.touchControls.handlePointerDown(1, 160, 450, 1068, 600, false)).toBe(true)
+    hud.handleMouseMove(220, 450)
+    expect(hud.touchControls.joystick.dx).toBeGreaterThan(0.5)
+    hud.handleHudMouseUp(220, 450, 0)
+    expect(hud.touchControls.joystick.active).toBe(false)
+  })
+
+  it('refreshes cone targets on immediate skill tap after aiming and locks the nearest monster in the cone', () => {
+    const hud = makeTouchHud(1068, 600)
+    hud.touchControls.activeSkillBank = 1
+    hud.hotkeys.setAvailableSkills([
+      { skillId: 12, name: 'Multiple Shot', nameZh: '多重箭', level: 1, manaCost: 4, leftUsable: false, rightUsable: true },
+    ])
+    hud.hotkeys.rightSkillId = 12
+    const sent: any[] = []
+    const nearRight = { id: 201, unitType: 'monster' as const, classId: 19, name: '沉沦魔近', x: 5003, y: 4997, mode: 1, lifePct: 128 }
+    const farRight = { id: 202, unitType: 'monster' as const, classId: 19, name: '沉沦魔远', x: 5010, y: 4990, mode: 1, lifePct: 128 }
+    const nearLeft = { id: 203, unitType: 'monster' as const, classId: 19, name: '沉沦魔左', x: 4996, y: 5004, mode: 1, lifePct: 128 }
+    const units = new Map<number, any>([
+      [nearRight.id, nearRight],
+      [farRight.id, farRight],
+      [nearLeft.id, nearLeft],
+    ])
+    const world = {
+      self: { x: 5000, y: 5000, leftSkill: 0, rightSkill: 12, maxStamina: 100, stamina: 100 },
+      areaId: 2,
+      difficulty: 0,
+      listUnits: () => Array.from(units.values()),
+      getUnitsByType: () => Array.from(units.values()),
+      getUnit: (type: string | number, id: number) => (type === 'monster' || type === 1 ? units.get(id) : undefined),
+      getRevealedAreaIds: () => [2],
+      containers: { cursor: null },
+      npcInteraction: {},
+      pendingMeleeAttack: null,
+      cancelPendingMeleeAttack: () => {},
+      noteOutgoingCommand: () => {},
+    }
+    const mapper = new CommandMapper({
+      world: world as never,
+      hudManager: hud,
+      sendCommand: (cmd) => sent.push(cmd),
+    })
+    const m = computeCompactD2rHudMetrics(1068, 600)
+
+    mapper.handleTouchStart(1, 160, 450, 1000)
+    mapper.handleTouchMove(1, 100, 450, 1010)
+    mapper.tick(1020)
+    expect(hud.touchControls.lockedMonster?.candidate.unitId).toBe(nearLeft.id)
+
+    mapper.handleTouchMove(1, 220, 450, 1030)
+    mapper.handleTouchStart(2, m.wheel.cx, m.wheel.cy, 1040)
+    const skillOn = sent.filter((c) => c.type === 'SkillOn')
+    expect(skillOn.length).toBe(1)
+    expect(skillOn[0].target.id).toBe(nearRight.id)
+    expect(hud.touchControls.lockedMonster?.candidate.unitId).toBe(nearRight.id)
+
+    const coneRes = selectBestConeTargets(
+      400,
+      300,
+      0,
+      [
+        { unitId: 1, name: '近斜怪', screenX: 400 + Math.cos((40 * Math.PI) / 180) * 80, screenY: 300 + Math.sin((40 * Math.PI) / 180) * 80, hp: 100, maxHp: 100 },
+        { unitId: 2, name: '远正怪', screenX: 650, screenY: 300, hp: 100, maxHp: 100 },
+      ],
+    )
+    expect(coneRes.lockedMonster?.candidate.unitId).toBe(1)
   })
 
   it('toggles fixed joystick via on-canvas padlock medallion and lets outside-ring bottom-left taps reach the world', () => {

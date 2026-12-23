@@ -450,7 +450,12 @@ export class D2gsSession {
     this.stopPing()
     this.stopPingTimer = this.clock.setInterval(() => {
       if (this.stateValue !== 'closed') {
-        this.sendPing()
+        try {
+          this.sendPing()
+        } catch {
+          // Stream write errors (e.g. outbound queue overflow during resume or dead socket)
+          // already close the stream and transition this session to 'closed'.
+        }
       }
     }, this.pingIntervalMs)
   }

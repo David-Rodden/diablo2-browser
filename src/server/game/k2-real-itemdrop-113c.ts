@@ -210,6 +210,18 @@ import {
   EVENT_RemoveUnitEvents113c,
   EVENT_SetEventFull113c,
 } from './timer-wheel.ts'
+import {
+  applyRoomControlDropRateNoDrop113c,
+  countGroundItemsInGame113c,
+  getRoomControlKernelState113c,
+  getRoomControlKernelStateForUnits113c,
+  matchesRoomControlTargetPlayer113c,
+  pickBoostedRuneTcNodeIndex113c,
+  remapItemIdForForcedSet113c,
+  remapItemIdForForcedUniqueIgnoreTc113c,
+  resolveDropPoolOverrideItemId113c,
+  spawnPotionFloodOnMonsterDeath113c,
+} from './room-controls-hooks-113c.ts'
 import { hitD2GameVa113c } from '../va-trace-113c.ts'
 
 /**
@@ -432,6 +444,27 @@ export function ITEMS_GetDropItemLevel_6FC2E5D0_113c(
   }
   if (ilvl < 1) {
     ilvl = 1
+  }
+  const rc =
+    game !== 0
+      ? getRoomControlKernelState113c(m, game)
+      : unit !== 0
+        ? getRoomControlKernelStateForUnits113c(m, unit, 0)
+        : undefined
+  if (rc !== undefined && (rc.allAreas85 || rc.alvlBonus > 0) && unit !== 0) {
+    const uType = m.u32(unit) >>> 0
+    const unitId = m.u32((unit + 0x0c) >>> 0) >>> 0
+    const shouldBoost =
+      (uType !== 0 && uType !== 1) ||
+      (uType === 1 && !rc.monAlvlBoostedUnitIds.has(unitId))
+    if (shouldBoost) {
+      if (rc.allAreas85 && ilvl < 85) {
+        ilvl = 85
+      }
+      if (rc.alvlBonus > 0) {
+        ilvl = Math.min(99, (ilvl + rc.alvlBonus) | 0)
+      }
+    }
   }
   return ilvl
 }
@@ -804,6 +837,20 @@ export function ITEMS_ApplyGoldFindBonus_6FC2F260_113c(
       scaled = 0
     }
   }
+  const rc = getRoomControlKernelStateForUnits113c(m, item, killer)
+  if (
+    rc !== undefined &&
+    rc.gfMult > 1 &&
+    scaled > 0 &&
+    matchesRoomControlTargetPlayer113c(m, killer, rc.gfTarget)
+  ) {
+    let boosted = Math.min(0x7fffffff, Math.max(1, Math.round(scaled * rc.gfMult))) | 0
+    if (m.u32(item) === 0) {
+      const limit = STATLIST_GetUnitGoldBankLimit113c(m, item) | 0
+      if (boosted > limit) boosted = limit
+    }
+    scaled = boosted
+  }
   STATLIST_SetUnitStat113c(m, item, 0x0e, scaled, 0)
 }
 
@@ -905,6 +952,10 @@ export function ITEMS_RollItemQuality_6FC2FC40_113c(
   if (m.u8((pItemsTxt + 0x129) >>> 0) !== 0) return 7
   if (m.u8((pItemTypesTxt + 0x14) >>> 0) !== 0 && m.u8((pItemsTxt + 0x12a) >>> 0) !== 0) {
     return 7
+  }
+  const rc = game !== 0 ? getRoomControlKernelState113c(m, game) : undefined
+  if (rc !== undefined && rc.forceDropQuality !== 0) {
+    return rc.forceDropQuality
   }
 
   const diff = game !== 0 ? m.u8((game + 0x6d) >>> 0) : 0
@@ -2186,6 +2237,7 @@ export function ITEMS_ChooseTreasureClassAndDrop_6FC32380_113c(
   const rootTc = pTcRecord >>> 0
   if (game === 0 || dropper === 0 || rootTc === 0) return 0
 
+  const rc = getRoomControlKernelState113c(m, game)
   const bExp = m.u32((game + 0x70) >>> 0) !== 0 ? 1 : 0
   const maxDrops = ppOutItems === 0 && (nMaxDrops | 0) <= 0 ? 6 : nMaxDrops | 0
   if (pnItemsDropped !== 0) {
@@ -2238,10 +2290,13 @@ export function ITEMS_ChooseTreasureClassAndDrop_6FC32380_113c(
 
         if (nPicks >= 0) {
           const rawNoDrop = m.u32((curTc + 0x14) >>> 0) | 0
-          const effNoDrop =
+          let effNoDrop =
             rawNoDrop !== 0
               ? computeEffectiveTcNoDrop_6FC324B5_113c(m, game, dropper, killer, rawNoDrop, curProb)
               : 0
+          if (rc !== undefined && effNoDrop > 0 && rc.dropRateMode !== '1x') {
+            effNoDrop = applyRoomControlDropRateNoDrop113c(effNoDrop, rc.dropRateMode)
+          }
           const rollRange = bSkipNoDrop !== 0 ? curProb : (curProb + effNoDrop) | 0
           roll = rollLimitedRandomNumber_6FC21180_113c(m, (dropper + 0x20) >>> 0, rollRange)
           if (bSkipNoDrop === 0) {
@@ -2263,7 +2318,27 @@ export function ITEMS_ChooseTreasureClassAndDrop_6FC32380_113c(
         const pNodes = m.u32((curTc + 0x28) >>> 0) >>> 0
         let nodeIdx = 0
 
-        if (bExp !== 0) {
+        let runeBoostNodeIdx = -1
+        if (
+          rc !== undefined &&
+          rc.runeWeightMult > 1 &&
+          bExp !== 0 &&
+          nPicks >= 0 &&
+          nItemNums > 1
+        ) {
+          runeBoostNodeIdx = pickBoostedRuneTcNodeIndex113c(
+            m,
+            pNodes,
+            nItemNums,
+            curProb,
+            rc.runeWeightMult,
+            (dropper + 0x20) >>> 0,
+          )
+        }
+
+        if (runeBoostNodeIdx >= 0) {
+          nodeIdx = runeBoostNodeIdx
+        } else if (bExp !== 0) {
           let lo = 0
           let hi = nItemNums
           let exact = false
@@ -2347,6 +2422,44 @@ export function ITEMS_ChooseTreasureClassAndDrop_6FC32380_113c(
         let wItemId = m.u16((pNode + 0x08) >>> 0)
         if (wItemId === 0xffff) continue
 
+        const origLeafItemId = wItemId
+        let poolOverridden = false
+        let remappedForQuality = false
+        if (rc !== undefined) {
+          if (rc.dropPoolOverride !== null) {
+            const pOrigItemsTxt = DATATBLS_GetItemsTxtRecordMemPort113c(m, wItemId) >>> 0
+            const isQuestItem = pOrigItemsTxt !== 0 && m.u8((pOrigItemsTxt + 0x12a) >>> 0) !== 0
+            if (!isQuestItem) {
+              const replacementId = resolveDropPoolOverrideItemId113c(
+                m,
+                rc.dropPoolOverride,
+                (dropper + 0x20) >>> 0,
+              )
+              if (replacementId >= 0) {
+                wItemId = replacementId & 0xffff
+                poolOverridden = true
+              }
+            }
+          } else if (rc.forceDropQuality === 7 && rc.uniqueIgnoreTc) {
+            wItemId = remapItemIdForForcedUniqueIgnoreTc113c(
+              m,
+              bExp !== 0,
+              wItemId,
+              (dropper + 0x20) >>> 0,
+            )
+            remappedForQuality = wItemId !== origLeafItemId
+          } else if (rc.forceDropQuality === 5) {
+            wItemId = remapItemIdForForcedSet113c(
+              m,
+              bExp !== 0,
+              wItemId,
+              nDropIlvl,
+              (dropper + 0x20) >>> 0,
+            )
+            remappedForQuality = wItemId !== origLeafItemId
+          }
+        }
+
         if (bExp === 0) {
           const pItemsTxt = DATATBLS_GetItemsTxtRecordMemPort113c(m, wItemId) >>> 0
           if (pItemsTxt === 0 || m.u16((pItemsTxt + 0xf6) >>> 0) >= 100) continue
@@ -2360,7 +2473,32 @@ export function ITEMS_ChooseTreasureClassAndDrop_6FC32380_113c(
 
         let uniqueSetIdx = 0
         let quality = 0
-        if ((nodeFlags & 0x01) !== 0) {
+        if (poolOverridden && rc !== undefined) {
+          uniqueSetIdx = 0
+          if (rc.dropPoolOverride === 'charms_jewels') {
+            if (nForcedQuality !== 0) {
+              quality = nForcedQuality | 0
+            } else {
+              for (let k = 0; k < 6; k++) {
+                m.setU16((pFactorsArg + k * 2) >>> 0, m.u16((curOff + 8 + k * 2) >>> 0))
+              }
+              quality = ITEMS_RollItemQuality_6FC2FC40_113c(
+                m,
+                game,
+                dropper,
+                killer,
+                wItemId,
+                nDropIlvl,
+                pFactorsArg,
+              )
+            }
+          } else {
+            quality = 2
+          }
+        } else if (remappedForQuality && rc !== undefined && rc.forceDropQuality !== 0) {
+          uniqueSetIdx = 0
+          quality = rc.forceDropQuality
+        } else if ((nodeFlags & 0x01) !== 0) {
           uniqueSetIdx = (m.u16((pNode + 0x0a) >>> 0) + 1) & 0xffff
           quality = 7
         } else if ((nodeFlags & 0x02) !== 0) {
@@ -2614,6 +2752,33 @@ export function MONSTER_DropTreasureOnDeath_6FC95680_113c(
     }
   }
 
+  const rc = getRoomControlKernelState113c(m, game)
+  if (rc !== undefined && rc.lootPinataMult > 1) {
+    const mult = rc.lootPinataMult | 0
+    const currentGround = countGroundItemsInGame113c(m, game)
+    const remainingBudget = Math.max(0, Math.min(Math.min(24, 6 * mult), 256 - currentGround))
+    let totalDropped = 0
+    for (let i = 0; i < mult && totalDropped < remainingBudget; i++) {
+      const batchMax = (remainingBudget - totalDropped) | 0
+      const dropped =
+        ITEMS_DropMonsterTreasure_6FC32D60_113c(
+          m,
+          game,
+          mon,
+          pKiller >>> 0,
+          wTcId,
+          0,
+          dropIlvl,
+          bNoUpgrade,
+          0,
+          0,
+          batchMax,
+        ) | 0
+      totalDropped = (totalDropped + dropped) | 0
+    }
+    return totalDropped
+  }
+
   return ITEMS_DropMonsterTreasure_6FC32D60_113c(
     m,
     game,
@@ -2662,7 +2827,13 @@ export function MONSTER_DropDeathItems_6FC95900_113c(
   if (MONSTATS_GetRecordPtr113c(m, m.u32((mon + 0x04) >>> 0) | 0) === 0) {
     return 0
   }
-  return MONSTER_DropTreasureOnDeath_6FC95680_113c(m, game, mon, pKiller >>> 0, 0)
+  const dropped = MONSTER_DropTreasureOnDeath_6FC95680_113c(m, game, mon, pKiller >>> 0, 0)
+  const rc = getRoomControlKernelState113c(m, game)
+  if (rc !== undefined && rc.potionFlood) {
+    const extra = spawnPotionFloodOnMonsterDeath113c(m, game, mon)
+    return (dropped + extra) | 0
+  }
+  return dropped
 }
 
 /**

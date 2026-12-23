@@ -11,6 +11,9 @@ import { MONSTATS_113C_ROWS } from '../../common/units/monstats-113c-data.ts'
 /** Canonical Diablo II v1.13c Hell Bovine (`hellbovine`, code `EC`, baseW `hth`). */
 export const HELL_BOVINE_CLASS_ID_113C = 391
 
+/** Canonical Diablo II v1.13c Act IV Boss Diablo (`diablo`, code `DI`). */
+export const DIABLO_CLASS_ID_113C = 243
+
 /**
  * Quest-critical bosses whose `MonStats.txt` `boss` flag is `0` in 1.13c, so they must be
  * explicitly protected from class transformation (`fun_all_cows` / future polymorph).
@@ -66,21 +69,38 @@ export function isHostileKillableClass113c(classId: number): boolean {
 }
 
 /**
- * Returns `true` iff `classId` is eligible to be transformed into a Hell Bovine (`391`)
- * by `fun_all_cows` (both existing live monsters and newly spawned monsters).
+ * Returns `true` iff `classId` is eligible to be transformed into `targetClassId` by
+ * swarm-morph controls (`fun_all_cows`, `fun_polymorph`, `fun_all_diablos`), covering
+ * both existing live monsters and newly spawned monsters.
  *
  * Excludes everything excluded by `isHostileKillableClass113c`, plus:
- * - Already a Hell Bovine (`391`)
+ * - Already the requested `targetClassId`
  * - Act bosses (`row.boss`) and Prime Evils (`row.primeevil`)
  * - Non-boss quest bosses (`smith`, `hephasto`, `ancientbarb1..3`)
  * - Stationary traps, catapults, nests, tentacles, spawners, and ambient critters
  */
-export function isCowConvertibleClass113c(classId: number): boolean {
-  if (classId === HELL_BOVINE_CLASS_ID_113C) return false
+export function isPolymorphConvertibleClass113c(classId: number, targetClassId: number): boolean {
+  if (classId === targetClassId) return false
   if (!isHostileKillableClass113c(classId)) return false
   const row = MONSTATS_113C_ROWS[classId]!
   if (row.boss || row.primeevil) return false
   if (NON_CONVERTIBLE_QUEST_BOSS_CLASS_IDS_113C.has(classId)) return false
   if (STATIONARY_OR_TRAP_MONSTER_AIS_113C.has(row.ai)) return false
   return true
+}
+
+/**
+ * Returns `true` iff `classId` is eligible to be transformed into a Hell Bovine (`391`)
+ * by `fun_all_cows` (both existing live monsters and newly spawned monsters).
+ */
+export function isCowConvertibleClass113c(classId: number): boolean {
+  return isPolymorphConvertibleClass113c(classId, HELL_BOVINE_CLASS_ID_113C)
+}
+
+/**
+ * Returns `true` iff `classId` is eligible to be transformed into Diablo (`243`)
+ * by `fun_all_diablos` (both existing live monsters and newly spawned monsters).
+ */
+export function isDiabloConvertibleClass113c(classId: number): boolean {
+  return isPolymorphConvertibleClass113c(classId, DIABLO_CLASS_ID_113C)
 }

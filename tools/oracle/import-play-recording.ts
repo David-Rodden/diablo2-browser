@@ -56,13 +56,19 @@ import {
   type FullSnapshotDivergenceKind113c,
 } from './lib/kernel-frame-sampler.ts'
 import {
+  iterNdjsonLines,
+  readGzipBufferSync,
+  type NdjsonLineSource,
+} from './lib/ndjson-gzip-lines.ts'
+import {
   expandOracle0x3eZeroTailPackets113c,
   normalizeS2cPacket113c,
 } from './lib/s2c-normalizer.ts'
-import {
-  parseTrace,
-  type TraceDmgEvent,
-  type TraceDotEvent,
+import type {
+  TraceDmgEvent,
+  TraceDotEvent,
+  TraceFrame,
+  TraceHeader,
 } from './lib/trace-diff.ts'
 import {
   PLAY_RECORDING_MANIFEST_FILENAME,
@@ -527,13 +533,14 @@ export interface OracleLockstepReport {
  * The report states facts; `strictLockstepViolations` turns it into the acceptance verdict.
  */
 export function compareOracleWithRecording(
-  oracleNdjson: string,
+  oracleNdjson: NdjsonLineSource,
   d2capText: string,
   lastFrame: number,
   options: CompareOracleWithRecordingOptions = {},
 ): OracleLockstepReport {
-  const lines = oracleNdjson.split('\n')
-  const headerLine = lines[0]?.trim() ?? ''
+  const lineIter = iterNdjsonLines(oracleNdjson)
+  const firstLine = lineIter.next()
+  const headerLine = firstLine.done ? '' : firstLine.value.trim()
   const parsedHeader =
     headerLine.length > 0 ? (JSON.parse(headerLine) as { s2cOutOfFrame?: unknown }) : {}
   const s2cOutOfFrame = parsedHeader.s2cOutOfFrame === true
@@ -558,8 +565,8 @@ export function compareOracleWithRecording(
     }
   >()
   const queue0Inputs: OracleQueue0Input[] = []
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i]!.trim()
+  for (const rawLine of lineIter) {
+    const line = rawLine.trim()
     if (line.length === 0) continue
     const row = JSON.parse(line) as {
       frame: number
@@ -907,12 +914,13 @@ export interface UnitStateProbe113c {
 
 /** `frame -> { t0, t1 }` rows (`id,class,mode,x,y,seedLo,seedHi`) of a `d2oracle` trace. */
 export function parseOracleUnitRows(
-  oracleNdjson: string,
+  oracleNdjson: NdjsonLineSource,
 ): Map<number, { readonly t0: string[]; readonly t1: string[] }> {
   const out = new Map<number, { t0: string[]; t1: string[] }>()
-  const lines = oracleNdjson.split('\n')
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i]!.trim()
+  const lineIter = iterNdjsonLines(oracleNdjson)
+  lineIter.next() // skip header line
+  for (const rawLine of lineIter) {
+    const line = rawLine.trim()
     if (line.length === 0) continue
     const row = JSON.parse(line) as { frame: number; t0?: number[][]; t1?: number[][] }
     const key = (rows: number[][] | undefined): string[] =>
@@ -983,8 +991,74 @@ export function collectKernelUnitRows(
  * into `replayPlayRecording113c` so the per-frame `dot`/`dmg` observer hooks are armed before F3
  * and unconditionally uninstalled in `finally`.
  */
-export function createUnitStateProbe(oracleText: string): UnitStateProbe113c {
-  const trace = parseTrace(oracleText)
+export function createUnitStateProbe(oracleSource: NdjsonLineSource): UnitStateProbe113c {
+  const lineIter = iterNdjsonLines(oracleSource)
+  const bufferedFrames = new Map<number, TraceFrame>()
+  let header: TraceHeader | null = null
+  let iterExhausted = false
+
+  // Eagerly parse and validate the `d2oracle/1` header line (preserving `parseTrace` error semantics).
+  while (header === null) {
+    const next = lineIter.next()
+    if (next.done) {
+      iterExhausted = true
+      break
+    }
+    const line = next.value.trim()
+    if (line.length === 0) continue
+    let obj: Record<string, unknown>
+    try {
+      obj = JSON.parse(line) as Record<string, unknown>
+    } catch {
+      continue
+    }
+    if (typeof obj.schema === 'string') {
+      header = obj as unknown as TraceHeader
+      break
+    }
+    if (typeof obj.frame === 'number' && obj.frame >= PLAY_RECORDING_FIRST_LOCKSTEP_FRAME) {
+      bufferedFrames.set(obj.frame, obj as unknown as TraceFrame)
+    }
+  }
+  if (header === null) {
+    throw new Error('trace has no d2oracle header line')
+  }
+  if (header.schema !== 'd2oracle/1') {
+    throw new Error(`unsupported trace schema ${header.schema}`)
+  }
+  const traceHeader: TraceHeader = header
+
+  const readTraceFrame = (targetFrame: number): TraceFrame | undefined => {
+    const hit = bufferedFrames.get(targetFrame)
+    if (hit !== undefined) {
+      bufferedFrames.delete(targetFrame)
+      return hit
+    }
+    while (!iterExhausted) {
+      const next = lineIter.next()
+      if (next.done) {
+        iterExhausted = true
+        break
+      }
+      const line = next.value.trim()
+      if (line.length === 0) continue
+      let obj: Record<string, unknown>
+      try {
+        obj = JSON.parse(line) as Record<string, unknown>
+      } catch {
+        continue
+      }
+      if (typeof obj.frame !== 'number') continue
+      if (obj.frame === targetFrame) {
+        return obj as unknown as TraceFrame
+      }
+      if (obj.frame >= PLAY_RECORDING_FIRST_LOCKSTEP_FRAME) {
+        bufferedFrames.set(obj.frame, obj as unknown as TraceFrame)
+      }
+    }
+    return undefined
+  }
+
   let first: OracleUnitStateDivergence | null = null
   let armed = false
   let frameDot: TraceDotEvent[] = []
@@ -996,6 +1070,11 @@ export function createUnitStateProbe(oracleText: string): UnitStateProbe113c {
     registerFrameDmgObserver113c(null)
     frameDot = []
     frameDmg = []
+    bufferedFrames.clear()
+    if (!iterExhausted) {
+      iterExhausted = true
+      lineIter.return?.()
+    }
   }
 
   return {
@@ -1028,16 +1107,16 @@ export function createUnitStateProbe(oracleText: string): UnitStateProbe113c {
           `createUnitStateProbe: onBeforeReplay was not invoked before lockstep frame F${frame}`,
         )
       }
-      const expected = trace.frames.get(frame)
+      const expected = readTraceFrame(frame)
       if (expected === undefined) {
         throw new Error(`Real DLL trace has no frame ${frame}`)
       }
-      const actual = sampleFrameFromMemory113c(adapter.bridge.m, adapter.bridge.pGame, trace.header, {
+      const actual = sampleFrameFromMemory113c(adapter.bridge.m, adapter.bridge.pGame, traceHeader, {
         includeStates: true,
         dot,
         dmg,
       })
-      const diff = diffFullFrameSnapshot113c(expected, actual, trace.header)
+      const diff = diffFullFrameSnapshot113c(expected, actual, traceHeader)
       if (diff !== null) {
         first = diff
       }
@@ -1141,7 +1220,7 @@ export async function importPlayRecording(
   )
 
   let oracleTracePath: string | null = null
-  let oracleText: string | null = null
+  let oracleSource: Buffer | null = null
 
   if (options.oracle === true) {
     const rawTrace = join(outDir, `${name}.dll-trace.ndjson`)
@@ -1161,7 +1240,7 @@ export async function importPlayRecording(
     // Only the gzipped trace is kept, whether or not the lockstep gate below passes.
     rmSync(rawTrace)
     rmSync(`${rawTrace}.d`, { recursive: true, force: true })
-    oracleText = rawTraceBytes.toString('utf8')
+    oracleSource = rawTraceBytes
   } else if (targetManifestDir !== null) {
     const manifestTraceCandidate = join(targetManifestDir, `${name}.dll-trace.ndjson.gz`)
     const outTraceCandidate = join(outDir, `${name}.dll-trace.ndjson.gz`)
@@ -1176,7 +1255,7 @@ export async function importPlayRecording(
       )
     }
     oracleTracePath = existingTrace
-    oracleText = gunzipSync(readFileSync(existingTrace)).toString('utf8')
+    oracleSource = readGzipBufferSync(existingTrace)
   }
 
   let stateDiv: OracleUnitStateDivergence | null = null
@@ -1191,7 +1270,7 @@ export async function importPlayRecording(
     if (mapService.getDrlgBundleData() === null) {
       throw new Error(`Packed tiles at ${tilesDir} carry no DRLG bundle`)
     }
-    const probe = oracleText !== null ? createUnitStateProbe(oracleText) : null
+    const probe = oracleSource !== null ? createUnitStateProbe(oracleSource) : null
     const replayOpts = {
       resolveAreaBootstrap: createAreaBootstrapResolver(createMapServiceAreaLevelSource(mapService)),
       ...(probe !== null
@@ -1219,7 +1298,7 @@ export async function importPlayRecording(
   let manifestPath: string | null = null
   let manifestEntry: PlayRecordingManifestEntry | null = null
 
-  if (oracleText !== null) {
+  if (oracleSource !== null) {
     const joinFrame = bundle.scenario.handshakeInputs[0]?.frame
     if (joinFrame !== PLAY_RECORDING_JOIN_KERNEL_FRAME) {
       throw new Error(
@@ -1227,10 +1306,10 @@ export async function importPlayRecording(
       )
     }
     const cmp = multiClient
-      ? compareMultiClientOracleWithRecording(oracleText, bundle, bundle.scenario, {
+      ? compareMultiClientOracleWithRecording(oracleSource, bundle, bundle.scenario, {
           expectedQueue0: oracleQueue0InputsForMultiClient(bundle.scenario),
         })
-      : compareOracleWithRecording(oracleText, bundle.d2cap, bundle.scenario.frames, {
+      : compareOracleWithRecording(oracleSource, bundle.d2cap, bundle.scenario.frames, {
           expectedQueue0: oracleQueue0InputsFromScenario(bundle.scenario),
         })
     console.log(

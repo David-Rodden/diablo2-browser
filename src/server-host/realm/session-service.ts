@@ -138,6 +138,7 @@ export class SessionService {
   private readonly tokenLockTails = new Map<string, Promise<void>>()
   private readonly accountRevokeEpoch = new Map<string, number>()
   private readonly activeTokensByAccount = new Map<string, Set<string>>()
+  private readonly revokingTokenCounts = new Map<string, number>()
 
   constructor(options: SessionServiceOptions) {
     this.store = options.store ?? new InMemorySessionStore()
@@ -193,6 +194,10 @@ export class SessionService {
     if (set.size === 0) this.activeTokensByAccount.delete(key)
   }
 
+  private isTokenRevoking(token: string): boolean {
+    return (this.revokingTokenCounts.get(token) ?? 0) > 0
+  }
+
   /** Creates a new 256-bit base64url opaque bearer session token for `accountName`. */
   async createSession(accountName: string): Promise<RealmSessionRecord> {
     const now = this.clock.nowMs()
@@ -223,6 +228,10 @@ export class SessionService {
     return this.runTokenSerialized(token, async () => {
       const existing = await this.store.get(token)
       if (existing === null) return null
+      if (this.isTokenRevoking(token)) {
+        this.untrackAccountToken(existing.accountName, token)
+        return null
+      }
       const acctKey = canonicalRealmKey(existing.accountName)
       const epochBefore = this.accountRevokeEpoch.get(acctKey) ?? 0
       this.trackAccountToken(existing.accountName, token)
@@ -234,6 +243,11 @@ export class SessionService {
       }
       if (this.slidingExpiration) {
         if ((this.accountRevokeEpoch.get(acctKey) ?? 0) !== epochBefore) {
+          this.untrackAccountToken(existing.accountName, token)
+          return null
+        }
+        if (this.isTokenRevoking(token)) {
+          this.untrackAccountToken(existing.accountName, token)
           return null
         }
         const refreshed: RealmSessionRecord = {
@@ -245,6 +259,12 @@ export class SessionService {
         // If revokeAllForAccount fired while set() was awaiting, ensure we don't resurrect it.
         if ((this.accountRevokeEpoch.get(acctKey) ?? 0) !== epochBefore) {
           await this.store.delete(token)
+          this.untrackAccountToken(existing.accountName, token)
+          return null
+        }
+        // If revokeOtherSessionsForAccount fired while set() was awaiting, leave the queued
+        // store.delete(token) to perform authoritative deletion and count revokedSessions.
+        if (this.isTokenRevoking(token)) {
           this.untrackAccountToken(existing.accountName, token)
           return null
         }
@@ -264,6 +284,10 @@ export class SessionService {
       if (existing === null) {
         throw new RealmDomainError('UNAUTHENTICATED', 'Invalid session token', 401)
       }
+      if (this.isTokenRevoking(token)) {
+        this.untrackAccountToken(existing.accountName, token)
+        throw new RealmDomainError('UNAUTHENTICATED', 'Session has been revoked', 401)
+      }
       const acctKey = canonicalRealmKey(existing.accountName)
       const epochBefore = this.accountRevokeEpoch.get(acctKey) ?? 0
       this.trackAccountToken(existing.accountName, token)
@@ -274,6 +298,15 @@ export class SessionService {
         throw new RealmDomainError('SESSION_EXPIRED', 'Session has expired', 401)
       }
       if (this.slidingExpiration) {
+        if ((this.accountRevokeEpoch.get(acctKey) ?? 0) !== epochBefore) {
+          await this.store.delete(token)
+          this.untrackAccountToken(existing.accountName, token)
+          throw new RealmDomainError('UNAUTHENTICATED', 'Session has been revoked', 401)
+        }
+        if (this.isTokenRevoking(token)) {
+          this.untrackAccountToken(existing.accountName, token)
+          throw new RealmDomainError('UNAUTHENTICATED', 'Session has been revoked', 401)
+        }
         const refreshed: RealmSessionRecord = {
           ...existing,
           lastSeenAt: now,
@@ -282,6 +315,10 @@ export class SessionService {
         await this.store.set(refreshed)
         if ((this.accountRevokeEpoch.get(acctKey) ?? 0) !== epochBefore) {
           await this.store.delete(token)
+          this.untrackAccountToken(existing.accountName, token)
+          throw new RealmDomainError('UNAUTHENTICATED', 'Session has been revoked', 401)
+        }
+        if (this.isTokenRevoking(token)) {
           this.untrackAccountToken(existing.accountName, token)
           throw new RealmDomainError('UNAUTHENTICATED', 'Session has been revoked', 401)
         }
@@ -301,6 +338,10 @@ export class SessionService {
       if (existing === null) {
         throw new RealmDomainError('UNAUTHENTICATED', 'Invalid session token', 401)
       }
+      if (this.isTokenRevoking(token)) {
+        this.untrackAccountToken(existing.accountName, token)
+        throw new RealmDomainError('UNAUTHENTICATED', 'Session has been revoked', 401)
+      }
       const acctKey = canonicalRealmKey(existing.accountName)
       const epochBefore = this.accountRevokeEpoch.get(acctKey) ?? 0
       this.trackAccountToken(existing.accountName, token)
@@ -309,6 +350,15 @@ export class SessionService {
         await this.store.delete(token)
         this.untrackAccountToken(existing.accountName, token)
         throw new RealmDomainError('SESSION_EXPIRED', 'Session has expired', 401)
+      }
+      if ((this.accountRevokeEpoch.get(acctKey) ?? 0) !== epochBefore) {
+        await this.store.delete(token)
+        this.untrackAccountToken(existing.accountName, token)
+        throw new RealmDomainError('UNAUTHENTICATED', 'Session has been revoked', 401)
+      }
+      if (this.isTokenRevoking(token)) {
+        this.untrackAccountToken(existing.accountName, token)
+        throw new RealmDomainError('UNAUTHENTICATED', 'Session has been revoked', 401)
       }
       const updated: RealmSessionRecord = {
         ...existing,
@@ -319,6 +369,10 @@ export class SessionService {
       await this.store.set(updated)
       if ((this.accountRevokeEpoch.get(acctKey) ?? 0) !== epochBefore) {
         await this.store.delete(token)
+        this.untrackAccountToken(existing.accountName, token)
+        throw new RealmDomainError('UNAUTHENTICATED', 'Session has been revoked', 401)
+      }
+      if (this.isTokenRevoking(token)) {
         this.untrackAccountToken(existing.accountName, token)
         throw new RealmDomainError('UNAUTHENTICATED', 'Session has been revoked', 401)
       }
@@ -364,6 +418,67 @@ export class SessionService {
     revokedSessions += await this.store.deleteAllForAccount(accountName)
     this.activeTokensByAccount.delete(key)
     return { revokedSessions, revokedJoinTokens }
+  }
+
+  /**
+   * Revokes all active bearer sessions for `accountName` EXCEPT `keepToken`.
+   * Preserves `keepToken` and pending game join tokens (`revokedJoinTokens: 0`).
+   */
+  async revokeOtherSessionsForAccount(
+    accountName: string,
+    keepToken: string,
+  ): Promise<RevokeAccountResult> {
+    if (typeof keepToken !== 'string' || keepToken.length === 0) {
+      return this.revokeAllForAccount(accountName)
+    }
+    const key = canonicalRealmKey(accountName)
+    const known = new Set<string>(this.activeTokensByAccount.get(key) ?? [])
+    for (const rec of await this.store.listByAccount(accountName)) {
+      known.add(rec.token)
+    }
+    for (const token of this.activeTokensByAccount.get(key) ?? []) {
+      known.add(token)
+    }
+    const targets = Array.from(known).filter((token) => token !== keepToken)
+    if (targets.length === 0) {
+      return { revokedSessions: 0, revokedJoinTokens: 0 }
+    }
+
+    for (const token of targets) {
+      this.revokingTokenCounts.set(token, (this.revokingTokenCounts.get(token) ?? 0) + 1)
+    }
+
+    let revokedSessions = 0
+    let hasError = false
+    let firstError: unknown = null
+    try {
+      for (const token of targets) {
+        try {
+          const deleted = await this.runTokenSerialized(token, () => this.store.delete(token))
+          this.untrackAccountToken(accountName, token)
+          if (deleted) revokedSessions++
+        } catch (err) {
+          if (!hasError) {
+            hasError = true
+            firstError = err
+          }
+        }
+      }
+    } finally {
+      for (const token of targets) {
+        const next = (this.revokingTokenCounts.get(token) ?? 1) - 1
+        if (next <= 0) {
+          this.revokingTokenCounts.delete(token)
+        } else {
+          this.revokingTokenCounts.set(token, next)
+        }
+      }
+    }
+    if (hasError) {
+      throw firstError
+    }
+
+    return { revokedSessions, revokedJoinTokens: 0 }
   }
 
   /** Issues a single-use game join token bound to `(gameId, charName, accountName)`. */
@@ -462,6 +577,10 @@ export class SessionService {
         const existing = await this.store.get(token)
         if (existing === null) {
           this.untrackAccountToken(accountName, token)
+          return null
+        }
+        if (this.isTokenRevoking(token)) {
+          this.untrackAccountToken(existing.accountName, token)
           return null
         }
         if (!Number.isFinite(existing.expiresAt) || now >= existing.expiresAt) {

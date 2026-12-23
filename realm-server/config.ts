@@ -13,7 +13,10 @@ import {
   D2GS_KERNEL_FRAME_MS_113C,
   DEFAULT_JOIN_TOKEN_TTL_MS,
   DEFAULT_MAX_CHARS_PER_ACCOUNT,
+  DEFAULT_MAX_FRIENDS,
   DEFAULT_MAX_GAMES,
+  DEFAULT_MAX_MOTD_LENGTH,
+  DEFAULT_MAX_SQUELCHED,
   DEFAULT_SESSION_TTL_MS,
   type RealmFileTime113c,
   type RealmScryptParams,
@@ -28,6 +31,38 @@ import type { RealmLogEntry, RealmLogLevel } from './logger.ts'
 import { DEFAULT_MAX_BACKUPS_PER_CHAR } from './storage/file-storage.ts'
 
 export type RealmWorkerMode = 'thread' | 'inline'
+
+export type RealmWorldEventScope = 'mode_ladder' | 'mode' | 'global'
+
+export type RealmWorldEventBucketKey =
+  | 'sc_exp_ladder'
+  | 'sc_exp_nonladder'
+  | 'hc_exp_ladder'
+  | 'hc_exp_nonladder'
+  | 'sc_exp'
+  | 'hc_exp'
+  | 'global'
+
+export interface RealmWorldEventsConfigInput {
+  /** Cross-room SoJ aggregation scope. Default `'mode_ladder'`. */
+  readonly scope?: RealmWorldEventScope | undefined
+  /** Minimum SoJ count delta between DClone walks (`1..1_000_000`). Default `75`. */
+  readonly sojThresholdMin?: number | undefined
+  /** Maximum SoJ count delta between DClone walks (`sojThresholdMin..1_000_000`). Default `120`. */
+  readonly sojThresholdMax?: number | undefined
+  /** Emit a gold `S2C 0x26` system notice alongside authentic `S2C 0x5A` (`0x11`/`0x12`). Default `true`. */
+  readonly emitS2c0x26Notice?: boolean | undefined
+  /** Allow re-arming DClone in a Hell room where DClone already walked/spawned. Default `false` (1.13c one-shot). */
+  readonly allowMultipleWalksPerGame?: boolean | undefined
+}
+
+export interface RealmWorldEventsConfig {
+  readonly scope: RealmWorldEventScope
+  readonly sojThresholdMin: number
+  readonly sojThresholdMax: number
+  readonly emitS2c0x26Notice: boolean
+  readonly allowMultipleWalksPerGame: boolean
+}
 
 export interface RealmTlsPathConfig {
   readonly certPath: string
@@ -52,13 +87,19 @@ export interface RealmRateBucketConfig {
 export interface RealmRateLimitConfigInput {
   readonly register?: Partial<RealmRateBucketConfig> | undefined
   readonly login?: Partial<RealmRateBucketConfig> | undefined
+  readonly changePassword?: Partial<RealmRateBucketConfig> | undefined
   readonly api?: Partial<RealmRateBucketConfig> | undefined
+  readonly chatStats?: Partial<RealmRateBucketConfig> | undefined
+  readonly chatSocial?: Partial<RealmRateBucketConfig> | undefined
 }
 
 export interface RealmRateLimitConfig {
   readonly register: RealmRateBucketConfig
   readonly login: RealmRateBucketConfig
+  readonly changePassword: RealmRateBucketConfig
   readonly api: RealmRateBucketConfig
+  readonly chatStats: RealmRateBucketConfig
+  readonly chatSocial: RealmRateBucketConfig
 }
 
 export interface RealmLimitsConfigInput {
@@ -68,6 +109,9 @@ export interface RealmLimitsConfigInput {
   readonly maxWsOutboundBufferBytes?: number | undefined
   readonly maxConnectionsPerIp?: number | undefined
   readonly maxGlobalConnections?: number | undefined
+  readonly sessionResumeGraceMs?: number | undefined
+  readonly maxResumeBufferFrames?: number | undefined
+  readonly maxResumeBufferBytes?: number | undefined
   readonly rateLimit?: RealmRateLimitConfigInput | undefined
 }
 
@@ -78,6 +122,9 @@ export interface RealmLimitsConfig {
   readonly maxWsOutboundBufferBytes: number
   readonly maxConnectionsPerIp: number
   readonly maxGlobalConnections: number
+  readonly sessionResumeGraceMs: number
+  readonly maxResumeBufferFrames: number
+  readonly maxResumeBufferBytes: number
   readonly rateLimit: RealmRateLimitConfig
 }
 
@@ -96,6 +143,8 @@ export interface RealmServerConfigInput {
   readonly allowSyntheticWorldForTests?: boolean | undefined
   readonly realmInfo?: Partial<RealmInfo> | undefined
   readonly defaultChatChannel?: string | undefined
+  /** Initial lobby Message of the Day (multi-line, <= 2048 chars; empty disables). Default `''`. */
+  readonly motd?: string | undefined
   /** Exact-match Origin allowlist for `/api/v1/*` CORS and WS upgrade checks. Default `[]`. */
   readonly corsAllowedOrigins?: readonly string[] | undefined
   /** Trust `X-Forwarded-For` header for client IP extraction (uses rightmost trusted hop). Default `false`. */
@@ -107,6 +156,10 @@ export interface RealmServerConfigInput {
   readonly maxGames?: number | undefined
   readonly maxCharsPerAccount?: number | undefined
   readonly maxBackupsPerChar?: number | undefined
+  /** Maximum friends per account (`1..100`). Default `25`. */
+  readonly maxFriends?: number | undefined
+  /** Maximum squelched/ignored accounts per account (`1..200`). Default `50`. */
+  readonly maxSquelched?: number | undefined
   readonly enforceClassicClassRestriction?: boolean | undefined
   readonly persistSessions?: boolean | undefined
   readonly sessionTtlMs?: number | undefined
@@ -143,6 +196,8 @@ export interface RealmServerConfigInput {
   readonly maintenanceSweepIntervalMs?: number | undefined
   /** Stock 1.13c default: `false` (strictly opt-in Battle.net world events). */
   readonly enableBattleNetEvents?: boolean | undefined
+  /** Cross-room Battle.net world events (SoJ counter & DClone walk) configuration. */
+  readonly worldEvents?: RealmWorldEventsConfigInput | undefined
   /** Stock 1.13c default: `{ lo: 0, hi: 0 }` (slot `+0x54` ladder season start). */
   readonly ladderSeasonStart?: RealmFileTime113c | undefined
   readonly scryptParams?: RealmScryptParams | undefined
@@ -165,6 +220,7 @@ export interface RealmServerConfig {
   readonly allowSyntheticWorldForTests: boolean
   readonly realmInfo: RealmInfo
   readonly defaultChatChannel: string
+  readonly motd: string
   readonly corsAllowedOrigins: readonly string[]
   readonly trustProxy: boolean
   readonly trustedProxyHops: number
@@ -173,6 +229,8 @@ export interface RealmServerConfig {
   readonly maxGames: number
   readonly maxCharsPerAccount: number
   readonly maxBackupsPerChar: number
+  readonly maxFriends: number
+  readonly maxSquelched: number
   readonly enforceClassicClassRestriction: boolean
   readonly persistSessions: boolean
   readonly sessionTtlMs: number
@@ -201,6 +259,7 @@ export interface RealmServerConfig {
   readonly emptyGameTimeoutMs?: number | undefined
   readonly maintenanceSweepIntervalMs: number
   readonly enableBattleNetEvents: boolean
+  readonly worldEvents: RealmWorldEventsConfig
   readonly ladderSeasonStart: RealmFileTime113c
   readonly scryptParams?: RealmScryptParams | undefined
   readonly limits: RealmLimitsConfig
@@ -228,6 +287,20 @@ export const DEFAULT_WORKER_CRASH_RESPAWN_DELAY_MS = 50
 export const DEFAULT_WORKER_CRASH_MAX_RESPAWN_DELAY_MS = 30_000
 export const DEFAULT_MAX_CONSECUTIVE_WORKER_CRASHES = 5
 export const DEFAULT_WORKER_HEALTHY_RESET_MS = 10_000
+export const DEFAULT_SESSION_RESUME_GRACE_MS = 30_000
+export const DEFAULT_MAX_RESUME_BUFFER_FRAMES = 512
+export const DEFAULT_MAX_RESUME_BUFFER_BYTES = 512 * 1024
+export const DEFAULT_WORLD_EVENT_SCOPE: RealmWorldEventScope = 'mode_ladder'
+export const DEFAULT_SOJ_THRESHOLD_MIN = 75
+export const DEFAULT_SOJ_THRESHOLD_MAX = 120
+export const MAX_SOJ_THRESHOLD_DELTA = 1_000_000
+export const DEFAULT_WORLD_EVENTS_CONFIG: RealmWorldEventsConfig = {
+  scope: DEFAULT_WORLD_EVENT_SCOPE,
+  sojThresholdMin: DEFAULT_SOJ_THRESHOLD_MIN,
+  sojThresholdMax: DEFAULT_SOJ_THRESHOLD_MAX,
+  emitS2c0x26Notice: true,
+  allowMultipleWalksPerGame: false,
+}
 
 /** Returns `true` only for loopback bind addresses (`127.0.0.1`, `localhost`, `::1`). */
 export function isLoopbackBindHost(host: string): boolean {
@@ -242,20 +315,85 @@ export const DEFAULT_REALM_LIMITS: RealmLimitsConfig = {
   maxWsOutboundBufferBytes: 1024 * 1024,
   maxConnectionsPerIp: 20,
   maxGlobalConnections: 2_000,
+  sessionResumeGraceMs: DEFAULT_SESSION_RESUME_GRACE_MS,
+  maxResumeBufferFrames: DEFAULT_MAX_RESUME_BUFFER_FRAMES,
+  maxResumeBufferBytes: DEFAULT_MAX_RESUME_BUFFER_BYTES,
   rateLimit: {
     register: { maxRequests: 5, windowMs: 60_000, burst: 5 },
     login: { maxRequests: 15, windowMs: 60_000, burst: 10 },
+    changePassword: { maxRequests: 5, windowMs: 60_000, burst: 5 },
     api: { maxRequests: 120, windowMs: 60_000, burst: 40 },
+    chatStats: { maxRequests: 10, windowMs: 10_000, burst: 5 },
+    chatSocial: { maxRequests: 20, windowMs: 10_000, burst: 10 },
   },
 }
 
 const VALID_LOG_LEVELS = new Set<RealmLogLevel>(['debug', 'info', 'warn', 'error', 'silent'])
+const VALID_WORLD_EVENT_SCOPES = new Set<RealmWorldEventScope>(['mode_ladder', 'mode', 'global'])
+
+function formatSafePrimitive(value: unknown): string {
+  if (
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean' ||
+    typeof value === 'bigint' ||
+    value === null ||
+    value === undefined
+  ) {
+    return String(value)
+  }
+  return Array.isArray(value) ? 'array' : typeof value
+}
 
 function assertIntRange(value: number, label: string, min: number, max: number): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
-    throw new RangeError(`Invalid config.${label}: expected integer in [${min}, ${max}], got ${String(value)}`)
+    throw new RangeError(
+      `Invalid config.${label}: expected integer in [${min}, ${max}], got ${formatSafePrimitive(value)}`,
+    )
   }
   return value
+}
+
+function resolveWorldEventsConfig(
+  input: RealmWorldEventsConfigInput | undefined,
+): RealmWorldEventsConfig {
+  if (input !== undefined && (typeof input !== 'object' || input === null || Array.isArray(input))) {
+    throw new TypeError('Invalid config.worldEvents: expected plain object')
+  }
+  const scope: RealmWorldEventScope = input?.scope ?? DEFAULT_WORLD_EVENT_SCOPE
+  if (typeof scope !== 'string' || !VALID_WORLD_EVENT_SCOPES.has(scope)) {
+    throw new RangeError(
+      `Invalid config.worldEvents.scope: expected "mode_ladder", "mode", or "global", got ${formatSafePrimitive(scope)}`,
+    )
+  }
+  const sojThresholdMin = assertIntRange(
+    input?.sojThresholdMin ?? DEFAULT_SOJ_THRESHOLD_MIN,
+    'worldEvents.sojThresholdMin',
+    1,
+    MAX_SOJ_THRESHOLD_DELTA,
+  )
+  const sojThresholdMax = assertIntRange(
+    input?.sojThresholdMax ?? DEFAULT_SOJ_THRESHOLD_MAX,
+    'worldEvents.sojThresholdMax',
+    sojThresholdMin,
+    MAX_SOJ_THRESHOLD_DELTA,
+  )
+  if (input?.emitS2c0x26Notice !== undefined && typeof input.emitS2c0x26Notice !== 'boolean') {
+    throw new TypeError('Invalid config.worldEvents.emitS2c0x26Notice: expected boolean')
+  }
+  if (
+    input?.allowMultipleWalksPerGame !== undefined &&
+    typeof input.allowMultipleWalksPerGame !== 'boolean'
+  ) {
+    throw new TypeError('Invalid config.worldEvents.allowMultipleWalksPerGame: expected boolean')
+  }
+  return {
+    scope,
+    sojThresholdMin,
+    sojThresholdMax,
+    emitS2c0x26Notice: input?.emitS2c0x26Notice ?? true,
+    allowMultipleWalksPerGame: input?.allowMultipleWalksPerGame ?? false,
+  }
 }
 
 function resolveBucket(
@@ -384,12 +522,14 @@ export function resolveRealmServerConfig(input: RealmServerConfigInput): RealmSe
 
   const logLevel: RealmLogLevel = input.logLevel ?? 'info'
   if (!VALID_LOG_LEVELS.has(logLevel)) {
-    throw new RangeError(`Invalid config.logLevel: ${String(logLevel)}`)
+    throw new RangeError(`Invalid config.logLevel: ${formatSafePrimitive(logLevel)}`)
   }
 
   const workerMode: RealmWorkerMode = input.workerMode ?? 'thread'
   if (workerMode !== 'thread' && workerMode !== 'inline') {
-    throw new RangeError(`Invalid config.workerMode: expected "thread" or "inline", got ${String(workerMode)}`)
+    throw new RangeError(
+      `Invalid config.workerMode: expected "thread" or "inline", got ${formatSafePrimitive(workerMode)}`,
+    )
   }
 
   const defaultMaxWorkers = Math.max(1, Math.min(64, availableParallelism()))
@@ -459,10 +599,39 @@ export function resolveRealmServerConfig(input: RealmServerConfigInput): RealmSe
     ),
     maxConnectionsPerIp,
     maxGlobalConnections,
+    sessionResumeGraceMs: assertIntRange(
+      limitsInput?.sessionResumeGraceMs ?? DEFAULT_REALM_LIMITS.sessionResumeGraceMs,
+      'limits.sessionResumeGraceMs',
+      0,
+      300_000,
+    ),
+    maxResumeBufferFrames: assertIntRange(
+      limitsInput?.maxResumeBufferFrames ?? DEFAULT_REALM_LIMITS.maxResumeBufferFrames,
+      'limits.maxResumeBufferFrames',
+      0,
+      65_536,
+    ),
+    maxResumeBufferBytes: assertIntRange(
+      limitsInput?.maxResumeBufferBytes ?? DEFAULT_REALM_LIMITS.maxResumeBufferBytes,
+      'limits.maxResumeBufferBytes',
+      0,
+      16 * 1024 * 1024,
+    ),
     rateLimit: {
       register: resolveBucket(limitsInput?.rateLimit?.register, DEFAULT_REALM_LIMITS.rateLimit.register, 'limits.rateLimit.register'),
       login: resolveBucket(limitsInput?.rateLimit?.login, DEFAULT_REALM_LIMITS.rateLimit.login, 'limits.rateLimit.login'),
+      changePassword: resolveBucket(
+        limitsInput?.rateLimit?.changePassword,
+        DEFAULT_REALM_LIMITS.rateLimit.changePassword,
+        'limits.rateLimit.changePassword',
+      ),
       api: resolveBucket(limitsInput?.rateLimit?.api, DEFAULT_REALM_LIMITS.rateLimit.api, 'limits.rateLimit.api'),
+      chatStats: resolveBucket(limitsInput?.rateLimit?.chatStats, DEFAULT_REALM_LIMITS.rateLimit.chatStats, 'limits.rateLimit.chatStats'),
+      chatSocial: resolveBucket(
+        limitsInput?.rateLimit?.chatSocial,
+        DEFAULT_REALM_LIMITS.rateLimit.chatSocial,
+        'limits.rateLimit.chatSocial',
+      ),
     },
   }
 
@@ -481,6 +650,15 @@ export function resolveRealmServerConfig(input: RealmServerConfigInput): RealmSe
   if (input.defaultChatChannel !== undefined && typeof input.defaultChatChannel !== 'string') {
     throw new TypeError('Invalid config.defaultChatChannel: expected string')
   }
+  if (input.motd !== undefined && typeof input.motd !== 'string') {
+    throw new TypeError('Invalid config.motd: expected string')
+  }
+  const motd = input.motd ?? ''
+  if (motd.length > DEFAULT_MAX_MOTD_LENGTH) {
+    throw new RangeError(
+      `Invalid config.motd: expected string of length <= ${DEFAULT_MAX_MOTD_LENGTH}, got ${motd.length}`,
+    )
+  }
   const realmInfo: RealmInfo = {
     id: assertIntRange(input.realmInfo?.id ?? 1, 'realmInfo.id', 1, 65535),
     title: (input.realmInfo?.title ?? 'Classic 1.13c').trim() || 'Classic 1.13c',
@@ -497,6 +675,7 @@ export function resolveRealmServerConfig(input: RealmServerConfigInput): RealmSe
     allowSyntheticWorldForTests,
     realmInfo,
     defaultChatChannel: (input.defaultChatChannel ?? 'Diablo II').trim() || 'Diablo II',
+    motd,
     corsAllowedOrigins: validateCorsOrigins(input.corsAllowedOrigins),
     trustProxy: input.trustProxy === true,
     trustedProxyHops: assertIntRange(input.trustedProxyHops ?? 1, 'trustedProxyHops', 1, 16),
@@ -514,6 +693,13 @@ export function resolveRealmServerConfig(input: RealmServerConfigInput): RealmSe
       'maxBackupsPerChar',
       1,
       500,
+    ),
+    maxFriends: assertIntRange(input.maxFriends ?? DEFAULT_MAX_FRIENDS, 'maxFriends', 1, 100),
+    maxSquelched: assertIntRange(
+      input.maxSquelched ?? DEFAULT_MAX_SQUELCHED,
+      'maxSquelched',
+      1,
+      200,
     ),
     enforceClassicClassRestriction: input.enforceClassicClassRestriction === true,
     persistSessions: input.persistSessions === true,
@@ -547,6 +733,7 @@ export function resolveRealmServerConfig(input: RealmServerConfigInput): RealmSe
       : {}),
     maintenanceSweepIntervalMs: assertIntRange(input.maintenanceSweepIntervalMs ?? DEFAULT_MAINTENANCE_SWEEP_INTERVAL_MS, 'maintenanceSweepIntervalMs', 50, 300_000),
     enableBattleNetEvents: input.enableBattleNetEvents === true,
+    worldEvents: resolveWorldEventsConfig(input.worldEvents),
     ladderSeasonStart,
     ...(input.scryptParams !== undefined ? { scryptParams: input.scryptParams } : {}),
     limits,

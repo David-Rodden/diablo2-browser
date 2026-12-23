@@ -25,6 +25,8 @@ import {
   type WeaponEquipCheckState,
 } from './hotkeys.ts'
 
+/** Pointer id reserved for the desktop mouse-emulated joystick; touch ids are offset above it. */
+export const MOUSE_JOYSTICK_POINTER_ID = 1
 export const JOYSTICK_OUTER_RADIUS = 68
 export const JOYSTICK_WALK_RADIUS = 44
 export const JOYSTICK_KNOB_RADIUS = 23
@@ -645,7 +647,7 @@ export function scoreConeMonsterCandidate(
     tierBonus = 0.2
   }
 
-  const score = distRatio * 0.55 + alignRatio * 0.45 + tierBonus
+  const score = distRatio * 0.85 + alignRatio * 0.15 + tierBonus
   return {
     candidate,
     score,
@@ -2017,6 +2019,9 @@ export class TouchControlsHud {
     leftPanelOpen: boolean,
     beltExpanded = false,
   ): boolean {
+    if (this.joystick.active && this.joystick.pointerId !== pointerId) {
+      return false
+    }
     if (!this.isInLeftJoystickZone(x, y, logicalWidth, logicalHeight, leftPanelOpen, beltExpanded)) {
       return false
     }

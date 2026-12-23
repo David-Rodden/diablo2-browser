@@ -29,8 +29,11 @@ import { collisionGetFreeCoordinates, isBlockedWithUnitSize } from '../../common
 import {
   D2COMMON_10170_PathSetTargetPos,
   D2COMMON_10190_PATH_SetDistance,
+  PATH_AllocDynamicPath,
   PATH_GetVelocity,
   PATH_RecacheRoomIfNeeded,
+  PATH_AddCollisionFootprintForUnit,
+  PATH_RemoveCollisionFootprintForUnit,
   PATH_SetFootprintCollisionMask,
   PATH_SetMoveTestCollisionMask,
   PATH_SetPrecisionX,
@@ -40,7 +43,13 @@ import {
   PATH_SetVelocity,
   PATH_UpdateClientCoords,
 } from '../../common/path/path.ts'
-import type { PathUnit } from '../../common/path/types.ts'
+import {
+  UNIT_MONSTER,
+  UNIT_PLAYER,
+  type PathCollisionGrid,
+  type PathRoom,
+  type PathUnit,
+} from '../../common/path/types.ts'
 import {
   D2COMMON_10160_PathUpdateDirection,
   D2COMMON_10212_PATH_SetMoveFlags,
@@ -53,6 +62,7 @@ import {
   PATH_SetNewDistance,
   PATH_SetTargetUnit,
   PATH_SetType,
+  buildAdjacentRoomLists,
   getMonsterModeBaseAnimSpeed256,
   getMonsterModeBaseFrameCount113c,
   getMonsterSequenceSteps113c,
@@ -2713,12 +2723,24 @@ export function syncUnitPosToPath113c(world: ClientWorldInternal, unit: ClientUn
   } else if (unit.unitType === 'player') {
     const pathUnit = resolveUnitPathUnit113c(world, unit, false)
     const pPath = pathUnit?.pDynamicPath
-    if (pPath) {
-      const room = world.npcMotion?.findOrCreateRoomAt(Math.floor(unit.x), Math.floor(unit.y), pPath.pRoom) ?? null
+    if (pathUnit && pPath) {
+      const oldSx = pPath.dwPrecisionX >>> 16
+      const oldSy = pPath.dwPrecisionY >>> 16
+      const px = (Math.round(unit.x * 65536) + 0x8000) >>> 0
+      const py = (Math.round(unit.y * 65536) + 0x8000) >>> 0
+      const newSx = px >>> 16
+      const newSy = py >>> 16
+      const movedSubTile = newSx !== oldSx || newSy !== oldSy
+      const hadFootprint =
+        movedSubTile && pPath.pRoom !== null ? PATH_RemoveCollisionFootprintForUnit(pathUnit, true) : false
+      const room = world.npcMotion?.findOrCreateRoomAt(newSx, newSy, pPath.pRoom) ?? null
       if (room) pPath.pRoom = room
-      PATH_SetPrecisionX(pPath, Math.round(unit.x * 65536) + 0x8000)
-      PATH_SetPrecisionY(pPath, Math.round(unit.y * 65536) + 0x8000)
+      PATH_SetPrecisionX(pPath, px)
+      PATH_SetPrecisionY(pPath, py)
       PATH_UpdateClientCoords(pPath)
+      if (hadFootprint && pPath.pRoom !== null) {
+        PATH_AddCollisionFootprintForUnit(pathUnit)
+      }
     }
   }
 }
@@ -2857,7 +2879,7 @@ function resolveUnitFootstepSound0x6FAD2FB0(
 }
 
 /** `D2Common.#10851` (`0x6FD9CE90`): pattern-based collision test against `mask`. */
-function isBlockedWithPattern0x6FD9CE90(
+export function isBlockedWithPattern0x6FD9CE90(
   world: ClientWorldInternal,
   x: number,
   y: number,
@@ -2875,6 +2897,229 @@ function isBlockedWithPattern0x6FD9CE90(
     y,
     size,
   )
+}
+
+/**
+ * `D2Client.dll 0x6FB7743B..0x6FB774FB` / `D2Game.dll 0x6FC4838D..0x6FC4841D`:
+ * Runs `D2Common.#10334` (`D2Common_10142`, `PATHTYPE_STRAIGHT = 7`) with move-test mask `0x0C01`
+ * (`COLLIDE_WALL | COLLIDE_OBJECT | COLLIDE_DOOR`) and `bAllowInTown = 0`, returning the computed
+ * path waypoints and truncated final point `(PathPoints[n - 1].X, PathPoints[n - 1].Y)`, or `null`
+ * if `#10334` returns `0` (flush against a wall, out of bounds / outside near rooms, delta > 100,
+ * or monster targeting a town room).
+ */
+export function computeWhirlwindPath0x6FB77370(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  rawTargetX: number,
+  rawTargetY: number,
+): {
+  readonly destX: number
+  readonly destY: number
+  readonly waypoints: readonly { readonly x: number; readonly y: number }[]
+} | null {
+  const ux = Math.floor(caster.x)
+  const uy = Math.floor(caster.y)
+  const tx = Math.floor(rawTargetX)
+  const ty = Math.floor(rawTargetY)
+  if (ux === tx && uy === ty) return null
+  if (Math.abs(tx - ux) > 100 || Math.abs(ty - uy) > 100) return null
+
+  const footprintOverlay = new Map<number, number>()
+  const sharedGrid: PathCollisionGrid = {
+    get(x: number, y: number): number {
+      const key = ((x & 0xffff) << 16) | (y & 0xffff)
+      const ov = footprintOverlay.get(key)
+      if (ov !== undefined) return ov
+      return world.getSubTileCollisionWord113c(x, y)
+    },
+    set(x: number, y: number, value: number): void {
+      const key = ((x & 0xffff) << 16) | (y & 0xffff)
+      footprintOverlay.set(key, value & 0xffff)
+    },
+  }
+
+  let startRoom: PathRoom | null = null
+  const revealed = world.getRevealedRoomRects() as readonly {
+    readonly areaId: number
+    readonly subX: number
+    readonly subY: number
+    readonly subW: number
+    readonly subH: number
+  }[]
+  if (revealed.length > 0) {
+    const rooms: (PathRoom & { adjacentRooms: readonly PathRoom[] })[] = []
+    for (let i = 0; i < revealed.length; i += 1) {
+      const r = revealed[i]!
+      rooms.push({
+        subX: r.subX,
+        subY: r.subY,
+        subW: r.subW,
+        subH: r.subH,
+        isTown: isTownLevel(r.areaId),
+        adjacentRooms: [],
+        grid: sharedGrid,
+      })
+    }
+    const adjMap = buildAdjacentRoomLists(rooms)
+    for (let i = 0; i < rooms.length; i += 1) {
+      const r = rooms[i]!
+      r.adjacentRooms = adjMap.get(r) ?? [r]
+      if (!startRoom && ux >= r.subX && uy >= r.subY && ux < r.subX + r.subW && uy < r.subY + r.subH) {
+        startRoom = r
+      }
+    }
+    if (!startRoom) return null
+  } else {
+    const minX = Math.min(ux, tx) - 48
+    const minY = Math.min(uy, ty) - 48
+    const maxX = Math.max(ux, tx) + 48
+    const maxY = Math.max(uy, ty) + 48
+    const singleRoom: PathRoom & { adjacentRooms: readonly PathRoom[] } = {
+      subX: minX,
+      subY: minY,
+      subW: maxX - minX + 1,
+      subH: maxY - minY + 1,
+      isTown: isTownLevel(world.areaId),
+      adjacentRooms: [],
+      grid: sharedGrid,
+    }
+    singleRoom.adjacentRooms = [singleRoom]
+    startRoom = singleRoom
+  }
+
+  const isPlayer = caster.unitType === 'player'
+  const safeClassId =
+    !isPlayer && (caster.classId < 0 || caster.classId >= MONSTATS_113C_ROWS.length)
+      ? 0
+      : caster.classId
+  const pathUnit: PathUnit = {
+    dwUnitType: isPlayer ? UNIT_PLAYER : UNIT_MONSTER,
+    dwClassId: safeClassId,
+    dwUnitId: caster.id >>> 0,
+    dwAnimMode: caster.mode | 0,
+    dwFlags: 1,
+    dwFlagEx: 0,
+    pDynamicPath: null,
+    pStaticPath: null,
+    objectTxt: null,
+  }
+  const pPath = PATH_AllocDynamicPath(startRoom, ux, uy, pathUnit, 0)
+  // Align unit size & collision pattern with the live client unit.
+  const unitSize = resolveUnitCollisionSize0x6FD80F80(caster)
+  const colPattern = resolveUnitCollisionPattern0x6FD845D0(world, caster)
+  pPath.dwUnitSize = unitSize
+  pPath.dwCollisionPattern = colPattern
+  // 0x6FB7743B: move-test mask = 0x0C01 (COLLIDE_WALL | COLLIDE_OBJECT | COLLIDE_DOOR), pathType = 7.
+  PATH_SetMoveTestCollisionMask(pPath, 0x0c01)
+  PATH_SetType(pPath, 7)
+  D2COMMON_10170_PathSetTargetPos(pPath, tx, ty)
+
+  const nPoints = D2Common_10142(pPath, pathUnit, 0)
+  if (nPoints <= 0) return null
+
+  const waypoints: { readonly x: number; readonly y: number }[] = []
+  for (let i = 0; i < nPoints; i += 1) {
+    const pt = pPath.PathPoints[i]!
+    const prev = waypoints.length > 0 ? waypoints[waypoints.length - 1]! : { x: ux, y: uy }
+    if (pt.X !== prev.x || pt.Y !== prev.y) {
+      waypoints.push({ x: pt.X, y: pt.Y })
+    }
+  }
+  if (waypoints.length === 0) return null
+  const last = waypoints[waypoints.length - 1]!
+  return { destX: last.x, destY: last.y, waypoints }
+}
+
+/**
+ * `D2Common.dll sub_6FD5D580` (`halveUntilSubtileStep` + `COLLISION_TryTeleportUnitCollisionMask`):
+ * Advances `(curX, curY)` toward `(targetX, targetY)` by at most `stepBudget`, subdividing into
+ * `<= 0.5` sub-tile sub-steps so fast movement (`Charge` >= 1.125/tick, high-FRW `Whirlwind`) can
+ * never tunnel through thin walls or cut across solid diagonal corners.
+ * Checks the unit's full 1.13c collision `pattern` (`+` cross for `sizeX = 2`) against `moveMask`
+ * whenever crossing into a new sub-tile.
+ */
+export function stepAlongSubTileSegment113c(
+  world: ClientWorldInternal,
+  caster: ClientUnit,
+  curX: number,
+  curY: number,
+  targetX: number,
+  targetY: number,
+  stepBudget: number,
+  moveMask: number,
+  patternOverride?: number,
+): {
+  readonly x: number
+  readonly y: number
+  readonly blocked: boolean
+  readonly reached: boolean
+  readonly consumed: number
+} {
+  const dx = targetX - curX
+  const dy = targetY - curY
+  const dist = Math.hypot(dx, dy)
+  if (dist <= 1e-6 || stepBudget <= 0) {
+    return { x: curX, y: curY, blocked: false, reached: dist <= 0.05, consumed: 0 }
+  }
+  const move = Math.min(dist, stepBudget)
+  const mx = (dx / dist) * move
+  const my = (dy / dist) * move
+  const maxAxis = Math.max(Math.abs(mx), Math.abs(my))
+  const subSteps = Math.max(1, Math.ceil(maxAxis * 2))
+  const pattern = patternOverride ?? resolveUnitCollisionPattern0x6FD845D0(world, caster)
+
+  const toSubTile = (v: number): number => Math.floor(v + 0.5)
+  let x = curX
+  let y = curY
+  let prevIx = toSubTile(x)
+  let prevIy = toSubTile(y)
+  // 1.13c COLLISION_TryTeleportUnitCollisionMask (#10551 / 0x6FD9C540): temporarily lift the unit's own
+  // presence footprint (0x1000 | 0x80/0x100) while probing candidate cells so a moving unit cannot self-block
+  // on its own center COLLIDE_NO_PATH (0x1000) bit during Charge (0x1C09 / 0x3C01).
+  const pathUnit = resolveUnitPathUnit113c(world, caster, false)
+  const liftedOwnFootprint =
+    pathUnit?.pDynamicPath && pathUnit.pDynamicPath.pRoom !== null
+      ? PATH_RemoveCollisionFootprintForUnit(pathUnit, true)
+      : false
+  try {
+    for (let i = 1; i <= subSteps; i += 1) {
+      const candX = curX + (mx * i) / subSteps
+      const candY = curY + (my * i) / subSteps
+      const candIx = toSubTile(candX)
+      const candIy = toSubTile(candY)
+      if (candIx !== prevIx || candIy !== prevIy) {
+        if (isBlockedWithPattern0x6FD9CE90(world, candIx, candIy, pattern, moveMask, prevIx, prevIy)) {
+          return { x, y, blocked: true, reached: false, consumed: Math.hypot(x - curX, y - curY) }
+        }
+        // Prevent diagonal corner squeezing even for size-1 units (`pattern === 0`).
+        if (
+          pattern === 0 &&
+          candIx !== prevIx &&
+          candIy !== prevIy &&
+          (world.isSubTileBlockedByMask113c(candIx, prevIy, moveMask, prevIx, prevIy) ||
+            world.isSubTileBlockedByMask113c(prevIx, candIy, moveMask, prevIx, prevIy))
+        ) {
+          return { x, y, blocked: true, reached: false, consumed: Math.hypot(x - curX, y - curY) }
+        }
+        prevIx = candIx
+        prevIy = candIy
+      }
+      x = candX
+      y = candY
+    }
+  } finally {
+    if (liftedOwnFootprint && pathUnit?.pDynamicPath && pathUnit.pDynamicPath.pRoom !== null) {
+      PATH_AddCollisionFootprintForUnit(pathUnit)
+    }
+  }
+  const reached = dist <= stepBudget + 1e-6
+  return {
+    x: reached ? targetX : x,
+    y: reached ? targetY : y,
+    blocked: false,
+    reached,
+    consumed: move,
+  }
 }
 
 /** `D2Common.#10864` (`0x6FD9E750` -> `0x6FD9AD20`): returns `true` when Bresenham ray `[start, end]` is clear of `mask`. */
@@ -3664,6 +3909,7 @@ type MovementCltStResult113c =
       readonly fallbackAttack: false
       readonly destX: number
       readonly destY: number
+      readonly waypoints?: readonly { readonly x: number; readonly y: number }[] | undefined
       readonly params: SkillParams1234_113c
     }
 
@@ -3699,14 +3945,24 @@ function runMovementSkillCltSt113c(
     if (target && isUnitInMeleeRange0x6FD826C0(world, caster, target, 0)) {
       return { ok: true, fallbackAttack: true, target }
     }
-    const destX = Math.floor(coords.x)
-    const destY = Math.floor(coords.y)
     const isPlayer = caster.unitType === 'player'
+    const restoreMask = isPlayer ? LEAP_PLAYER_COLMASK_113C : LEAP_MONSTER_COLMASK_113C
     const footprint = isPlayer ? LEAP_PLAYER_FOOTPRINT_113C : LEAP_MONSTER_FOOTPRINT_113C
     const pattern = resolveUnitCollisionPattern0x6FD845D0(world, caster)
-    // 0x6FB774C3: moveTestMask = 0x401 during WW; 0x6FB774FE..0x6FB7750F: reserve destination cell.
-    caster.collisionMask = 0x0401
     const pathUnit = resolveUnitPathUnit113c(world, caster, false)
+    // 0x6FB7743B..0x6FB774FB: compute PATHTYPE_STRAIGHT (7) with 0x0C01 via D2Common.#10334 (bAllowInTown=0).
+    // On failure (0 points: flush against wall, out of near-rooms, delta > 100), restore 0x1C09/0x3C01 and fail.
+    const wwPath = computeWhirlwindPath0x6FB77370(world, caster, coords.x, coords.y)
+    if (!wwPath) {
+      caster.collisionMask = restoreMask
+      if (pathUnit?.pDynamicPath) {
+        PATH_SetMoveTestCollisionMask(pathUnit.pDynamicPath, restoreMask)
+      }
+      return { ok: false }
+    }
+    const { destX, destY, waypoints } = wwPath
+    // 0x6FB774C3: moveTestMask = 0x401 during WW; 0x6FB774FE..0x6FB7750F: reserve truncated destination cell.
+    caster.collisionMask = 0x0401
     if (pathUnit?.pDynamicPath) {
       PATH_SetMoveTestCollisionMask(pathUnit.pDynamicPath, 0x0401)
       PATH_SetType(pathUnit.pDynamicPath, 7)
@@ -3716,7 +3972,7 @@ function runMovementSkillCltSt113c(
     const params: SkillParams1234_113c = { param1: destX, param2: destY }
     writeSkillParams1234_113c(caster, skillId, params)
     caster.usedSkillFlags = 1
-    return { ok: true, fallbackAttack: false, destX, destY, params }
+    return { ok: true, fallbackAttack: false, destX, destY, waypoints, params }
   }
 
   if (cltStFunc === 30) {
@@ -8240,6 +8496,7 @@ export function applySkillCastToUnitImpl(
     | {
         readonly destX: number
         readonly destY: number
+        readonly waypoints?: readonly { readonly x: number; readonly y: number }[] | undefined
         readonly params: SkillParams1234_113c
       }
     | undefined
@@ -8278,7 +8535,12 @@ export function applySkillCastToUnitImpl(
       queueMeleeAttackFallback0x6FB53040(this, unit, res.target, now)
       return
     }
-    movementCltStRes = { destX: res.destX, destY: res.destY, params: res.params }
+    movementCltStRes = {
+      destX: res.destX,
+      destY: res.destY,
+      ...(res.waypoints !== undefined ? { waypoints: res.waypoints } : {}),
+      params: res.params,
+    }
     targetX = res.destX
     targetY = res.destY
     preValidatedCltSt = true
@@ -8501,7 +8763,18 @@ export function applySkillCastToUnitImpl(
     queueMeleeAttackFallback0x6FB53040(this, unit, chargeFallbackTarget, now)
     return
   } else if (skillId === 107 || skillId === 352 || skillId === 132 || skillId === 143 || skillId === 151) {
-    const dist = Math.hypot(chargeEffTargetX - unit.x, chargeEffTargetY - unit.y)
+    let dist = Math.hypot(chargeEffTargetX - unit.x, chargeEffTargetY - unit.y)
+    if (skillId === 151 && movementCltStRes?.waypoints && movementCltStRes.waypoints.length > 0) {
+      let pathLen = 0
+      let px = unit.x
+      let py = unit.y
+      for (const wp of movementCltStRes.waypoints) {
+        pathLen += Math.hypot(wp.x - px, wp.y - py)
+        px = wp.x
+        py = wp.y
+      }
+      dist = pathLen
+    }
     if (skillId === 132 || skillId === 143) {
       const octDist = Math.max(1, d2OctagonalDistance0x6FDCF5E0(unit.x, unit.y, chargeEffTargetX, chargeEffTargetY))
       const runVel = resolveLeapRunVelocity0x6FB75F82(unit) ?? 9
@@ -8576,6 +8849,13 @@ export function applySkillCastToUnitImpl(
           skillParam2: movementCltStRes.params.param2,
           ...(movementCltStRes.params.param3 !== undefined ? { skillParam3: movementCltStRes.params.param3 } : {}),
           ...(movementCltStRes.params.param4 !== undefined ? { skillParam4: movementCltStRes.params.param4 } : {}),
+          movementDestLocked: true,
+          ...(movementCltStRes.waypoints !== undefined
+            ? {
+                whirlwindPathPoints: movementCltStRes.waypoints,
+                whirlwindPathIdx: 0,
+              }
+            : {}),
           // 0x6FB53220: 50-tick (0x32) failsafe timer (callback 0x6FB53160).
           chargeFailsafeUntilTick: this.frameCount + 50,
         }

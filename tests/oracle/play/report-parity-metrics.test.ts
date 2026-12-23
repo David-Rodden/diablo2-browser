@@ -1143,7 +1143,7 @@ describe('Live Repository Parity Metrics Reproducibility (13 Manual Recordings +
 
   beforeAll(() => {
     liveReport = computeParityMetrics({ extractedData: extracted })
-  }, 30_000)
+  }, 300_000)
 
   it('reproduces exact Tier 1, Tier 2, and Tier 3 baseline numbers on the 13 manual recordings', () => {
     // Tier 1: Manual 13/13 zero-divergence, 20,596/20,596 compared frames

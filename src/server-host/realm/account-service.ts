@@ -7,8 +7,10 @@
  * - Login with transparent one-time upgrade from PvPGN `xsha1-v1` to `scrypt-v1` hashing
  *   `password.toLowerCase()` with `caseInsensitiveLegacy: true` so returning players using mixed
  *   case on login #1 and lowercase on login #2 are never locked out.
- * - Logout, lookup, list, search, ban (with session & join-token revocation), unban, and
- *   admin password reset (clears `caseInsensitiveLegacy`, revokes active sessions).
+ * - Logout, lookup, list, search, ban (with session & join-token revocation), unban,
+ *   self-service password change (verifies `currentPassword`, upgrades legacy `xsha1-v1` directly
+ *   to case-sensitive `scrypt-v1`, selectively or fully revokes sessions), and admin password
+ *   reset (clears `caseInsensitiveLegacy`, revokes active sessions).
  */
 
 import type { SessionService } from './session-service.ts'
@@ -28,6 +30,16 @@ import {
 
 export const DEFAULT_MIN_PASSWORD_LENGTH = 3
 export const DEFAULT_MAX_PASSWORD_LENGTH = 128
+
+/** Lowercases ASCII uppercase letters (`A`–`Z`) only; never folds non-ASCII code points (e.g. U+212A). */
+function asciiLower(input: string): string {
+  let out = ''
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i)
+    out += code >= 0x41 && code <= 0x5a ? String.fromCharCode(code + 0x20) : input[i]!
+  }
+  return out
+}
 
 export interface AccountServiceOptions {
   readonly accounts: AccountStore
@@ -54,6 +66,31 @@ export interface LoginAccountResult {
   readonly session?: RealmSessionRecord | undefined
   readonly sessionToken?: string | undefined
   readonly expiresAt?: number | undefined
+}
+
+export interface ChangePasswordInput {
+  readonly username: string
+  readonly currentPassword: string
+  readonly newPassword: string
+  /** Current caller bearer token; preserved when `keepCurrentSession !== false`. */
+  readonly currentSessionToken?: string | undefined
+  /**
+   * When `true` (default), revokes all OTHER sessions for this account while preserving
+   * `currentSessionToken`. When `false`, revokes ALL sessions including `currentSessionToken`.
+   */
+  readonly keepCurrentSession?: boolean | undefined
+}
+
+export interface ChangePasswordResult {
+  readonly account: RealmAccountInfo
+  /** True when previous stored hash was legacy `xsha1-v1` and was upgraded directly to `scrypt-v1`. */
+  readonly upgradedFromLegacyHash: boolean
+  /** Number of bearer session tokens revoked. */
+  readonly revokedSessions: number
+  /** Number of pending single-use game join tokens revoked (`0` when current session is kept). */
+  readonly revokedJoinTokens: number
+  /** True when the caller's current session was also revoked (i.e. not preserved). */
+  readonly currentSessionRevoked: boolean
 }
 
 /** Pure in-memory `AccountStore` implementation for tests and embedded use. */
@@ -262,9 +299,10 @@ export class AccountService {
       let passwordUpgradedAt = account.passwordUpgradedAt
 
       if (verify.needsUpgrade) {
-        // PvPGN XSha1 hashes are case-insensitive: hash `password.toLowerCase()` and set
-        // `caseInsensitiveLegacy: true` so mixed-case login #1 never locks out lowercase login #2.
-        nextHash = await this.hasher.hashModern(password.toLowerCase(), {
+        // PvPGN XSha1 hashes are ASCII case-insensitive: hash `asciiLower(password)` and set
+        // `caseInsensitiveLegacy: true` so mixed-case login #1 never locks out lowercase login #2
+        // without Unicode case-folding collisions (e.g. Kelvin sign U+212A).
+        nextHash = await this.hasher.hashModern(asciiLower(password), {
           caseInsensitiveLegacy: true,
         })
         upgradedFromLegacyHash = true
@@ -380,6 +418,103 @@ export class AccountService {
       }
       const saved = await this.accounts.update(updated)
       return toRealmAccountInfo(saved)
+    })
+  }
+
+  /**
+   * Self-service password change: verifies `currentPassword` (supporting un-upgraded legacy
+   * PvPGN `xsha1-v1` hashes), replaces the stored hash with a fresh case-sensitive `scrypt-v1`
+   * hash (`caseInsensitiveLegacy: false`), and revokes either all other sessions (default) or
+   * all sessions for the account.
+   */
+  async changePassword(input: ChangePasswordInput): Promise<ChangePasswordResult> {
+    const trimmed = typeof input.username === 'string' ? input.username.trim() : ''
+    if (!isValidLegacyAccountName(trimmed)) {
+      throw new RealmDomainError('ACCOUNT_NOT_FOUND', 'Account not found', 404)
+    }
+    this.validatePassword(input.newPassword)
+    if (typeof input.currentPassword !== 'string') {
+      throw new RealmDomainError('BAD_REQUEST', 'Current password must be a string', 400)
+    }
+    if (input.newPassword === input.currentPassword) {
+      throw new RealmDomainError(
+        'INVALID_PASSWORD',
+        'New password must be different from current password',
+        400,
+      )
+    }
+    if (
+      input.currentPassword.length === 0 ||
+      input.currentPassword.length > this.maxPasswordLength ||
+      input.currentPassword.includes('\0')
+    ) {
+      throw new RealmDomainError('INVALID_CREDENTIALS', 'Invalid current password', 401)
+    }
+
+    return this.runAccountSerialized(trimmed, async () => {
+      const account = await this.accounts.getByUsername(trimmed)
+      if (account === null) {
+        throw new RealmDomainError('ACCOUNT_NOT_FOUND', 'Account not found', 404)
+      }
+      if (account.banned) {
+        const msg =
+          account.banReason !== undefined && account.banReason.length > 0
+            ? `Account is banned: ${account.banReason}`
+            : 'Account is banned'
+        throw new RealmDomainError('ACCOUNT_BANNED', msg, 403)
+      }
+
+      if (this.sessions !== undefined && input.currentSessionToken !== undefined) {
+        const liveSession = await this.sessions.requireSession(input.currentSessionToken)
+        if (canonicalRealmKey(liveSession.accountName) !== canonicalRealmKey(account.username)) {
+          throw new RealmDomainError(
+            'UNAUTHENTICATED',
+            'Session is invalid or has been revoked',
+            401,
+          )
+        }
+      }
+
+      const verify = await this.hasher.verifyPassword(input.currentPassword, account.passwordHash)
+      if (!verify.ok) {
+        throw new RealmDomainError('INVALID_CREDENTIALS', 'Invalid current password', 401)
+      }
+
+      const newHash = await this.hasher.hashModern(input.newPassword, {
+        caseInsensitiveLegacy: false,
+      })
+      const now = this.clock.nowMs()
+      const updated: RealmAccountRecord = {
+        ...account,
+        passwordHash: newHash,
+        passwordUpgradedAt: now,
+      }
+      const saved = await this.accounts.update(updated)
+
+      const keepCurrent =
+        input.keepCurrentSession !== false &&
+        typeof input.currentSessionToken === 'string' &&
+        input.currentSessionToken.length > 0
+      let revokedSessions = 0
+      let revokedJoinTokens = 0
+      if (this.sessions !== undefined) {
+        const revoked = keepCurrent
+          ? await this.sessions.revokeOtherSessionsForAccount(
+              saved.username,
+              input.currentSessionToken!,
+            )
+          : await this.sessions.revokeAllForAccount(saved.username)
+        revokedSessions = revoked.revokedSessions
+        revokedJoinTokens = revoked.revokedJoinTokens
+      }
+
+      return {
+        account: toRealmAccountInfo(saved),
+        upgradedFromLegacyHash: verify.needsUpgrade,
+        revokedSessions,
+        revokedJoinTokens,
+        currentSessionRevoked: this.sessions !== undefined && !keepCurrent,
+      }
     })
   }
 

@@ -4,6 +4,7 @@
  * Implements SPEC.md §6.2 defaults:
  * - `register`: 5 req / 60s (burst 5)
  * - `login`: 15 req / 60s (burst 10)
+ * - `changePassword`: 5 req / 60s (burst 5)
  * - `api`: 120 req / 60s (burst 40)
  * - `maxConnectionsPerIp`: 20, `maxGlobalConnections`: 2000
  * - Periodic stale-bucket eviction to keep memory strictly bounded.
@@ -16,7 +17,7 @@ import type { IncomingMessage } from 'node:http'
 import { isIP } from 'node:net'
 import type { RealmRateBucketConfig, RealmRateLimitConfig } from './config.ts'
 
-export type RateLimitBucketName = 'register' | 'login' | 'api'
+export type RateLimitBucketName = 'register' | 'login' | 'changePassword' | 'api'
 
 export interface RateLimitConsumeResult {
   readonly allowed: boolean
@@ -94,11 +95,13 @@ export class TokenBucketRateLimiter {
     this.configs = {
       register: { ...config.register },
       login: { ...config.login },
+      changePassword: { ...(config.changePassword ?? config.register) },
       api: { ...config.api },
     }
     this.buckets = {
       register: new Map(),
       login: new Map(),
+      changePassword: new Map(),
       api: new Map(),
     }
   }
@@ -173,12 +176,18 @@ export class TokenBucketRateLimiter {
     return (
       this.pruneBucket('register', nowMs) +
       this.pruneBucket('login', nowMs) +
+      this.pruneBucket('changePassword', nowMs) +
       this.pruneBucket('api', nowMs)
     )
   }
 
   getTrackedKeyCount(): number {
-    return this.buckets.register.size + this.buckets.login.size + this.buckets.api.size
+    return (
+      this.buckets.register.size +
+      this.buckets.login.size +
+      this.buckets.changePassword.size +
+      this.buckets.api.size
+    )
   }
 }
 

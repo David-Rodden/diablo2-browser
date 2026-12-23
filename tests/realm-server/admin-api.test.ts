@@ -496,10 +496,15 @@ describe('Phase 6: Admin Management System v1', () => {
 
     const rFavicon = await fetch(`${admin.url}/favicon.ico`)
     expect(rFavicon.status).toBe(204)
+    expect(rFavicon.headers.get('content-length')).toBeNull()
     assertSecurityHeaders(rFavicon)
     const rFaviconHead = await fetch(`${admin.url}/favicon.ico`, { method: 'HEAD' })
     expect(rFaviconHead.status).toBe(204)
+    expect(rFaviconHead.headers.get('content-length')).toBeNull()
     assertSecurityHeaders(rFaviconHead)
+    const rFaviconPost = await fetch(`${admin.url}/favicon.ico`, { method: 'POST' })
+    expect(rFaviconPost.status).toBe(404)
+    assertSecurityHeaders(rFaviconPost)
 
     // GET /admin/ serves self-contained dark HTML UI with zero external URLs or localStorage token.
     const uiRes = await fetch(`${admin.url}/admin/`)
@@ -544,6 +549,30 @@ describe('Phase 6: Admin Management System v1', () => {
     expect(html).toContain('boost_drop_rate')
     expect(html).toContain('fun_all_cows')
     expect(html).toContain('fun_all_diablos')
+    // Issue #2202 Drain card & Force-Close room modal controls (SPEC_2202.md §§4.2–4.3).
+    for (const requiredId of [
+      'drain-control-card',
+      'drain-status-badge',
+      'drain-active-banner',
+      'drain-reason-input',
+      'drain-timeout-select',
+      'drain-custom-timeout-input',
+      'drain-broadcast-toggle',
+      'btn-drain-enable',
+      'btn-drain-update',
+      'btn-drain-disable',
+      'btn-room-force-close',
+      'force-close-modal',
+      'fc-reason-input',
+      'fc-broadcast-toggle',
+      'fc-broadcast-input',
+      'fc-broadcast-byte-counter',
+      'btn-fc-cancel',
+      'btn-fc-ok',
+    ]) {
+      expect(html, `admin-ui.html missing id="${requiredId}"`).toContain(`id="${requiredId}"`)
+    }
+    expect(html).toContain('colspan="10"')
     // Inline script safety & syntax validity.
     const scriptMatches = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
     expect(scriptMatches.length).toBe(1)
@@ -571,13 +600,84 @@ describe('Phase 6: Admin Management System v1', () => {
       'admin-ui-inline.js',
       inlineScript,
       ts.ScriptTarget.ES2020,
-      false,
+      true,
       ts.ScriptKind.JS,
     )
     const parseDiagnostics = (parsed as unknown as { parseDiagnostics?: readonly unknown[] })
       .parseDiagnostics
     expect(Array.isArray(parseDiagnostics)).toBe(true)
     expect(parseDiagnostics).toHaveLength(0)
+
+    // Verify full symmetric ZH/EN I18N keys for Drain & Force-Close controls (SPEC_2202.md §4.4).
+    const i18nMaps: Record<'en' | 'zh', Map<string, string>> = {
+      en: new Map<string, string>(),
+      zh: new Map<string, string>(),
+    }
+    const visitI18n = (node: import('typescript').Node): void => {
+      if (
+        ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        node.name.text === 'I18N' &&
+        node.initializer !== undefined &&
+        ts.isObjectLiteralExpression(node.initializer)
+      ) {
+        for (const langProp of node.initializer.properties) {
+          if (
+            ts.isPropertyAssignment(langProp) &&
+            ts.isIdentifier(langProp.name) &&
+            (langProp.name.text === 'en' || langProp.name.text === 'zh') &&
+            ts.isObjectLiteralExpression(langProp.initializer)
+          ) {
+            const target = i18nMaps[langProp.name.text]
+            for (const kv of langProp.initializer.properties) {
+              if (
+                ts.isPropertyAssignment(kv) &&
+                (ts.isStringLiteral(kv.name) || ts.isIdentifier(kv.name)) &&
+                ts.isStringLiteral(kv.initializer)
+              ) {
+                target.set(kv.name.text, kv.initializer.text)
+              }
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, visitI18n)
+    }
+    visitI18n(parsed)
+    const enKeys = [...i18nMaps.en.keys()].sort()
+    const zhKeys = [...i18nMaps.zh.keys()].sort()
+    expect(enKeys.length).toBeGreaterThan(500)
+    expect(zhKeys).toEqual(enKeys)
+    for (const key of [
+      'conn.draining',
+      'status.stateOk',
+      'status.stateDraining',
+      'status.stateShuttingDown',
+      'rooms.forceCloseBtn',
+      'rooms.forceCloseTitle',
+      'rooms.forceCloseWarnNormal',
+      'rooms.forceCloseWarnSandbox',
+      'rooms.forceCloseReasonLabel',
+      'rooms.forceCloseReasonDefault',
+      'rooms.forceCloseBroadcastToggle',
+      'rooms.forceCloseBroadcastPh',
+      'rooms.forceCloseConfirmOk',
+      'rooms.forceCloseSuccess',
+      'rooms.forceCloseMockToast',
+    ]) {
+      expect(i18nMaps.en.get(key)?.trim().length ?? 0, `I18N.en["${key}"]`).toBeGreaterThan(0)
+      expect(i18nMaps.zh.get(key)?.trim().length ?? 0, `I18N.zh["${key}"]`).toBeGreaterThan(0)
+    }
+    const enDrainKeys = enKeys.filter((k) => k.startsWith('drain.'))
+    const zhDrainKeys = zhKeys.filter((k) => k.startsWith('drain.'))
+    expect(enDrainKeys.length).toBeGreaterThanOrEqual(10)
+    expect(zhDrainKeys).toEqual(enDrainKeys)
+    // Every data-i18n* attribute in HTML must resolve in both I18N.en and I18N.zh.
+    for (const m of markupOnly.matchAll(/data-i18n(?:-[a-z]+)?="([^"]+)"/g)) {
+      const k = m[1]!
+      expect(i18nMaps.en.has(k), `missing I18N.en["${k}"]`).toBe(true)
+      expect(i18nMaps.zh.has(k), `missing I18N.zh["${k}"]`).toBe(true)
+    }
 
     // /admin/api/** rejects missing, wrong, and ?token= query string with 401 + WWW-Authenticate.
     const noAuth = await fetch(`${admin.url}/admin/api/status`)
@@ -1373,6 +1473,18 @@ describe('Phase 6: Admin Management System v1', () => {
     const statusBody = (await statusRes.json()) as {
       readonly ok: true
       readonly status: {
+        readonly status: string
+        readonly draining: boolean
+        readonly drain: {
+          readonly enabled: boolean
+          readonly reason: string | null
+          readonly startedAt: number | null
+          readonly deadlineMs: number | null
+          readonly remainingMs: number | null
+          readonly expiredAt: number | null
+          readonly autoClosing: boolean
+          readonly autoClosedRooms: number
+        }
         readonly uptimeSec: number
         readonly bootId: string
         readonly connections: { readonly total: number; readonly http: number; readonly chatWs: number; readonly gameWs: number }
@@ -1396,6 +1508,18 @@ describe('Phase 6: Admin Management System v1', () => {
       }
     }
     const st = statusBody.status
+    expect(st.status).toBe('ok')
+    expect(st.draining).toBe(false)
+    expect(st.drain).toEqual({
+      enabled: false,
+      reason: null,
+      startedAt: null,
+      deadlineMs: null,
+      remainingMs: null,
+      expiredAt: null,
+      autoClosing: false,
+      autoClosedRooms: 0,
+    })
     expect(st.bootId).toBe(server.bootId)
     expect(typeof st.uptimeSec).toBe('number')
     expect(typeof st.connections.total).toBe('number')

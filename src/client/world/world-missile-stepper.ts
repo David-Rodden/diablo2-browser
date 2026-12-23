@@ -55,6 +55,7 @@ import {
   runCltDo43Leap0x6FB76ED0,
   runCltDo44LeapAttack0x6FB76D00,
   runCltDo45Whirlwind0x6FB764B0,
+  stepAlongSubTileSegment113c,
   syncUnitPosToPath113c,
   tickUnitFootsteps25Hz113cImpl,
   tryEmitMonsterNeutralSound113cImpl,
@@ -7149,14 +7150,33 @@ export function stepDiscreteSimulationTickImpl(this: ClientWorldInternal, _tickD
           const dist = Math.hypot(dx, dy)
           const stepSpeed = cs.chargeStepSpeed ?? 1.125
           if (dist > 0.05) {
-            const step = Math.min(dist, stepSpeed)
-            const nextX = unit.x + (dx / dist) * step
-            const nextY = unit.y + (dy / dist) * step
-            if (collisionFn && collisionFn(nextX, nextY)) {
+            const chargeMoveMask = unit.unitType === 'monster' ? 0x3c01 : 0x1c09
+            const stepped = stepAlongSubTileSegment113c(
+              this,
+              unit,
+              unit.x,
+              unit.y,
+              targetX,
+              targetY,
+              stepSpeed,
+              chargeMoveMask,
+            )
+            if (stepped.blocked) {
+              unit.x = stepped.x
+              unit.y = stepped.y
+              unit.targetX = unit.x
+              unit.targetY = unit.y
+              if (unit.unitType === 'monster') {
+                this.npcMotion.syncSkillDisplacement(unit.id, unit.x, unit.y, unit.direction)
+              }
+              if (isSelfUnit) {
+                this._self.x = unit.x
+                this._self.y = unit.y
+              }
               handleChargeStopped()
             } else {
-              unit.x = nextX
-              unit.y = nextY
+              unit.x = stepped.x
+              unit.y = stepped.y
               unit.targetX = unit.x
               unit.targetY = unit.y
               if (unit.unitType === 'monster') {
@@ -7171,7 +7191,7 @@ export function stepDiscreteSimulationTickImpl(this: ClientWorldInternal, _tickD
               const nextFrame = ((cs.dwFrame ?? 0) >> 8) + 1
               cs.dwFrame = nextFrame >= dashEnd ? 0 : nextFrame << 8
               unit.flags = (unit.flags & ~0x40) >>> 0
-              if (dist <= step) {
+              if (stepped.reached) {
                 unit.usedSkillFlags = (curFlags & ~0x1003) >>> 0
                 unit.states.remove(18)
                 if (isSelfUnit) this._self.states.delete(18)
@@ -7311,11 +7331,6 @@ export function stepDiscreteSimulationTickImpl(this: ClientWorldInternal, _tickD
       } else if (unit.castState && csSkill === 151) {
         // 1.13c CltDo[45] (0x6FB764B0, #151 Whirlwind) for both players and monsters (e.g. Talic #540).
         const activeCs = unit.castState
-        const targetX = activeCs.targetX
-        const targetY = activeCs.targetY
-        const dx = targetX - unit.x
-        const dy = targetY - unit.y
-        const dist = Math.hypot(dx, dy)
         const stepSpeed =
           activeCs.chargeStepSpeed ??
           (unit.unitType === 'monster'
@@ -7328,30 +7343,56 @@ export function stepDiscreteSimulationTickImpl(this: ClientWorldInternal, _tickD
         }
         if (((unit.usedSkillFlags ?? 0) & 0x03) === 0x03) {
           stopWhirlwind()
-        } else if (dist > 0.05) {
-          const step = Math.min(dist, stepSpeed)
-          const nextX = unit.x + (dx / dist) * step
-          const nextY = unit.y + (dy / dist) * step
+        } else {
           // 1.13c CltSt[31] (0x6FB774C3): move-test collision mask is 0x401 (COLLIDE_WALL | COLLIDE_OBJECT),
           // NOT 0x101, so Whirlwind passes through monsters and into its own reserved 0x100/0x80 destination cell.
           const wwMoveMask = unit.collisionMask ?? 0x0401
-          if (this.isSubTileBlockedByMask113c(nextX, nextY, wwMoveMask)) {
-            stopWhirlwind()
-          } else {
-            unit.x = nextX
-            unit.y = nextY
-            unit.targetX = unit.x
-            unit.targetY = unit.y
-            syncUnitPosToPath113c(this, unit)
-            if (dist <= step) {
-              stopWhirlwind()
+          const waypoints =
+            activeCs.whirlwindPathPoints && activeCs.whirlwindPathPoints.length > 0
+              ? activeCs.whirlwindPathPoints
+              : [{ x: activeCs.targetX, y: activeCs.targetY }]
+          let wpIdx = activeCs.whirlwindPathIdx ?? 0
+          let remaining = stepSpeed
+          let blocked = false
+          let curX = unit.x
+          let curY = unit.y
+          while (wpIdx < waypoints.length && remaining > 1e-6) {
+            const wp = waypoints[wpIdx]!
+            const stepped = stepAlongSubTileSegment113c(
+              this,
+              unit,
+              curX,
+              curY,
+              wp.x,
+              wp.y,
+              remaining,
+              wwMoveMask,
+            )
+            curX = stepped.x
+            curY = stepped.y
+            remaining = Math.max(0, remaining - stepped.consumed)
+            if (stepped.blocked) {
+              blocked = true
+              break
+            }
+            if (stepped.reached) {
+              wpIdx += 1
             } else {
-              runCltDo45Whirlwind0x6FB764B0(this, unit, 151)
-              unit.setDirection((unit.direction + 16) & 63)
+              break
             }
           }
-        } else {
-          stopWhirlwind()
+          activeCs.whirlwindPathIdx = wpIdx
+          unit.x = curX
+          unit.y = curY
+          unit.targetX = unit.x
+          unit.targetY = unit.y
+          syncUnitPosToPath113c(this, unit)
+          if (blocked || wpIdx >= waypoints.length) {
+            stopWhirlwind()
+          } else {
+            runCltDo45Whirlwind0x6FB764B0(this, unit, 151)
+            unit.setDirection((unit.direction + 16) & 63)
+          }
         }
       }
     }

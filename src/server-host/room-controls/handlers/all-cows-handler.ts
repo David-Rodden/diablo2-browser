@@ -47,6 +47,8 @@ export function createAllCowsHandler(): RoomControlHandler {
       if (!enabled) {
         return this.revert!(ctx, 'disabled', input.autoBroadcast)
       }
+      ctx.cancelPeer('fun_polymorph')
+      ctx.cancelPeer('fun_all_diablos')
       installSpawnOverride(ctx)
 
       isMutatingLiveMonsters = true

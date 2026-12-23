@@ -1040,16 +1040,29 @@ describe('Wave C3b — Issue #2190 (18 findings: Active States, CltSt/Do Dispatc
     ;(wGw as any).spawnMissilesForSkill(barbGw, 150, smallCorpse.x, smallCorpse.y, 1)
     expect(activeMissiles(wGw).map((m) => m.missileKey).sort()).toEqual(['corpseexplosion', 'grimwardsmallstart'])
 
-    // #151 Whirlwind (0x6FB77370): base WalkVelocity = 6/16 = 0.375 sub-tiles/tick, wall-stop, Talic monster velocity, and in-melee Attack1 fallback
+    // #151 Whirlwind (0x6FB77370): base WalkVelocity = 6/16 = 0.375 sub-tiles/tick, wall-stop via D2Common.#10334
+    // (player sizeX=2 `+` pattern requires 1-cell clearance from wall x=103 -> truncates to x=101), flush-wall rejection,
+    // Talic monster velocity, and in-melee Attack1 fallback
     const wWw = createWorld(2)
     const barbWw = addPlayer(wWw, 1, 4, 100, 100)
-    wWw.setCollisionChecker((x: number) => Math.floor(x) === 101)
+    wWw.setCollisionChecker((x: number) => Math.floor(x) === 103)
     ;(wWw as any).applySkillCastToUnit(barbWw, 151, 110, 100, 1, true, 1000)
+    expect(barbWw.castState?.targetX).toBe(101)
     wWw.tick(40, 1040)
     expect(barbWw.x).toBeCloseTo(100.375, 5)
     for (let t = 2; t <= 5; t++) wWw.tick(40, 1000 + t * 40)
-    expect(barbWw.castState).toBeUndefined() // stopped at wall x=101
+    expect(barbWw.x).toBeCloseTo(101, 5)
+    expect(barbWw.castState).toBeUndefined() // stopped cleanly before wall x=103
     expect(barbWw.states.has(174)).toBe(false)
+
+    // Flush against wall at x=101: D2Common.#10334 returns 0 -> CltSt[31] rejects cleanly without entering spin
+    const wWwFlush = createWorld(2)
+    const barbFlush = addPlayer(wWwFlush, 1, 4, 100, 100)
+    wWwFlush.setCollisionChecker((x: number) => Math.floor(x) === 101)
+    ;(wWwFlush as any).applySkillCastToUnit(barbFlush, 151, 110, 100, 1, true, 1000)
+    expect(barbFlush.castState).toBeUndefined()
+    expect(barbFlush.states.has(174)).toBe(false)
+    expect(barbFlush.x).toBe(100)
 
     // In-melee Attack1 fallback for #151 Whirlwind
     const wWwMelee = createWorld(2)

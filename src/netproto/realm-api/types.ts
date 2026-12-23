@@ -98,6 +98,12 @@ export type RealmApiErrorCode =
   | 'GAME_TICKET_EXPIRED'
   | 'GAME_CREATE_FAILED'
   | 'GAME_JOIN_FAILED'
+  | 'FRIEND_LIMIT_REACHED'
+  | 'FRIEND_ALREADY_ADDED'
+  | 'FRIEND_NOT_FOUND'
+  | 'SQUELCH_LIMIT_REACHED'
+  | 'SQUELCH_ALREADY_ADDED'
+  | 'SQUELCH_NOT_FOUND'
   | 'SERVER_DOWN'
   | 'SERVER_FULL'
   | 'PAYLOAD_TOO_LARGE'
@@ -106,6 +112,9 @@ export type RealmApiErrorCode =
   | 'CONFLICT'
   | 'INTERNAL_ERROR'
   | 'PROTOCOL_ERROR'
+  | 'RESUME_INVALID'
+  | 'RESUME_EXPIRED'
+  | 'RESUME_BUFFER_OVERFLOW'
 
 export interface RealmApiErrorResponse {
   readonly ok: false
@@ -190,6 +199,20 @@ export interface RealmLoginResponse {
 
 export interface RealmLogoutResponse {
   readonly ok?: true | undefined
+}
+
+export interface RealmChangePasswordRequest {
+  readonly currentPassword: string
+  readonly newPassword: string
+  readonly keepCurrentSession?: boolean | undefined
+}
+
+export interface RealmChangePasswordResponse {
+  readonly account: RealmAccountInfo
+  readonly revokedSessions: number
+  readonly closedChatSockets: number
+  readonly currentSessionRevoked: boolean
+  readonly upgradedFromLegacyHash?: boolean | undefined
 }
 
 export interface RealmListRealmsResponse {
@@ -317,6 +340,67 @@ export interface RealmHealthResponse {
   readonly version: string
 }
 
+export type RealmFriendStatus = 'offline' | 'online' | 'in_game'
+
+export interface RealmFriendEntry {
+  readonly slot: number
+  readonly username: string
+  readonly mutual: boolean
+  readonly status: RealmFriendStatus
+  readonly charName?: string | undefined
+  readonly channel?: string | undefined
+  readonly gameName?: string | undefined
+  readonly isPrivateGame?: boolean | undefined
+}
+
+export interface RealmListFriendsResponse {
+  readonly friends: readonly RealmFriendEntry[]
+  readonly maxFriends: number
+}
+
+export interface RealmAddFriendRequest {
+  readonly username: string
+}
+
+export interface RealmAddFriendResponse {
+  readonly friend: RealmFriendEntry
+  readonly friends: readonly RealmFriendEntry[]
+  readonly maxFriends: number
+}
+
+export interface RealmRemoveFriendResponse {
+  readonly removed: string
+  readonly friends: readonly RealmFriendEntry[]
+  readonly maxFriends: number
+}
+
+export interface RealmListSquelchResponse {
+  readonly squelched: readonly string[]
+  readonly maxSquelched: number
+}
+
+export interface RealmAddSquelchRequest {
+  readonly username: string
+}
+
+export interface RealmAddSquelchResponse {
+  readonly squelchedAccount: string
+  readonly squelched: readonly string[]
+  readonly maxSquelched: number
+}
+
+export interface RealmRemoveSquelchResponse {
+  readonly removed: string
+  readonly squelched: readonly string[]
+  readonly maxSquelched: number
+}
+
+export interface RealmMotdResponse {
+  readonly motd: string
+  readonly lines: readonly string[]
+  readonly updatedAt: number | null
+}
+
 // ─── Chat WebSocket Contracts (`/ws/chat`) ───────────────────────────────────
 
 export type RealmChatC2sMessage =
@@ -344,9 +428,61 @@ export interface RealmGameHelloC2s {
   readonly version: number
 }
 
+export interface RealmGameResumeHelloC2s {
+  readonly sessionToken: string
+  readonly gameSessionId: string
+  readonly gameId: number
+  readonly charName: string
+  readonly version: number
+  readonly resumeToken: string
+  readonly lastAckSeq: number
+}
+
 export type RealmGameHelloS2c =
-  | { readonly ok: true; readonly gameId: number }
+  | {
+      readonly ok: true
+      readonly gameId: number
+      readonly resumed?: boolean | undefined
+      readonly resumeToken?: string | undefined
+      readonly resumeGraceMs?: number | undefined
+      readonly serverSeq?: number | undefined
+      readonly serverAckSeq?: number | undefined
+    }
   | { readonly ok: false; readonly code: string; readonly message: string }
+
+export interface RealmSessionResumeConfig {
+  /** Automatically attempt `/ws/game` HELLO resume on unexpected in-game WS drops. Default `true`. */
+  readonly enabled?: boolean | undefined
+  /** Max reconnect attempts after an unexpected drop before falling back to `onGameDisconnected`. Default `3`. */
+  readonly maxAttempts?: number | undefined
+  /** Backoff delays in ms before each resume attempt (clamped to last entry if `maxAttempts > length`). Default `[200, 500, 1000]`. */
+  readonly retryDelaysMs?: readonly number[] | undefined
+  /** Outbound `0x03 ACK` frame-count watermark threshold. Default `16`. */
+  readonly ackThresholdFrames?: number | undefined
+  /** Outbound `0x03 ACK` byte watermark threshold. Default `32_768`. */
+  readonly ackThresholdBytes?: number | undefined
+  /** Lazy `0x03 ACK` flush interval in ms while unacked S2C frames exist (`0` disables timer). Default `1_000`. */
+  readonly ackIntervalMs?: number | undefined
+}
+
+export type RealmGameResumeEvent =
+  | {
+      readonly kind: 'reconnecting'
+      readonly attempt: number
+      readonly lastAckSeq: number
+    }
+  | {
+      readonly kind: 'resumed'
+      readonly attempt: number
+      readonly lastAckSeq: number
+    }
+  | {
+      readonly kind: 'failed'
+      readonly attempt: number
+      readonly lastAckSeq: number
+      readonly code?: string | undefined
+      readonly message: string
+    }
 
 // ─── Flow Configuration ──────────────────────────────────────────────────────
 
@@ -364,6 +500,7 @@ export interface RealmOnlineFlowConfig {
   readonly wsConnectTimeoutMs?: number | undefined
   readonly gameHandshakeTimeoutMs?: number | undefined
   readonly chatWsPath?: string | undefined
+  readonly sessionResume?: RealmSessionResumeConfig | undefined
 }
 
 // ─── Pure ES2022 Base64 & Character Summary Helpers ──────────────────────────

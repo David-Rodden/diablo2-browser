@@ -369,6 +369,12 @@ import {
 } from './replay-kernel-113c'
 import { CLIENTS_GetPlayerUnit113c, SUNIT_FreeUnit113c } from './replay-final11-113c'
 import {
+  getRoomControlKernelState113c,
+  invokeRoomControlPostSpawnSync113c,
+  pruneRoomControlKernelStateIfDefault113c,
+  spawnDcloneAtRoomForRoomControl113c,
+} from './room-controls-hooks-113c.ts'
+import {
   EVENT_DeleteEventByArg14_113c,
   EVENT_FreeNode113c,
   EVENT_SetEventFull113c,
@@ -1285,6 +1291,29 @@ export function MONUMOD_SpawnSuperUniqueMonsterPack_6FC451F0_113c(
   const bAutoPos = u8(m, pSuRec + 0x24)
   const spawnX = bAutoPos !== 0 ? 0 : nX
   const spawnY = bAutoPos !== 0 ? 0 : nY
+
+  const rc = getRoomControlKernelState113c(m, pGame >>> 0)
+  if (rc !== undefined && rc.dcloneArmed) {
+    rc.dcloneArmed = false
+    let pDclone = spawnDcloneAtRoomForRoomControl113c(m, pGame >>> 0, pRoom >>> 0, nX | 0, nY | 0, 4)
+    if (pDclone === 0 && (bAutoPos !== 0 || nX !== 0 || nY !== 0)) {
+      // superuniques.bin +0x24 AutoPos=1: widen search radius around preset coords for size-3 333.
+      pDclone = spawnDcloneAtRoomForRoomControl113c(m, pGame >>> 0, pRoom >>> 0, nX | 0, nY | 0, 8)
+    }
+    if (pDclone === 0 && (nX !== 0 || nY !== 0)) {
+      pDclone = spawnDcloneAtRoomForRoomControl113c(m, pGame >>> 0, pRoom >>> 0, 0, 0, 8)
+    }
+    if (pDclone === 0) {
+      // Roll back one-shot armed state so Diablo Clone stays armed for the next valid SuperUnique.
+      rc.dcloneArmed = true
+      return 0
+    }
+    const repByteOff = (pGame + 0x1d30 + (nSuperUniqueId >> 3)) >>> 0
+    w8(m, repByteOff, u8(m, repByteOff) | (1 << (nSuperUniqueId & 7)))
+    invokeRoomControlPostSpawnSync113c(m, pGame >>> 0)
+    pruneRoomControlKernelStateIfDefault113c(m, pGame >>> 0)
+    return pDclone >>> 0
+  }
 
   const suOverride = superUniqueSpawnOverrides.get(m)
   if (suOverride !== undefined) {
@@ -3802,6 +3831,10 @@ export function C2S_ExecuteEntityInteractionOrRunToTarget_6FCF01D0_113c(
     }
 
     case 4: {
+      const rc = getRoomControlKernelState113c(m, pGame >>> 0)
+      if (rc !== undefined && rc.disableLoot) {
+        return 0
+      }
       const pTarget = SUNIT_GetServerUnit113c(m, pGame, 4, dwTargetGuid)
       if (pTarget === 0) {
         return 1

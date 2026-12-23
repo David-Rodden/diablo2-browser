@@ -101,6 +101,12 @@ export type RealmDomainErrorCode =
   | 'GAME_LADDER_MISMATCH'
   | 'INVALID_GAME_TICKET'
   | 'GAME_TICKET_EXPIRED'
+  | 'FRIEND_LIMIT_REACHED'
+  | 'FRIEND_ALREADY_ADDED'
+  | 'FRIEND_NOT_FOUND'
+  | 'SQUELCH_LIMIT_REACHED'
+  | 'SQUELCH_ALREADY_ADDED'
+  | 'SQUELCH_NOT_FOUND'
   | 'SERVER_FULL'
   | 'BAD_REQUEST'
   | 'STORAGE_ERROR'
@@ -448,6 +454,39 @@ export interface LadderStore {
   getAll(): Promise<readonly RealmLadderStoredEntry[]>
 }
 
+export interface RealmSocialRecord {
+  /** Canonical display username of the owner account. */
+  readonly accountName: string
+  /** Ordered list of friend display account names (1-based Battle.net slot order). */
+  readonly friends: readonly string[]
+  /** Ordered list of squelched/ignored display account names. */
+  readonly squelched: readonly string[]
+  /** Last modification epoch ms. */
+  readonly updatedAt: number
+}
+
+export interface SocialStore {
+  get(accountName: string): Promise<RealmSocialRecord | null>
+  /** Persists the social record for `record.accountName` atomically. */
+  save(record: RealmSocialRecord): Promise<RealmSocialRecord>
+  /** Lists all persisted social records (for recovery / SQLite migration). */
+  listAll(): Promise<readonly RealmSocialRecord[]>
+  /** Optional per-account serialization hook for atomic read-modify-write sequences. */
+  withSocialLock?<T>(accountName: string, fn: () => Promise<T>): Promise<T>
+}
+
+export interface RealmMotdRecord {
+  /** Sanitized multi-line MOTD text (`''` means explicitly cleared / disabled). */
+  readonly text: string
+  readonly updatedAt: number
+  readonly updatedBy?: string | undefined
+}
+
+export interface MotdStore {
+  get(): Promise<RealmMotdRecord | null>
+  set(record: RealmMotdRecord): Promise<RealmMotdRecord>
+}
+
 export interface RealmStorageStats {
   getStorageErrorCount(): number
 }
@@ -458,6 +497,8 @@ export interface RealmStorage {
   readonly locks: CharacterLockStore
   readonly ladder: LadderStore
   readonly sessions?: SessionStore | undefined
+  readonly social?: SocialStore | undefined
+  readonly motd?: MotdStore | undefined
   readonly stats: RealmStorageStats
 }
 

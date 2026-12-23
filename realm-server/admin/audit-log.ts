@@ -85,7 +85,7 @@ function isSensitiveAuditKey(key: string): boolean {
   return SENSITIVE_AUDIT_KEY_RE.test(normalized)
 }
 
-/** Strips CR/LF/control bytes, scrubs inline bearer/query tokens, and bounds text length. */
+/** Strips CR/LF/control bytes, scrubs inline bearer/query tokens, and bounds text length without splitting UTF-16 surrogate pairs. */
 export function sanitizeAuditText(raw: string, maxLength = MAX_STRING_LENGTH): string {
   const scrubbed = raw
     .replace(CTRL_AND_NEWLINE_RE, ' ')
@@ -93,7 +93,16 @@ export function sanitizeAuditText(raw: string, maxLength = MAX_STRING_LENGTH): s
     .replace(QUERY_SECRET_RE, `$1${REDACTED}`)
     .trim()
   if (scrubbed.length <= maxLength) return scrubbed
-  return `${scrubbed.slice(0, Math.max(0, maxLength - 3))}...`
+  let cut = Math.max(0, maxLength - 3)
+  while (cut > 0) {
+    const code = scrubbed.charCodeAt(cut - 1)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      cut--
+    } else {
+      break
+    }
+  }
+  return `${scrubbed.slice(0, cut)}...`
 }
 
 function sanitizeAuditValue(value: unknown, depth: number, seen: WeakSet<object>): unknown {

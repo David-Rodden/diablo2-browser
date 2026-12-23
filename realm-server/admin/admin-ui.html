@@ -612,6 +612,7 @@
     }
 
     .modal-backdrop.open { display: flex; }
+    #auth-modal { z-index: 120; }
 
     .modal-box {
       width: 100%;
@@ -1013,6 +1014,86 @@
       word-break: break-word;
     }
 
+    /* Server Drain Control Card & Force-Close Modal */
+    .drain-card-active {
+      border-color: rgba(226, 162, 59, 0.55);
+      border-top: 2px solid var(--amber);
+    }
+    .drain-card-expired {
+      border-color: rgba(201, 74, 74, 0.58);
+      border-top: 2px solid var(--crimson);
+    }
+    .drain-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid rgba(226, 162, 59, 0.42);
+      background: linear-gradient(90deg, rgba(226, 162, 59, 0.14) 0%, rgba(201, 74, 74, 0.08) 100%);
+    }
+    .drain-card-expired .drain-banner {
+      border-color: rgba(201, 74, 74, 0.5);
+      background: linear-gradient(90deg, rgba(201, 74, 74, 0.16) 0%, rgba(226, 162, 59, 0.08) 100%);
+    }
+    .drain-banner-main {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+      flex: 1 1 240px;
+    }
+    .drain-banner-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .drain-banner-details {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      word-break: break-word;
+    }
+    .drain-countdown {
+      font-family: var(--font-mono);
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--amber);
+      padding: 4px 10px;
+      border-radius: var(--radius-sm);
+      background: rgba(14, 18, 27, 0.72);
+      border: 1px solid rgba(226, 162, 59, 0.35);
+      white-space: nowrap;
+    }
+    .drain-card-expired .drain-countdown {
+      color: #f08a8a;
+      border-color: rgba(201, 74, 74, 0.45);
+    }
+    .drain-actions-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .modal-box-wide {
+      max-width: 480px;
+    }
+    .fc-warn-normal {
+      border-color: rgba(226, 162, 59, 0.45);
+      background: var(--amber-dim);
+      color: #f3d28c;
+      margin-top: 0;
+    }
+    .fc-warn-sandbox {
+      border-color: rgba(168, 117, 232, 0.5);
+      background: var(--purple-dim);
+      color: #dec7fa;
+      margin-top: 0;
+    }
+
     /* Responsive adjustments for 800x600 */
     @media (max-width: 900px) {
       .sidebar { width: 178px; flex-basis: 178px; }
@@ -1029,6 +1110,7 @@
       .mock-toolbar .field { min-width: 110px; }
       .mock-subtabs { gap: 4px; }
       .mock-subtab { padding: 5px 9px; font-size: 11px; }
+      .drain-countdown { font-size: 15px; padding: 3px 8px; }
       .split-grid { grid-template-columns: 1fr; }
     }
   </style>
@@ -1108,6 +1190,59 @@
         <section class="tab-panel active" id="tab-status">
           <div class="kpi-grid" id="status-kpis"></div>
 
+          <div class="card" id="drain-control-card">
+            <div class="card-header">
+              <div class="mock-title-wrap">
+                <h2 class="card-title" data-i18n="drain.title">Server Drain Mode</h2>
+                <span class="badge badge-ok" id="drain-status-badge" data-i18n="drain.badgeNormal">NORMAL</span>
+              </div>
+              <span class="muted" data-i18n="drain.subtitle">Blocks new game creation (503 SERVER_DRAINING) while active rooms finish</span>
+            </div>
+
+            <div class="drain-banner hidden" id="drain-active-banner">
+              <div class="drain-banner-main">
+                <div class="drain-banner-title" id="drain-banner-title"></div>
+                <div class="drain-banner-details" id="drain-banner-details"></div>
+              </div>
+              <div class="drain-countdown" id="drain-countdown-display"></div>
+            </div>
+
+            <div class="form-grid">
+              <div class="field">
+                <label for="drain-reason-input" data-i18n="drain.reasonLabel">Maintenance Reason (Optional)</label>
+                <input class="input" id="drain-reason-input" type="text" maxlength="200" placeholder="Scheduled maintenance..." data-i18n-placeholder="drain.reasonPlaceholder" />
+              </div>
+              <div class="field">
+                <label for="drain-timeout-select" data-i18n="drain.timeoutLabel">Auto-Close Countdown</label>
+                <select class="select" id="drain-timeout-select">
+                  <option value="" data-i18n="drain.timeoutManual">Manual (no auto-close)</option>
+                  <option value="60" data-i18n="drain.timeout1m">1 minute (60s)</option>
+                  <option value="300" data-i18n="drain.timeout5m">5 minutes (300s)</option>
+                  <option value="600" data-i18n="drain.timeout10m">10 minutes (600s)</option>
+                  <option value="900" data-i18n="drain.timeout15m">15 minutes (900s)</option>
+                  <option value="1800" data-i18n="drain.timeout30m">30 minutes (1800s)</option>
+                  <option value="custom" data-i18n="drain.timeoutCustom">Custom (seconds)</option>
+                </select>
+              </div>
+              <div class="field hidden" id="drain-custom-timeout-field">
+                <label for="drain-custom-timeout-input" data-i18n="drain.customTimeoutLabel">Custom Timeout (1–86400s)</label>
+                <input class="input mono" id="drain-custom-timeout-input" type="number" min="1" max="86400" step="1" placeholder="120" data-i18n-placeholder="drain.customTimeoutPlaceholder" />
+              </div>
+            </div>
+
+            <div class="drain-actions-bar">
+              <label class="toggle-label">
+                <input type="checkbox" id="drain-broadcast-toggle" checked />
+                <span data-i18n="drain.broadcastToggle">Broadcast global maintenance notice (S2C 0x26 + /ws/chat)</span>
+              </label>
+              <div class="form-row">
+                <button class="btn btn-danger" id="btn-drain-enable" type="button" data-i18n="drain.enableBtn">Enable Drain Mode</button>
+                <button class="btn btn-primary hidden" id="btn-drain-update" type="button" data-i18n="drain.updateBtn">Update Drain</button>
+                <button class="btn btn-ok hidden" id="btn-drain-disable" type="button" data-i18n="drain.disableBtn">Cancel Drain</button>
+              </div>
+            </div>
+          </div>
+
           <div class="card">
             <div class="card-header">
               <h2 class="card-title" data-i18n="status.histTitle">Tick Duration Histogram (40 ms Budget / 25 FPS)</h2>
@@ -1168,10 +1303,11 @@
                     <th data-i18n="th.uptime">Uptime</th>
                     <th data-i18n="th.worker">Worker</th>
                     <th data-i18n="th.tickAvgP99">Tick Avg / P99</th>
+                    <th data-i18n="th.action">Action</th>
                   </tr>
                 </thead>
                 <tbody id="rooms-tbody">
-                  <tr><td colspan="9" class="empty-row" data-i18n="rooms.empty">No active rooms.</td></tr>
+                  <tr><td colspan="10" class="empty-row" data-i18n="rooms.empty">No active rooms.</td></tr>
                 </tbody>
               </table>
             </div>
@@ -1183,9 +1319,11 @@
                 <h2 class="card-title" id="room-detail-title">Room Detail</h2>
                 <span class="badge badge-purple hidden" id="room-detail-mock-badge">MOCK</span>
                 <span class="badge badge-sky hidden" id="room-detail-paused-badge">PAUSED</span>
+                <span class="badge badge-warn hidden" id="room-detail-locked-badge">LOCKED</span>
                 <span class="badge badge-purple hidden" id="room-detail-sandbox-badge">SANDBOX</span>
               </div>
               <div class="form-row">
+                <button class="btn btn-sm btn-danger" id="btn-room-force-close" type="button" data-i18n="rooms.forceCloseDetailBtn">Force Close Room</button>
                 <button class="btn btn-sm" id="btn-room-detail-refresh" type="button" data-i18n="rooms.reload">Reload Room</button>
                 <button class="btn btn-sm" id="btn-room-detail-close" type="button" data-i18n="common.close">Close</button>
               </div>
@@ -1690,6 +1828,34 @@
     </div>
   </div>
 
+  <!-- Force-Close Room Confirmation Modal -->
+  <div class="modal-backdrop" id="force-close-modal" role="dialog" aria-modal="true" aria-labelledby="fc-modal-title">
+    <div class="modal-box modal-box-wide">
+      <h2 class="modal-title" id="fc-modal-title" data-i18n="rooms.forceCloseTitle">Force-Close Room</h2>
+      <p class="modal-desc" id="fc-room-summary"></p>
+      <div class="inline-alert fc-warn-normal" id="fc-save-warning"></div>
+      <form id="force-close-form" style="margin-top: 12px;">
+        <div class="field" style="margin-bottom: 10px;">
+          <label for="fc-reason-input" data-i18n="rooms.forceCloseReasonLabel">Close Reason (Audit Log)</label>
+          <input class="input" id="fc-reason-input" type="text" maxlength="200" placeholder="Closed by administrator" data-i18n-placeholder="rooms.forceCloseReasonDefault" />
+        </div>
+        <div class="field" style="margin-bottom: 8px;">
+          <label class="toggle-label" style="margin-bottom: 6px; text-transform: none; letter-spacing: 0;">
+            <input type="checkbox" id="fc-broadcast-toggle" checked />
+            <span data-i18n="rooms.forceCloseBroadcastToggle">Send pre-close S2C 0x26 notice to room players</span>
+          </label>
+          <input class="input" id="fc-broadcast-input" type="text" maxlength="255" placeholder="Optional custom S2C 0x26 message (blank = auto from reason)" data-i18n-placeholder="rooms.forceCloseBroadcastPh" />
+          <div class="byte-counter" id="fc-broadcast-byte-counter">0 / 255 bytes</div>
+        </div>
+        <div id="fc-error" class="inline-alert error hidden"></div>
+        <div class="modal-actions">
+          <button class="btn" id="btn-fc-cancel" type="button" data-i18n="common.cancel">Cancel</button>
+          <button class="btn btn-danger" id="btn-fc-ok" type="submit" data-i18n="rooms.forceCloseConfirmOk">Force Close Room</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
   <script>
@@ -1720,6 +1886,7 @@
           'conn.locked': 'Locked',
           'conn.connecting': 'Connecting...',
           'conn.connected': 'Connected',
+          'conn.draining': 'Draining',
           'conn.unauthorized': 'Unauthorized',
           'nav.status': 'Status',
           'nav.rooms': 'Rooms',
@@ -1899,6 +2066,54 @@
           'status.histMax': 'max',
           'status.histOverruns': 'overruns',
           'status.histBarTitle': '{label}: {count} ticks',
+          'status.stateOk': 'OK',
+          'status.stateDraining': 'DRAINING',
+          'status.stateShuttingDown': 'SHUTTING DOWN',
+          'drain.title': 'Server Drain Mode',
+          'drain.subtitle': 'Blocks new game creation (503 SERVER_DRAINING) while active rooms finish',
+          'drain.badgeNormal': 'NORMAL',
+          'drain.badgeDraining': 'DRAINING',
+          'drain.badgeExpired': 'EXPIRED',
+          'drain.badgeAutoClosing': 'AUTO-CLOSING',
+          'drain.bannerActiveTitle': 'Server is draining — new game creation is blocked (503 SERVER_DRAINING).',
+          'drain.bannerManual': 'MANUAL',
+          'drain.bannerExpired': 'EXPIRED',
+          'drain.bannerAutoClosing': 'CLOSING...',
+          'drain.bannerMetaRooms': 'Active rooms: {rooms} · Online players: {players}',
+          'drain.bannerMetaStarted': 'Started: {time}Z',
+          'drain.bannerMetaReason': 'Reason: {reason}',
+          'drain.bannerMetaAutoClosed': 'Auto-closed rooms: {n}',
+          'drain.reasonLabel': 'Maintenance Reason (Optional)',
+          'drain.reasonPlaceholder': 'Scheduled maintenance...',
+          'drain.timeoutLabel': 'Auto-Close Countdown',
+          'drain.timeoutManual': 'Manual (no auto-close)',
+          'drain.timeout1m': '1 minute (60s)',
+          'drain.timeout5m': '5 minutes (300s)',
+          'drain.timeout10m': '10 minutes (600s)',
+          'drain.timeout15m': '15 minutes (900s)',
+          'drain.timeout30m': '30 minutes (1800s)',
+          'drain.timeoutCustom': 'Custom (seconds)',
+          'drain.customTimeoutLabel': 'Custom Timeout (1–86400s)',
+          'drain.customTimeoutPlaceholder': '120',
+          'drain.broadcastToggle': 'Broadcast global maintenance notice (S2C 0x26 + /ws/chat)',
+          'drain.enableBtn': 'Enable Drain Mode',
+          'drain.updateBtn': 'Update Drain',
+          'drain.disableBtn': 'Cancel Drain',
+          'drain.enableConfirmTitle': 'Enable Server Drain Mode',
+          'drain.enableConfirmMsgCountdown': 'Enable server drain mode? New game creation will immediately return 503 SERVER_DRAINING. Active rooms ({rooms} rooms, {players} players) may keep playing until they end naturally or the {sec}s countdown expires (remaining rooms will be force-closed and saved).',
+          'drain.enableConfirmMsgManual': 'Enable server drain mode without countdown? New game creation will immediately return 503 SERVER_DRAINING while existing rooms ({rooms} rooms, {players} players) finish naturally.',
+          'drain.enableConfirmOk': 'Enable Drain',
+          'drain.updateConfirmTitle': 'Update Drain Settings',
+          'drain.updateConfirmMsgCountdown': 'Update active server drain mode with a new {sec}s auto-close countdown? Active rooms: {rooms}, online players: {players}.',
+          'drain.updateConfirmMsgManual': 'Update active server drain mode to manual (clears any active auto-close countdown)? Active rooms: {rooms}, online players: {players}.',
+          'drain.updateConfirmOk': 'Update Drain',
+          'drain.disableConfirmTitle': 'Cancel Server Drain Mode',
+          'drain.disableConfirmMsg': 'Cancel drain mode and immediately re-open new game creation (POST /api/v1/games)? Any active countdown timer will be cancelled.',
+          'drain.disableConfirmOk': 'Cancel Drain',
+          'drain.enableSuccess': 'Server drain mode enabled (active rooms: {rooms}).',
+          'drain.updateSuccess': 'Server drain settings updated (active rooms: {rooms}).',
+          'drain.disableSuccess': 'Server drain mode cancelled; new games are open.',
+          'drain.errInvalidTimeout': 'Custom timeout must be a valid number between 1 and 86400 seconds.',
           'rooms.activeTitle': 'Active Game Rooms',
           'rooms.hint': 'Click any room row to inspect players and send a room broadcast',
           'rooms.loadMock': 'Load Mock Preview Room',
@@ -1912,7 +2127,24 @@
           'rooms.kvTickAvg': 'Tick Avg',
           'rooms.kvTickP99': 'Tick P99',
           'rooms.quickBcSent': 'Sent S2C 0x26 to room #{id} ({n} recipients).',
+          'rooms.lockedBadge': 'LOCKED',
           'rooms.kickFromRoomReason': 'Kicked from room by administrator',
+          'rooms.forceCloseBtn': 'Force Close',
+          'rooms.forceCloseDetailBtn': 'Force Close Room',
+          'rooms.forceCloseTitle': 'Force-Close Room',
+          'rooms.forceCloseSummary': 'Room #{id} — "{name}" ({players} online player(s))',
+          'rooms.forceCloseWarnNormal': 'Normal room: all attached players will have their .d2s saves persisted before disconnect, pending joins will be cancelled, and all character locks will be released.',
+          'rooms.forceCloseWarnSandbox': 'SANDBOX room: players will be kicked and locks released WITHOUT saving .d2s progress or updating the ladder.',
+          'rooms.forceCloseReasonLabel': 'Close Reason (Audit Log)',
+          'rooms.forceCloseReasonDefault': 'Closed by administrator',
+          'rooms.forceCloseBroadcastToggle': 'Send pre-close S2C 0x26 notice to room players',
+          'rooms.forceCloseBroadcastPh': 'Optional custom S2C 0x26 message (blank = auto from reason)',
+          'rooms.forceCloseConfirmOk': 'Force Close Room',
+          'rooms.forceCloseSuccess': 'Force-closed room #{id} "{name}" (kicked: {kicked}, saved: {saved}, cancelled joins: {cancelled}).',
+          'rooms.forceCloseMockToast': '[MOCK] Simulated force-close of preview room "{name}".',
+          'rooms.forceCloseMockLogTitle': 'Force-Close Room',
+          'rooms.forceCloseErrBroadcastTooLong': 'Custom broadcast message exceeds 255 UTF-8 bytes ({len} / 255 bytes).',
+          'rooms.forceCloseErrBroadcastCtrl': 'Custom broadcast message must not contain control characters.',
           'players.title': 'Online In-Game Players',
           'players.kickReasonPlaceholder': 'Default kick reason...',
           'players.defaultKickReason': 'Kicked by administrator',
@@ -2043,7 +2275,7 @@
           'mock.title': 'Room Controls & Modifiers',
           'mock.banner': 'Frontend mock only — does not mutate real rooms or player saves',
           'mock.sandbox': 'Sandbox Isolation (Mock): no save persistence / no ladder',
-          'mock.liveBanner': 'LIVE controls mutate this real room immediately & write audit logs; PLANNED items remain frontend previews.',
+          'mock.liveBanner': 'All 55 room controls are LIVE — changes mutate this real room immediately & write audit logs.',
           'mock.liveSandbox': 'Sandbox Isolation (Irreversible once ON): blocks .d2s saves & ladder updates',
           'mock.liveSandboxLocked': 'Sandbox Active (Irreversible): .d2s saves & ladder updates disabled',
           'mock.liveBadge': 'LIVE',
@@ -2060,15 +2292,26 @@
           'mock.liveConfirmMsg': 'Execute "{name}" in live room #{id} now?',
           'mock.liveConfirmOk': 'Execute Now',
           'mock.liveResetConfirmTitle': 'Reset All Live Room Modifiers',
-          'mock.liveResetConfirmMsg': 'Revert all active modifiers (including Pause / Gold Rain / All Cows) in room #{id}? Sandbox Mode stays locked if already enabled.',
+          'mock.liveResetConfirmMsg': 'Revert all active modifiers, unlock the room, and restore default max players in room #{id}? Sandbox Mode stays locked if already enabled.',
           'mock.liveResetDoneToast': '[LIVE] Reset all modifiers in room #{id}.',
           'mock.liveToastApplied': '[LIVE] {name}: {detail}',
           'mock.liveToastRemoved': '[LIVE] Stopped {name}',
+          'mock.liveToastExpired': '[LIVE] Expired: {name}',
           'mock.liveSandboxEnabledToast': '[LIVE] Sandbox Mode enabled (irreversible) for room #{id}.',
           'mock.liveKillDetail': 'killed {killed}, dropped {drops} ({scope})',
           'mock.liveCowDetail': 'converted {converted} -> Hell Bovines',
           'mock.liveCowRevertDetail': 'restored {reverted} monster(s)',
           'mock.liveGoldDetail': '{piles} initial pile(s), {gold}g (3-4 waves/sec)',
+          'mock.liveClearGroundDetail': 'cleared {cleared} ground item(s), kept {kept}',
+          'mock.liveForceSaveDetail': 'saved {saved} player(s)',
+          'mock.liveForceSaveSandboxDetail': 'skipped (Sandbox Mode disables .d2s saves)',
+          'mock.liveRecallTownDetail': 'recalled {recalled}, in town {inTown}',
+          'mock.liveExtendEmptyDetail': 'empty lifetime {extend}',
+          'mock.livePolymorphDetail': 'morphed {converted} monster(s)',
+          'mock.liveAllDiablosDetail': 'converted {converted} -> Diablo',
+          'mock.liveDropBossDetail': 'spawned {boss} near {target}',
+          'mock.liveSecretPortalDetail': 'opened {portal} portal (L{dest})',
+          'mock.livePresetDetail': 'applied {count} modifier(s)',
           'mock.noneActive': 'None active',
           'mock.resetAll': 'Reset All',
           'mock.duration': 'Duration',
@@ -2295,6 +2538,7 @@
           'conn.locked': '未解锁',
           'conn.connecting': '连接中...',
           'conn.connected': '已连接',
+          'conn.draining': '排空中',
           'conn.unauthorized': '未授权',
           'nav.status': '状态',
           'nav.rooms': '房间',
@@ -2474,6 +2718,54 @@
           'status.histMax': '峰值',
           'status.histOverruns': '超时',
           'status.histBarTitle': '{label}：{count} 帧',
+          'status.stateOk': '正常',
+          'status.stateDraining': '排空中',
+          'status.stateShuttingDown': '关停中',
+          'drain.title': '服务端排空模式（Drain）',
+          'drain.subtitle': '拒绝新房间创建（503 SERVER_DRAINING），允许现有房间正常结束',
+          'drain.badgeNormal': '正常',
+          'drain.badgeDraining': '排空中',
+          'drain.badgeExpired': '已到期',
+          'drain.badgeAutoClosing': '自动关房中',
+          'drain.bannerActiveTitle': '服务器正在排空 — 已拒绝新房间创建（503 SERVER_DRAINING）。',
+          'drain.bannerManual': '手动排空',
+          'drain.bannerExpired': '已到期',
+          'drain.bannerAutoClosing': '关房中...',
+          'drain.bannerMetaRooms': '活跃房间：{rooms} · 在线玩家：{players}',
+          'drain.bannerMetaStarted': '开始时间：{time}Z',
+          'drain.bannerMetaReason': '原因：{reason}',
+          'drain.bannerMetaAutoClosed': '已自动关房：{n}',
+          'drain.reasonLabel': '维护原因（可选）',
+          'drain.reasonPlaceholder': '计划维护...',
+          'drain.timeoutLabel': '自动关房倒计时',
+          'drain.timeoutManual': '手动（不自动关房）',
+          'drain.timeout1m': '1 分钟（60 秒）',
+          'drain.timeout5m': '5 分钟（300 秒）',
+          'drain.timeout10m': '10 分钟（600 秒）',
+          'drain.timeout15m': '15 分钟（900 秒）',
+          'drain.timeout30m': '30 分钟（1800 秒）',
+          'drain.timeoutCustom': '自定义（秒）',
+          'drain.customTimeoutLabel': '自定义倒计时（1–86400 秒）',
+          'drain.customTimeoutPlaceholder': '120',
+          'drain.broadcastToggle': '发送全服维护公告（S2C 0x26 + /ws/chat）',
+          'drain.enableBtn': '开启排空模式',
+          'drain.updateBtn': '更新排空设置',
+          'drain.disableBtn': '取消排空',
+          'drain.enableConfirmTitle': '开启服务端排空模式',
+          'drain.enableConfirmMsgCountdown': '确定开启服务端排空模式？新房间创建将立即返回 503 SERVER_DRAINING。现有房间（{rooms} 个房间，{players} 名玩家）可继续游玩直至自然结束，或在 {sec} 秒倒计时到期后被强制存盘关闭。',
+          'drain.enableConfirmMsgManual': '确定开启手动排空模式（无自动倒计时）？新房间创建将立即返回 503 SERVER_DRAINING，现有房间（{rooms} 个房间，{players} 名玩家）可正常游玩至自然结束。',
+          'drain.enableConfirmOk': '确认开启排空',
+          'drain.updateConfirmTitle': '更新排空设置',
+          'drain.updateConfirmMsgCountdown': '确定将当前排空模式的倒计时更新为 {sec} 秒？当前活跃房间：{rooms}，在线玩家：{players}。',
+          'drain.updateConfirmMsgManual': '确定将当前排空模式改为手动（清除现有倒计时）？当前活跃房间：{rooms}，在线玩家：{players}。',
+          'drain.updateConfirmOk': '确认更新',
+          'drain.disableConfirmTitle': '取消服务端排空模式',
+          'drain.disableConfirmMsg': '确定取消排空模式并立即恢复新房间创建（POST /api/v1/games）？任何进行中的倒计时也将被取消。',
+          'drain.disableConfirmOk': '确认取消排空',
+          'drain.enableSuccess': '已开启服务端排空模式（活跃房间：{rooms}）。',
+          'drain.updateSuccess': '已更新服务端排空设置（活跃房间：{rooms}）。',
+          'drain.disableSuccess': '已取消排空模式，现已恢复创建新房间。',
+          'drain.errInvalidTimeout': '自定义倒计时必须为 1 到 86400 之间的有效秒数。',
           'rooms.activeTitle': '活跃游戏房间',
           'rooms.hint': '点击任意房间行可查看玩家并发送房间广播',
           'rooms.loadMock': '加载演示房间',
@@ -2487,7 +2779,24 @@
           'rooms.kvTickAvg': '帧均值',
           'rooms.kvTickP99': '帧 P99',
           'rooms.quickBcSent': '已向房间 #{id} 发送 S2C 0x26（{n} 位接收者）。',
+          'rooms.lockedBadge': '已锁定',
           'rooms.kickFromRoomReason': '被管理员移出房间',
+          'rooms.forceCloseBtn': '强制关房',
+          'rooms.forceCloseDetailBtn': '强制关闭房间',
+          'rooms.forceCloseTitle': '强制关闭房间',
+          'rooms.forceCloseSummary': '房间 #{id} — "{name}"（当前 {players} 名在线玩家）',
+          'rooms.forceCloseWarnNormal': '普通房间：断开连接前将为所有在线玩家保存 .d2s 存档、取消待进入票据，并完整释放全部角色锁。',
+          'rooms.forceCloseWarnSandbox': '沙箱房间：将直接踢出玩家并释放角色锁，不会保存 .d2s 进度或更新天梯。',
+          'rooms.forceCloseReasonLabel': '关房原因（写入审计日志）',
+          'rooms.forceCloseReasonDefault': '管理员强制关闭',
+          'rooms.forceCloseBroadcastToggle': '关房前向房间玩家发送 S2C 0x26 通知',
+          'rooms.forceCloseBroadcastPh': '可选自定义 S2C 0x26 消息（留空则按关房原因自动生成）',
+          'rooms.forceCloseConfirmOk': '确认强制关房',
+          'rooms.forceCloseSuccess': '已强制关闭房间 #{id} "{name}"（踢出：{kicked}，存盘：{saved}，取消待进入：{cancelled}）。',
+          'rooms.forceCloseMockToast': '[MOCK] 已模拟强制关闭演示房间 "{name}"。',
+          'rooms.forceCloseMockLogTitle': '强制关闭房间',
+          'rooms.forceCloseErrBroadcastTooLong': '自定义广播消息超过 255 UTF-8 字节限制（{len} / 255 字节）。',
+          'rooms.forceCloseErrBroadcastCtrl': '自定义广播消息不能包含控制字符。',
           'players.title': '在线游戏玩家',
           'players.kickReasonPlaceholder': '默认踢出原因...',
           'players.defaultKickReason': '被管理员踢出',
@@ -2618,7 +2927,7 @@
           'mock.title': '房间控制与效果',
           'mock.banner': '仅前端演示，不改变真实房间或玩家存档',
           'mock.sandbox': '沙箱隔离（演示）：不保存正式存档 / 不计入天梯',
-          'mock.liveBanner': '标记 LIVE 的功能将实时作用于当前真实房间并写入审计日志；其余 PLANNED 项目暂为前端预览。',
+          'mock.liveBanner': '全部 55 项房间控制已实时接入（LIVE）— 操作将立即作用于当前真实房间并写入审计日志。',
           'mock.liveSandbox': '沙箱隔离（开启后不可逆）：禁止写入正式 .d2s 存档与天梯',
           'mock.liveSandboxLocked': '沙箱模式已锁定（本房不可逆）：已禁止保存正式存档与天梯',
           'mock.liveBadge': 'LIVE',
@@ -2635,15 +2944,26 @@
           'mock.liveConfirmMsg': '确定立即在真实房间 #{id} 中执行「{name}」？',
           'mock.liveConfirmOk': '立即执行',
           'mock.liveResetConfirmTitle': '一键重置全部实时效果',
-          'mock.liveResetConfirmMsg': '确定重置房间 #{id} 的全部生效效果（恢复暂停、停止天降金币、还原奶牛）？已开启的沙箱隔离将保持锁定。',
+          'mock.liveResetConfirmMsg': '确定重置房间 #{id} 的全部生效效果、解除锁定并恢复初始人数上限？已开启的沙箱隔离将保持锁定。',
           'mock.liveResetDoneToast': '[LIVE] 已重置房间 #{id} 的全部实时效果。',
           'mock.liveToastApplied': '[LIVE] {name}：{detail}',
           'mock.liveToastRemoved': '[LIVE] 已关闭 {name}',
+          'mock.liveToastExpired': '[LIVE] 已过期：{name}',
           'mock.liveSandboxEnabledToast': '[LIVE] 房间 #{id} 已开启沙箱模式（不可逆）。',
           'mock.liveKillDetail': '击杀 {killed} 只，掉落 {drops} 件（{scope}）',
           'mock.liveCowDetail': '已转化 {converted} 只怪物为地狱奶牛',
           'mock.liveCowRevertDetail': '已还原 {reverted} 只怪物',
           'mock.liveGoldDetail': '首批掉落 {piles} 堆（{gold} 金币），持续每秒 3~4 波',
+          'mock.liveClearGroundDetail': '已清理 {cleared} 件地面物品，保留 {kept} 件',
+          'mock.liveForceSaveDetail': '已为 {saved} 名玩家存盘',
+          'mock.liveForceSaveSandboxDetail': '已跳过（沙箱模式禁止写入 .d2s 存档）',
+          'mock.liveRecallTownDetail': '已回城 {recalled} 人，已在城中 {inTown} 人',
+          'mock.liveExtendEmptyDetail': '空房存活已延长（{extend}）',
+          'mock.livePolymorphDetail': '已变形 {converted} 只怪物',
+          'mock.liveAllDiablosDetail': '已转化 {converted} 只怪物为暗黑破坏神',
+          'mock.liveDropBossDetail': '已在 {target} 附近空降 {boss}',
+          'mock.liveSecretPortalDetail': '已开启 {portal} 红门（L{dest}）',
+          'mock.livePresetDetail': '已应用 {count} 项效果',
           'mock.noneActive': '暂无生效效果',
           'mock.resetAll': '一键重置',
           'mock.duration': '持续时间',
@@ -2912,6 +3232,16 @@
         mockSubTab: 'presets',
         mockRooms: {},
         mockTimer: null,
+        drainLocalDeadlineMs: null,
+        drainDeadlineKey: '',
+        drainWasPositive: false,
+        drainExpiryRefreshedKey: '',
+        drainCountdownTimer: null,
+        drainExpiryRefreshTimer: null,
+        drainRequestInFlight: false,
+        forceCloseTarget: null,
+        forceCloseError: null,
+        forceCloseInFlight: false,
         autoRefreshTimer: null,
         confirmResolver: null
       };
@@ -3271,6 +3601,7 @@
         renderLastUpdated();
         renderAuthError();
         updateByteCounter();
+        updateFcByteCounter();
         syncUntouchedDefaultInput('players-kick-reason', 'players.defaultKickReason');
         syncUntouchedDefaultInput('save-import-reason', 'saves.defaultImportReason');
 
@@ -3278,16 +3609,20 @@
         if (state.lastStatus) {
           renderStatus();
         } else {
+          renderDrainCard();
           renderEmptyRow($('workers-tbody'), 9, t('status.authPrompt'));
         }
         if (state.lastRooms !== null) {
           renderRooms();
         } else {
-          renderEmptyRow($('rooms-tbody'), 9, t('rooms.empty'));
+          renderEmptyRow($('rooms-tbody'), 10, t('rooms.empty'));
         }
         if (state.lastRoomDetail) {
           renderRoomDetail();
           renderMockPanel(true);
+        }
+        if (state.forceCloseTarget) {
+          renderForceCloseModal();
         }
         if (state.lastPlayers !== null) {
           renderPlayers();
@@ -3340,8 +3675,14 @@
 
         var conns = s.connections || { total: 0, http: 0, chatWs: 0, gameWs: 0 };
         var mem = s.memoryUsage || { rss: 0, heapUsed: 0, heapTotal: 0 };
+        var stateLabel = s.status === 'ok'
+          ? t('status.stateOk')
+          : (s.status === 'draining'
+            ? t('status.stateDraining')
+            : (s.status === 'shutting_down' ? t('status.stateShuttingDown') : String(s.status || 'ok').toUpperCase()));
+        var stateVariant = s.status === 'ok' ? 'ok' : (s.status === 'shutting_down' ? 'danger' : 'warn');
         var kpis = [
-          [t('status.kpiState'), String(s.status || 'ok').toUpperCase(), s.status === 'ok' ? 'ok' : 'warn', 'D2 ' + (s.version || '1.13c') + ' · ' + s.workerMode],
+          [t('status.kpiState'), stateLabel, stateVariant, 'D2 ' + (s.version || '1.13c') + ' · ' + s.workerMode],
           [t('status.kpiUptime'), formatDuration(s.uptimeSec), 'gold', t('status.kpiStarted', { time: formatTime(s.startedAt).slice(11) })],
           [t('status.kpiRooms'), String(s.activeGames), 'gold', t('status.kpiPendingJoins', { n: s.pendingJoinTickets || 0 })],
           [t('status.kpiPlayers'), String(s.onlinePlayers), 'ok', t('status.kpiAttached', { n: s.attachedGameClients || 0 })],
@@ -3360,6 +3701,7 @@
           frag.appendChild(card);
         }
         $('status-kpis').replaceChildren(frag);
+        renderDrainCard();
 
         var hist = s.tickHistogram || { labels: [], counts: [], buckets: [], tickCount: 0, overrunCount: 0, avgMs: 0, p50Ms: 0, p95Ms: 0, p99Ms: 0, maxMs: 0 };
         var statsEl = $('hist-stats');
@@ -3433,12 +3775,305 @@
         tbody.replaceChildren(wFrag);
       }
 
+      function getDrainSnapshot(s) {
+        if (!s) {
+          return {
+            enabled: false,
+            reason: null,
+            startedAt: null,
+            deadlineMs: null,
+            remainingMs: null,
+            expiredAt: null,
+            autoClosing: false,
+            autoClosedRooms: 0
+          };
+        }
+        var d = s.drain || null;
+        return {
+          enabled: Boolean(d ? d.enabled : s.draining),
+          reason: d && d.reason ? String(d.reason) : null,
+          startedAt: d && typeof d.startedAt === 'number' ? d.startedAt : null,
+          deadlineMs: d && typeof d.deadlineMs === 'number' ? d.deadlineMs : null,
+          remainingMs: d && typeof d.remainingMs === 'number' ? d.remainingMs : null,
+          expiredAt: d && typeof d.expiredAt === 'number' ? d.expiredAt : null,
+          autoClosing: Boolean(d && d.autoClosing),
+          autoClosedRooms: d && typeof d.autoClosedRooms === 'number' ? d.autoClosedRooms : 0
+        };
+      }
+
+      function stopDrainTimers() {
+        if (state.drainCountdownTimer) {
+          clearInterval(state.drainCountdownTimer);
+          state.drainCountdownTimer = null;
+        }
+        if (state.drainExpiryRefreshTimer) {
+          clearTimeout(state.drainExpiryRefreshTimer);
+          state.drainExpiryRefreshTimer = null;
+        }
+      }
+
+      function syncDrainLocalDeadline(s) {
+        var d = getDrainSnapshot(s);
+        if (d.enabled && d.deadlineMs !== null && d.expiredAt === null) {
+          var key = String(d.startedAt || '') + ':' + String(d.deadlineMs);
+          var rem = d.remainingMs !== null ? Math.max(0, d.remainingMs) : Math.max(0, d.deadlineMs - Date.now());
+          state.drainLocalDeadlineMs = Date.now() + rem;
+          if (key !== state.drainDeadlineKey) {
+            state.drainDeadlineKey = key;
+            state.drainWasPositive = rem > 0;
+            if (state.drainExpiryRefreshTimer) {
+              clearTimeout(state.drainExpiryRefreshTimer);
+              state.drainExpiryRefreshTimer = null;
+            }
+          } else if (rem > 0) {
+            state.drainWasPositive = true;
+          }
+        } else {
+          state.drainLocalDeadlineMs = null;
+          state.drainDeadlineKey = '';
+          state.drainWasPositive = false;
+          if (!d.enabled) {
+            state.drainExpiryRefreshedKey = '';
+            stopDrainTimers();
+          } else if (state.drainCountdownTimer) {
+            clearInterval(state.drainCountdownTimer);
+            state.drainCountdownTimer = null;
+          }
+        }
+      }
+
+      function getDrainRemainingMs(d) {
+        if (!d.enabled || d.deadlineMs === null) return null;
+        if (d.expiredAt !== null) return 0;
+        if (state.drainLocalDeadlineMs !== null) {
+          return Math.max(0, state.drainLocalDeadlineMs - Date.now());
+        }
+        return d.remainingMs !== null ? Math.max(0, d.remainingMs) : Math.max(0, d.deadlineMs - Date.now());
+      }
+
+      function maybeScheduleDrainExpiryRefresh(d, rem) {
+        if (!d.enabled || d.deadlineMs === null || rem === null || rem > 0) return;
+        if (state.drainWasPositive && state.drainDeadlineKey && state.drainExpiryRefreshedKey !== state.drainDeadlineKey) {
+          state.drainExpiryRefreshedKey = state.drainDeadlineKey;
+          state.drainWasPositive = false;
+          if (state.drainExpiryRefreshTimer) {
+            clearTimeout(state.drainExpiryRefreshTimer);
+          }
+          state.drainExpiryRefreshTimer = setTimeout(function () {
+            state.drainExpiryRefreshTimer = null;
+            if (getToken()) {
+              loadStatus().catch(function () {});
+            }
+          }, 500);
+        }
+      }
+
+      function syncDrainCountdownTimer() {
+        var d = getDrainSnapshot(state.lastStatus);
+        var rem = getDrainRemainingMs(d);
+        var needTimer = Boolean(d.enabled && d.deadlineMs !== null && d.expiredAt === null && rem !== null && rem > 0);
+        if (needTimer && !state.drainCountdownTimer) {
+          state.drainCountdownTimer = setInterval(onDrainCountdownTick, 1000);
+        } else if (!needTimer && state.drainCountdownTimer) {
+          clearInterval(state.drainCountdownTimer);
+          state.drainCountdownTimer = null;
+        }
+        if (d.enabled && d.deadlineMs !== null && d.expiredAt === null && rem !== null && rem <= 0) {
+          maybeScheduleDrainExpiryRefresh(d, rem);
+        }
+      }
+
+      function onDrainCountdownTick() {
+        var d = getDrainSnapshot(state.lastStatus);
+        var rem = getDrainRemainingMs(d);
+        renderDrainCard();
+        if (d.enabled && d.deadlineMs !== null && rem !== null && rem <= 0) {
+          if (state.drainCountdownTimer) {
+            clearInterval(state.drainCountdownTimer);
+            state.drainCountdownTimer = null;
+          }
+          maybeScheduleDrainExpiryRefresh(d, rem);
+        }
+      }
+
+      function renderDrainCard() {
+        var s = state.lastStatus;
+        var d = getDrainSnapshot(s);
+        var card = $('drain-control-card');
+        var badgeEl = $('drain-status-badge');
+        var banner = $('drain-active-banner');
+        var rem = getDrainRemainingMs(d);
+        var isExpired = Boolean(d.enabled && (d.expiredAt !== null || (d.deadlineMs !== null && rem !== null && rem <= 0)));
+
+        card.classList.toggle('drain-card-active', d.enabled && !isExpired);
+        card.classList.toggle('drain-card-expired', d.enabled && isExpired);
+
+        if (!d.enabled) {
+          badgeEl.className = 'badge ' + (s ? 'badge-ok' : 'badge-muted');
+          badgeEl.textContent = t('drain.badgeNormal');
+          banner.classList.add('hidden');
+        } else {
+          if (d.autoClosing) {
+            badgeEl.className = 'badge badge-danger';
+            badgeEl.textContent = t('drain.badgeAutoClosing');
+          } else if (isExpired) {
+            badgeEl.className = 'badge badge-danger';
+            badgeEl.textContent = t('drain.badgeExpired');
+          } else if (rem !== null) {
+            badgeEl.className = 'badge badge-warn';
+            badgeEl.textContent = t('drain.badgeDraining') + ' · ' + formatCountdown(rem);
+          } else {
+            badgeEl.className = 'badge badge-warn';
+            badgeEl.textContent = t('drain.badgeDraining');
+          }
+
+          banner.classList.remove('hidden');
+          $('drain-banner-title').textContent = t('drain.bannerActiveTitle');
+
+          var parts = [
+            t('drain.bannerMetaRooms', { rooms: s ? (s.activeGames || 0) : 0, players: s ? (s.onlinePlayers || 0) : 0 })
+          ];
+          if (d.startedAt !== null) {
+            parts.push(t('drain.bannerMetaStarted', { time: formatTime(d.startedAt) }));
+          }
+          if (d.reason) {
+            parts.push(t('drain.bannerMetaReason', { reason: d.reason }));
+          }
+          if (d.autoClosedRooms > 0 || d.expiredAt !== null) {
+            parts.push(t('drain.bannerMetaAutoClosed', { n: d.autoClosedRooms }));
+          }
+          $('drain-banner-details').textContent = parts.join(' · ');
+
+          var cdEl = $('drain-countdown-display');
+          if (d.autoClosing) {
+            cdEl.textContent = t('drain.bannerAutoClosing');
+          } else if (isExpired) {
+            cdEl.textContent = t('drain.bannerExpired');
+          } else if (rem !== null) {
+            cdEl.textContent = formatCountdown(rem);
+          } else {
+            cdEl.textContent = t('drain.bannerManual');
+          }
+        }
+
+        var busy = Boolean(state.drainRequestInFlight);
+        $('btn-drain-enable').classList.toggle('hidden', d.enabled);
+        $('btn-drain-update').classList.toggle('hidden', !d.enabled);
+        $('btn-drain-disable').classList.toggle('hidden', !d.enabled);
+        $('btn-drain-enable').disabled = busy;
+        $('btn-drain-update').disabled = busy;
+        $('btn-drain-disable').disabled = busy;
+
+        syncDrainCountdownTimer();
+      }
+
+      function syncDrainTimeoutField() {
+        var sel = $('drain-timeout-select');
+        var isCustom = Boolean(sel && sel.value === 'custom');
+        $('drain-custom-timeout-field').classList.toggle('hidden', !isCustom);
+      }
+
+      function buildDrainEnablePayload() {
+        var reason = $('drain-reason-input').value.trim();
+        var choice = $('drain-timeout-select').value;
+        var timeoutSec = null;
+        if (choice === 'custom') {
+          var raw = $('drain-custom-timeout-input').value.trim();
+          var parsed = Number(raw);
+          if (!raw || !Number.isFinite(parsed) || parsed <= 0 || parsed > 86400) {
+            toast(t('drain.errInvalidTimeout'), 'error');
+            $('drain-custom-timeout-input').focus();
+            return null;
+          }
+          timeoutSec = parsed;
+        } else if (choice !== '') {
+          timeoutSec = Number(choice);
+        }
+        var payload = {
+          enabled: true,
+          broadcast: Boolean($('drain-broadcast-toggle').checked)
+        };
+        if (reason) payload.reason = reason;
+        if (timeoutSec !== null) payload.timeoutSec = timeoutSec;
+        return payload;
+      }
+
+      function submitDrainRequest(payload, successToastKey) {
+        if (state.drainRequestInFlight) return;
+        state.drainRequestInFlight = true;
+        renderDrainCard();
+        apiFetch('/admin/api/drain', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        }).then(function (res) {
+          state.drainRequestInFlight = false;
+          toast(t(successToastKey, { rooms: res && typeof res.activeGames === 'number' ? res.activeGames : 0 }), 'ok');
+          return loadStatus().then(function () {
+            setLastUpdatedNow();
+          });
+        }).catch(function (err) {
+          state.drainRequestInFlight = false;
+          renderDrainCard();
+          if (err && !err.isAuthRequired) {
+            toast(err.message, 'error');
+          }
+        });
+      }
+
+      function handleDrainEnableOrUpdate(isUpdate) {
+        var payload = buildDrainEnablePayload();
+        if (!payload) return;
+        var s = state.lastStatus || {};
+        var rooms = s.activeGames || 0;
+        var players = s.onlinePlayers || 0;
+        var title = t(isUpdate ? 'drain.updateConfirmTitle' : 'drain.enableConfirmTitle');
+        var okLabel = t(isUpdate ? 'drain.updateConfirmOk' : 'drain.enableConfirmOk');
+        var msg;
+        if (typeof payload.timeoutSec === 'number') {
+          msg = t(isUpdate ? 'drain.updateConfirmMsgCountdown' : 'drain.enableConfirmMsgCountdown', {
+            rooms: rooms,
+            players: players,
+            sec: payload.timeoutSec
+          });
+        } else {
+          msg = t(isUpdate ? 'drain.updateConfirmMsgManual' : 'drain.enableConfirmMsgManual', {
+            rooms: rooms,
+            players: players
+          });
+        }
+        confirmDialog(title, msg, okLabel).then(function (ok) {
+          if (!ok) return;
+          submitDrainRequest(payload, isUpdate ? 'drain.updateSuccess' : 'drain.enableSuccess');
+        });
+      }
+
+      function handleDrainDisable() {
+        confirmDialog(
+          t('drain.disableConfirmTitle'),
+          t('drain.disableConfirmMsg'),
+          t('drain.disableConfirmOk')
+        ).then(function (ok) {
+          if (!ok) return;
+          submitDrainRequest(
+            {
+              enabled: false,
+              broadcast: Boolean($('drain-broadcast-toggle').checked)
+            },
+            'drain.disableSuccess'
+          );
+        });
+      }
+
       function loadStatus() {
         return apiFetch('/admin/api/status').then(function (data) {
           var s = data.status;
           state.lastStatus = s;
           if (s.status === 'ok') setConnState('online', 'conn.connected');
+          else if (s.status === 'draining') setConnState('warn', 'conn.draining');
+          else if (s.status === 'shutting_down') setConnState('error', 'status.stateShuttingDown');
           else setConnState('warn', s.status, true);
+          syncDrainLocalDeadline(s);
           renderStatus();
         });
       }
@@ -3479,7 +4114,7 @@
         }
         var tbody = $('rooms-tbody');
         if (!rooms.length) {
-          renderEmptyRow(tbody, 9, t('rooms.empty'));
+          renderEmptyRow(tbody, 10, t('rooms.empty'));
           return;
         }
         var frag = document.createDocumentFragment();
@@ -3502,6 +4137,10 @@
               nameTd.appendChild(document.createTextNode(' '));
               nameTd.appendChild(badge(t('mock.badgePaused'), 'sky'));
             }
+            if (r.locked) {
+              nameTd.appendChild(document.createTextNode(' '));
+              nameTd.appendChild(badge(t('rooms.lockedBadge'), 'warn'));
+            }
             if (r.sandbox) {
               nameTd.appendChild(document.createTextNode(' '));
               nameTd.appendChild(badge(t('mock.badgeSandbox'), 'purple'));
@@ -3518,10 +4157,191 @@
             tr.appendChild(el('td', 'mono', formatDuration(r.uptimeSec)));
             tr.appendChild(el('td', 'mono', 'W' + r.workerId));
             tr.appendChild(el('td', 'mono', (Number(r.tickAvgMs) || 0).toFixed(2) + ' / ' + (Number(r.tickP99Ms) || 0).toFixed(2) + ' ms'));
+            var actTd = el('td');
+            var fcBtn = el('button', 'btn btn-sm btn-danger', t('rooms.forceCloseBtn'));
+            fcBtn.type = 'button';
+            fcBtn.addEventListener('click', function (ev) {
+              ev.stopPropagation();
+              openForceCloseModal(r);
+            });
+            actTd.appendChild(fcBtn);
+            tr.appendChild(actTd);
             frag.appendChild(tr);
           })(rooms[i]);
         }
         tbody.replaceChildren(frag);
+      }
+
+      function updateFcByteCounter() {
+        var inp = $('fc-broadcast-input');
+        var counter = $('fc-broadcast-byte-counter');
+        if (!inp || !counter) return;
+        var enabled = Boolean($('fc-broadcast-toggle').checked);
+        inp.disabled = !enabled;
+        var len = enabled ? utf8ByteLength(inp.value) : 0;
+        counter.textContent = t('bc.byteCounter', { len: len });
+        counter.classList.toggle('over', enabled && len > 255);
+      }
+
+      function renderFcError() {
+        var errEl = $('fc-error');
+        if (!state.forceCloseError) {
+          errEl.classList.add('hidden');
+          return;
+        }
+        errEl.textContent = state.forceCloseError.key
+          ? t(state.forceCloseError.key, state.forceCloseError.params || null)
+          : state.forceCloseError.raw;
+        errEl.classList.remove('hidden');
+      }
+
+      function renderForceCloseModal() {
+        var target = state.forceCloseTarget;
+        if (!target) return;
+        $('fc-room-summary').textContent = t('rooms.forceCloseSummary', {
+          id: target.gameId,
+          name: target.name,
+          players: target.playerCount
+        });
+        var warnEl = $('fc-save-warning');
+        warnEl.className = 'inline-alert ' + (target.sandbox ? 'fc-warn-sandbox' : 'fc-warn-normal');
+        warnEl.textContent = t(target.sandbox ? 'rooms.forceCloseWarnSandbox' : 'rooms.forceCloseWarnNormal');
+        updateFcByteCounter();
+        renderFcError();
+        $('btn-fc-ok').disabled = Boolean(state.forceCloseInFlight);
+      }
+
+      function openForceCloseModal(room) {
+        if (!room) return;
+        var isMock = Boolean(room.isMock || room.gameId === MOCK_ROOM_ID);
+        var isSandbox = Boolean(room.sandbox || (isMock && getRoomMockState(room.gameId).sandbox));
+        state.forceCloseTarget = {
+          gameId: room.gameId,
+          name: String(room.name || ''),
+          playerCount: Number(room.playerCount) || 0,
+          sandbox: isSandbox,
+          isMock: isMock
+        };
+        state.forceCloseError = null;
+        state.forceCloseInFlight = false;
+        $('fc-reason-input').value = '';
+        $('fc-broadcast-toggle').checked = true;
+        $('fc-broadcast-input').value = '';
+        renderForceCloseModal();
+        $('force-close-modal').classList.add('open');
+        setTimeout(function () { $('fc-reason-input').focus(); }, 20);
+      }
+
+      function closeForceCloseModal() {
+        $('force-close-modal').classList.remove('open');
+        state.forceCloseTarget = null;
+        state.forceCloseError = null;
+        state.forceCloseInFlight = false;
+        $('btn-fc-ok').disabled = false;
+      }
+
+      function submitForceClose(ev) {
+        ev.preventDefault();
+        var target = state.forceCloseTarget;
+        if (!target || state.forceCloseInFlight) return;
+
+        var reason = $('fc-reason-input').value.trim();
+        var sendBc = Boolean($('fc-broadcast-toggle').checked);
+        var customBc = $('fc-broadcast-input').value;
+        var broadcastVal = false;
+        if (sendBc) {
+          var trimmedBc = customBc.trim();
+          if (trimmedBc.length > 0) {
+            if (/[\x00-\x1f\x7f]/.test(trimmedBc)) {
+              state.forceCloseError = { key: 'rooms.forceCloseErrBroadcastCtrl' };
+              renderFcError();
+              $('fc-broadcast-input').focus();
+              return;
+            }
+            var byteLen = utf8ByteLength(trimmedBc);
+            if (byteLen > 255) {
+              state.forceCloseError = { key: 'rooms.forceCloseErrBroadcastTooLong', params: { len: byteLen } };
+              renderFcError();
+              $('fc-broadcast-input').focus();
+              return;
+            }
+            broadcastVal = trimmedBc;
+          } else {
+            broadcastVal = true;
+          }
+        }
+
+        state.forceCloseError = null;
+        renderFcError();
+
+        if (target.isMock) {
+          var rs = getRoomMockState(target.gameId);
+          var mockReason = reason || t('rooms.forceCloseReasonDefault');
+          appendMockLog(rs, {
+            titleKey: 'rooms.forceCloseMockLogTitle',
+            tier: 'red',
+            actionKey: 'mock.stateTriggered',
+            detailRaw: mockReason,
+            payload: {
+              gameId: target.gameId,
+              reason: mockReason,
+              broadcast: broadcastVal,
+              sandbox: target.sandbox,
+              mock: true
+            },
+            broadcast: Boolean(broadcastVal),
+            broadcastText: typeof broadcastVal === 'string' ? broadcastVal : '',
+            target: 'all'
+          });
+          var mockName = target.name;
+          closeForceCloseModal();
+          closeRoomDetail();
+          toast(t('rooms.forceCloseMockToast', { name: mockName }), 'ok');
+          return;
+        }
+
+        var payload = { broadcast: broadcastVal };
+        if (reason) payload.reason = reason;
+        var gid = target.gameId;
+        var fallbackName = target.name;
+        state.forceCloseInFlight = true;
+        $('btn-fc-ok').disabled = true;
+
+        apiFetch('/admin/api/rooms/' + encodeURIComponent(String(gid)) + '/close', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        }).then(function (res) {
+          closeForceCloseModal();
+          if (state.selectedRoomId === gid) {
+            closeRoomDetail();
+          }
+          toast(t('rooms.forceCloseSuccess', {
+            id: res.gameId || gid,
+            name: res.roomName || fallbackName,
+            kicked: res.kickedPlayers || 0,
+            saved: res.savedPlayers || 0,
+            cancelled: res.cancelledPendingJoins || 0
+          }), 'ok');
+          return Promise.all([
+            loadRooms().catch(function () {}),
+            loadStatus().catch(function () {})
+          ]).then(function () {
+            setLastUpdatedNow();
+          });
+        }).catch(function (err) {
+          if (err && (err.isAuth401 || err.isAuthRequired)) {
+            closeForceCloseModal();
+            return;
+          }
+          state.forceCloseInFlight = false;
+          $('btn-fc-ok').disabled = false;
+          if (err) {
+            state.forceCloseError = { raw: err.message };
+            renderFcError();
+            toast(err.message, 'error');
+          }
+        });
       }
 
       function loadRooms() {
@@ -3552,6 +4372,9 @@
         var pausedBadge = $('room-detail-paused-badge');
         pausedBadge.textContent = t('mock.badgePaused');
         pausedBadge.classList.toggle('hidden', !r.paused);
+        var lockedBadge = $('room-detail-locked-badge');
+        lockedBadge.textContent = t('rooms.lockedBadge');
+        lockedBadge.classList.toggle('hidden', !r.locked);
         var sbBadge = $('room-detail-sandbox-badge');
         sbBadge.textContent = t('mock.badgeSandbox');
         sbBadge.classList.toggle('hidden', !r.sandbox);
@@ -4357,11 +5180,63 @@
         }
       })();
 
-      var DEFAULT_LIVE_CONTROL_IDS = ['ctrl_pause', 'ctrl_kill_all', 'ctrl_reset_all', 'fun_gold_rain', 'fun_all_cows'];
+      var DEFAULT_LIVE_CONTROL_IDS = [
+        'preset_weekend', 'preset_cow_fiesta', 'preset_loot_pinata', 'preset_hell_gauntlet', 'preset_dclone',
+        'ctrl_pause', 'ctrl_stop_spawn', 'ctrl_lock_room', 'ctrl_max_players', 'ctrl_disable_pvp',
+        'ctrl_disable_loot', 'ctrl_god_mode', 'ctrl_force_save', 'ctrl_recall_town', 'ctrl_kill_all',
+        'ctrl_clear_ground', 'ctrl_extend_empty', 'ctrl_announce', 'ctrl_reset_all',
+        'boost_players_n', 'boost_drop_rate', 'boost_mf', 'boost_xp', 'boost_gf', 'boost_rune',
+        'boost_density', 'boost_champ_ratio', 'boost_mon_hp', 'boost_mon_dmg', 'boost_mon_spd',
+        'boost_mon_res', 'boost_alvl',
+        'fun_gold_rain', 'fun_all_unique', 'fun_all_set', 'fun_all_runes', 'fun_all_gems',
+        'fun_charms_jewels', 'fun_potion_flood', 'fun_loot_pinata',
+        'fun_all_cows', 'fun_polymorph', 'fun_all_diablos', 'fun_spawn_dclone', 'fun_drop_boss',
+        'fun_aura_chaos', 'fun_all_unique_mon', 'fun_one_hp',
+        'fun_turbo', 'fun_inf_mana', 'fun_player_aura', 'fun_slowmo', 'fun_fireworks',
+        'fun_secret_portal', 'fun_emote_announce'
+      ];
       var LIVE_REQUIRES_SANDBOX = {
+        preset_weekend: true,
+        preset_cow_fiesta: true,
+        preset_loot_pinata: true,
+        preset_hell_gauntlet: true,
+        preset_dclone: true,
+        ctrl_god_mode: true,
         ctrl_kill_all: true,
+        boost_players_n: true,
+        boost_drop_rate: true,
+        boost_mf: true,
+        boost_xp: true,
+        boost_gf: true,
+        boost_rune: true,
+        boost_density: true,
+        boost_champ_ratio: true,
+        boost_mon_hp: true,
+        boost_mon_dmg: true,
+        boost_mon_spd: true,
+        boost_mon_res: true,
+        boost_alvl: true,
         fun_gold_rain: true,
-        fun_all_cows: true
+        fun_all_unique: true,
+        fun_all_set: true,
+        fun_all_runes: true,
+        fun_all_gems: true,
+        fun_charms_jewels: true,
+        fun_potion_flood: true,
+        fun_loot_pinata: true,
+        fun_all_cows: true,
+        fun_polymorph: true,
+        fun_all_diablos: true,
+        fun_spawn_dclone: true,
+        fun_drop_boss: true,
+        fun_aura_chaos: true,
+        fun_all_unique_mon: true,
+        fun_one_hp: true,
+        fun_turbo: true,
+        fun_inf_mana: true,
+        fun_player_aura: true,
+        fun_slowmo: true,
+        fun_secret_portal: true
       };
 
       function isRealRoomSelected() {
@@ -4389,22 +5264,48 @@
         var rs = getRoomMockState(roomId);
         rs.sandbox = Boolean(snap.sandbox);
         rs.paused = Boolean(snap.paused);
+        rs.locked = Boolean(snap.locked);
+        rs.slowMo = Boolean(snap.slowMo);
+        if (typeof snap.initialMaxPlayers === 'number' && Number.isFinite(snap.initialMaxPlayers)) {
+          rs.initialMaxPlayers = snap.initialMaxPlayers;
+        }
+        if (typeof snap.maxPlayers === 'number' && Number.isFinite(snap.maxPlayers)) {
+          rs.maxPlayers = snap.maxPlayers;
+        }
         if (Array.isArray(snap.supportedControlIds) && snap.supportedControlIds.length > 0) {
           rs.supportedControlIds = snap.supportedControlIds.slice();
         }
         var supported = getSupportedLiveControlIds(rs);
+        var activeMap = snap.active || {};
         var i, sid, serverMod, def;
         for (i = 0; i < supported.length; i++) {
           sid = supported[i];
           if (sid === 'ctrl_reset_all') continue;
           delete rs.active[sid];
+          def = MOCK_DEF_MAP[sid];
+          if (def && !Object.prototype.hasOwnProperty.call(activeMap, sid)) {
+            if (def.kind === 'slider' || def.kind === 'select') {
+              delete rs.values[sid];
+            }
+            if (sid === 'boost_alvl' && rs.opts.boost_alvl) {
+              rs.opts.boost_alvl.all85 = false;
+            }
+            if (sid === 'ctrl_announce' && rs.opts.ctrl_announce) {
+              rs.opts.ctrl_announce.repeat = false;
+            }
+          }
         }
-        var activeMap = snap.active || {};
         var aKeys = Object.keys(activeMap);
         for (i = 0; i < aKeys.length; i++) {
           sid = aKeys[i];
           serverMod = activeMap[sid];
           def = MOCK_DEF_MAP[sid];
+          if (def && def.defaultOpts && serverMod && serverMod.opts && typeof serverMod.opts === 'object') {
+            rs.opts[sid] = Object.assign({}, def.defaultOpts, rs.opts[sid] || {}, serverMod.opts);
+          }
+          if (def && (def.kind === 'slider' || def.kind === 'select') && serverMod && serverMod.value !== undefined) {
+            rs.values[sid] = serverMod.value;
+          }
           rs.active[sid] = {
             id: sid,
             tier: def ? getEffectiveTier(def, rs) : 'purple',
@@ -4412,9 +5313,16 @@
             target: (serverMod && serverMod.target) || 'all'
           };
         }
+        if (typeof snap.maxPlayers === 'number' && Number.isFinite(snap.maxPlayers)) {
+          rs.values.ctrl_max_players = snap.maxPlayers;
+        }
         if (state.lastRoomDetail && state.lastRoomDetail.gameId === roomId) {
           state.lastRoomDetail.sandbox = rs.sandbox;
           state.lastRoomDetail.paused = rs.paused;
+          state.lastRoomDetail.locked = rs.locked;
+          if (typeof snap.maxPlayers === 'number' && Number.isFinite(snap.maxPlayers)) {
+            state.lastRoomDetail.maxPlayers = snap.maxPlayers;
+          }
           state.lastRoomDetail.controls = snap;
         }
         if (Array.isArray(state.lastRooms)) {
@@ -4422,6 +5330,10 @@
             if (state.lastRooms[i].gameId === roomId) {
               state.lastRooms[i].sandbox = rs.sandbox;
               state.lastRooms[i].paused = rs.paused;
+              state.lastRooms[i].locked = rs.locked;
+              if (typeof snap.maxPlayers === 'number' && Number.isFinite(snap.maxPlayers)) {
+                state.lastRooms[i].maxPlayers = snap.maxPlayers;
+              }
               state.lastRooms[i].activeModifierCount = aKeys.length;
               break;
             }
@@ -4438,6 +5350,27 @@
             scope: metrics.scope || 'area'
           });
         }
+        if (controlId === 'ctrl_clear_ground' && typeof metrics.clearedCount === 'number') {
+          return t('mock.liveClearGroundDetail', {
+            cleared: metrics.clearedCount,
+            kept: metrics.keptCount || 0
+          });
+        }
+        if (controlId === 'ctrl_force_save') {
+          if (metrics.skippedSandbox) return t('mock.liveForceSaveSandboxDetail');
+          if (typeof metrics.savedCount === 'number') {
+            return t('mock.liveForceSaveDetail', { saved: metrics.savedCount });
+          }
+        }
+        if (controlId === 'ctrl_recall_town' && typeof metrics.recalledCount === 'number') {
+          return t('mock.liveRecallTownDetail', {
+            recalled: metrics.recalledCount,
+            inTown: metrics.alreadyInTownCount || 0
+          });
+        }
+        if (controlId === 'ctrl_extend_empty' && metrics.extend) {
+          return t('mock.liveExtendEmptyDetail', { extend: String(metrics.extend) });
+        }
         if (controlId === 'fun_all_cows') {
           if (typeof metrics.convertedCount === 'number') {
             return t('mock.liveCowDetail', { converted: metrics.convertedCount });
@@ -4446,11 +5379,42 @@
             return t('mock.liveCowRevertDetail', { reverted: metrics.revertedCount });
           }
         }
+        if (controlId === 'fun_polymorph') {
+          if (typeof metrics.convertedCount === 'number') {
+            return t('mock.livePolymorphDetail', { converted: metrics.convertedCount });
+          }
+          if (typeof metrics.revertedCount === 'number') {
+            return t('mock.liveCowRevertDetail', { reverted: metrics.revertedCount });
+          }
+        }
+        if (controlId === 'fun_all_diablos') {
+          if (typeof metrics.convertedCount === 'number') {
+            return t('mock.liveAllDiablosDetail', { converted: metrics.convertedCount });
+          }
+          if (typeof metrics.revertedCount === 'number') {
+            return t('mock.liveCowRevertDetail', { reverted: metrics.revertedCount });
+          }
+        }
+        if (controlId === 'fun_drop_boss' && metrics.bossKey) {
+          return t('mock.liveDropBossDetail', {
+            boss: String(metrics.bossKey),
+            target: String(metrics.targetCharName || t('mock.targetAll'))
+          });
+        }
+        if (controlId === 'fun_secret_portal' && metrics.portal) {
+          return t('mock.liveSecretPortalDetail', {
+            portal: String(metrics.portal),
+            dest: metrics.destLevel || 0
+          });
+        }
         if (controlId === 'fun_gold_rain' && typeof metrics.initialDroppedPiles === 'number') {
           return t('mock.liveGoldDetail', {
             piles: metrics.initialDroppedPiles,
             gold: metrics.initialTotalGold || 0
           });
+        }
+        if (controlId.indexOf('preset_') === 0 && Array.isArray(metrics.applied)) {
+          return t('mock.livePresetDetail', { count: metrics.applied.length });
         }
         return '';
       }
@@ -4491,6 +5455,9 @@
           return res;
         }).catch(function (err) {
           var rs = getRoomMockState(roomId);
+          if (typeof logMeta.onError === 'function') {
+            logMeta.onError();
+          }
           if (logMeta.controlId) patchMockCardDom(logMeta.controlId, rs);
           if (endpoint === 'sandbox' && state.selectedRoomId === roomId) {
             $('mock-sandbox-toggle').checked = Boolean(rs.sandbox);
@@ -4503,6 +5470,10 @@
         return {
           sandbox: false,
           paused: false,
+          locked: false,
+          slowMo: false,
+          maxPlayers: 8,
+          initialMaxPlayers: 8,
           supportedControlIds: null,
           durationSec: 900,
           target: 'all',
@@ -4524,6 +5495,7 @@
 
       function getMockVal(rs, def) {
         if (Object.prototype.hasOwnProperty.call(rs.values, def.id)) return rs.values[def.id];
+        if (def.id === 'ctrl_max_players' && typeof rs.maxPlayers === 'number') return rs.maxPlayers;
         if (def.kind === 'toggle') return Boolean(rs.active[def.id]);
         return def.defaultVal;
       }
@@ -4599,6 +5571,9 @@
           var ao = getMockOpts(rs, def);
           var txt = String(ao.text || '').trim();
           return txt.length > 20 ? (txt.slice(0, 20) + '...') : txt;
+        }
+        if (def.id === 'ctrl_extend_empty') {
+          return findSelectLabel(def, getMockOpts(rs, def).extend || 'keep');
         }
         if (def.kind === 'slider') {
           var sv = getMockVal(rs, def);
@@ -4838,6 +5813,7 @@
               var tier = mod.tier;
               resetModifierToDefault(rs, id);
               appendMockLog(rs, {
+                isLive: rk !== MOCK_ROOM_ID,
                 titleKey: 'mock.item.' + id + '.title',
                 tier: tier,
                 actionKey: 'mock.stateExpired',
@@ -4847,7 +5823,7 @@
               });
               if (rk === visibleKey) {
                 visibleExpired.push(id);
-                toast(t('mock.toastExpired', { name: t('mock.item.' + id + '.title') }));
+                toast(t(isRealRoomSelected() ? 'mock.liveToastExpired' : 'mock.toastExpired', { name: t('mock.item.' + id + '.title') }));
               }
             }
           }
@@ -4991,7 +5967,7 @@
         list.replaceChildren(frag);
       }
 
-      function cancelMockModifier(id) {
+      function cancelMockModifier(id, onError) {
         if (state.selectedRoomId === null) return;
         var roomId = state.selectedRoomId;
         var rs = getRoomMockState(roomId);
@@ -5007,7 +5983,8 @@
               titleKey: 'mock.item.' + id + '.title',
               tier: rs.active[id].tier,
               actionKey: 'mock.stateDisabled',
-              toastText: t('mock.liveToastRemoved', { name: def ? t('mock.item.' + id + '.title') : id })
+              toastText: t('mock.liveToastRemoved', { name: def ? t('mock.item.' + id + '.title') : id }),
+              onError: onError
             }
           );
           return;
@@ -5128,6 +6105,42 @@
         if (state.selectedRoomId === null) return;
         var roomId = state.selectedRoomId;
         var rs = getRoomMockState(roomId);
+        if (isLiveControlForCurrentRoom(def.id)) {
+          var needsSandboxAuto = Boolean(LIVE_REQUIRES_SANDBOX[def.id]) && !rs.sandbox;
+          var needsConfirm = requiresConfirm(def, rs);
+          var runLivePreset = function (enableSandboxFlag, confirmedFlag) {
+            if (state.selectedRoomId !== roomId) return;
+            var sec = Number(rs.durationSec) || 0;
+            var payload = {
+              controlId: def.id,
+              target: rs.target,
+              durationSec: sec,
+              autoBroadcast: rs.autoBroadcast
+            };
+            if (enableSandboxFlag) payload.enableSandbox = true;
+            if (confirmedFlag) payload.confirmed = true;
+            executeLiveControlApi(roomId, 'execute', payload, {
+              controlId: def.id,
+              titleKey: 'mock.item.' + def.id + '.title',
+              tier: def.tier,
+              actionKey: 'mock.statePreset'
+            });
+          };
+          if (needsSandboxAuto || needsConfirm) {
+            var pTitle = needsSandboxAuto ? t('mock.liveSandboxAutoTitle') : t('mock.liveConfirmTitle');
+            var pMsg = needsSandboxAuto
+              ? t('mock.liveSandboxAutoMsg', { name: t('mock.item.' + def.id + '.title'), id: roomId })
+              : t('mock.liveConfirmMsg', { name: t('mock.item.' + def.id + '.title'), id: roomId });
+            var pOk = needsSandboxAuto ? t('mock.liveSandboxAutoOk') : t('mock.liveConfirmOk');
+            confirmDialog(pTitle, pMsg, pOk).then(function (ok) {
+              if (!ok || state.selectedRoomId !== roomId) return;
+              runLivePreset(needsSandboxAuto, true);
+            });
+          } else {
+            runLivePreset(false, false);
+          }
+          return;
+        }
         runWithOptionalConfirm(def, rs, function () {
           if (state.selectedRoomId !== roomId) return;
           var sec = Number(rs.durationSec) || 0;
@@ -5167,7 +6180,8 @@
             return;
           }
           var needsSandboxAuto = Boolean(LIVE_REQUIRES_SANDBOX[def.id]) && !rs.sandbox;
-          var runLiveToggle = function (enableSandboxFlag) {
+          var needsConfirm = requiresConfirm(def, rs);
+          var runLiveToggle = function (enableSandboxFlag, confirmedFlag) {
             if (state.selectedRoomId !== roomId) return;
             var payload = {
               controlId: def.id,
@@ -5177,26 +6191,29 @@
               autoBroadcast: rs.autoBroadcast
             };
             if (enableSandboxFlag) payload.enableSandbox = true;
+            if (confirmedFlag) payload.confirmed = true;
             if (def.defaultOpts) payload.opts = Object.assign({}, getMockOpts(rs, def));
             executeLiveControlApi(roomId, 'execute', payload, {
               controlId: def.id,
               titleKey: 'mock.item.' + def.id + '.title',
               tier: getEffectiveTier(def, rs),
-              actionKey: 'mock.stateEnabled'
+              actionKey: 'mock.stateEnabled',
+              detailRaw: formatModifierChipValue(def, rs)
             });
           };
-          if (needsSandboxAuto) {
-            confirmDialog(
-              t('mock.liveSandboxAutoTitle'),
-              t('mock.liveSandboxAutoMsg', { name: t('mock.item.' + def.id + '.title'), id: roomId }),
-              t('mock.liveSandboxAutoOk')
-            ).then(function (ok) {
+          if (needsSandboxAuto || needsConfirm) {
+            var tTitle = needsSandboxAuto ? t('mock.liveSandboxAutoTitle') : t('mock.liveConfirmTitle');
+            var tMsg = needsSandboxAuto
+              ? t('mock.liveSandboxAutoMsg', { name: t('mock.item.' + def.id + '.title'), id: roomId })
+              : t('mock.liveConfirmMsg', { name: t('mock.item.' + def.id + '.title'), id: roomId });
+            var tOk = needsSandboxAuto ? t('mock.liveSandboxAutoOk') : t('mock.liveConfirmOk');
+            confirmDialog(tTitle, tMsg, tOk).then(function (ok) {
               if (state.selectedRoomId !== roomId) return;
-              if (ok) runLiveToggle(true);
+              if (ok) runLiveToggle(needsSandboxAuto, true);
               else patchMockCardDom(def.id, rs);
             });
           } else {
-            runLiveToggle(false);
+            runLiveToggle(false, false);
           }
           return;
         }
@@ -5228,7 +6245,79 @@
         });
       }
 
-      function commitValueControl(def, rs, newVal) {
+      function commitValueControl(def, rs, newVal, rollbackFn) {
+        var roomId = state.selectedRoomId;
+        if (isLiveControlForCurrentRoom(def.id)) {
+          var effectiveDefault = (def.id === 'ctrl_max_players' && typeof rs.initialMaxPlayers === 'number')
+            ? rs.initialMaxPlayers
+            : def.defaultVal;
+          var isAlvlActiveLive = def.id === 'boost_alvl' && (Number(newVal) > 0 || Boolean(getMockOpts(rs, def).all85));
+          var isActiveLive = def.id === 'boost_alvl' ? isAlvlActiveLive : (newVal !== effectiveDefault);
+          if (!isActiveLive) {
+            if (rs.active[def.id]) {
+              cancelMockModifier(def.id, rollbackFn);
+            } else {
+              if (def.id === 'ctrl_max_players') {
+                rs.values.ctrl_max_players = effectiveDefault;
+              } else {
+                delete rs.values[def.id];
+              }
+              patchMockCardDom(def.id, rs);
+            }
+            return;
+          }
+          var hadPrevVal = Object.prototype.hasOwnProperty.call(rs.values, def.id);
+          var prevVal = rs.values[def.id];
+          var restoreLocal = function () {
+            if (hadPrevVal) rs.values[def.id] = prevVal;
+            else delete rs.values[def.id];
+            if (typeof rollbackFn === 'function') rollbackFn();
+          };
+          var needsSandboxAuto = Boolean(LIVE_REQUIRES_SANDBOX[def.id]) && !rs.sandbox;
+          var needsConfirm = requiresConfirm(def, rs);
+          var runLiveValue = function (enableSandboxFlag, confirmedFlag) {
+            if (state.selectedRoomId !== roomId) return;
+            rs.values[def.id] = newVal;
+            var payload = {
+              controlId: def.id,
+              value: newVal,
+              target: rs.target,
+              durationSec: def.timed ? (Number(rs.durationSec) || 0) : 0,
+              autoBroadcast: rs.autoBroadcast
+            };
+            if (enableSandboxFlag) payload.enableSandbox = true;
+            if (confirmedFlag) payload.confirmed = true;
+            if (def.defaultOpts) payload.opts = Object.assign({}, getMockOpts(rs, def));
+            var detailLive = formatModifierChipValue(def, rs);
+            executeLiveControlApi(roomId, 'execute', payload, {
+              controlId: def.id,
+              titleKey: 'mock.item.' + def.id + '.title',
+              tier: getEffectiveTier(def, rs),
+              actionKey: 'mock.stateUpdated',
+              detailRaw: detailLive,
+              onError: restoreLocal
+            });
+          };
+          if (needsSandboxAuto || needsConfirm) {
+            var vTitle = needsSandboxAuto ? t('mock.liveSandboxAutoTitle') : t('mock.liveConfirmTitle');
+            var vMsg = needsSandboxAuto
+              ? t('mock.liveSandboxAutoMsg', { name: t('mock.item.' + def.id + '.title'), id: roomId })
+              : t('mock.liveConfirmMsg', { name: t('mock.item.' + def.id + '.title'), id: roomId });
+            var vOk = needsSandboxAuto ? t('mock.liveSandboxAutoOk') : t('mock.liveConfirmOk');
+            confirmDialog(vTitle, vMsg, vOk).then(function (ok) {
+              if (state.selectedRoomId !== roomId) return;
+              if (ok) {
+                runLiveValue(needsSandboxAuto, true);
+              } else {
+                restoreLocal();
+                patchMockCardDom(def.id, rs);
+              }
+            });
+          } else {
+            runLiveValue(false, false);
+          }
+          return;
+        }
         rs.values[def.id] = newVal;
         var isAlvlActive = def.id === 'boost_alvl' && (Number(newVal) > 0 || Boolean(getMockOpts(rs, def).all85));
         var isActive = def.id === 'boost_alvl' ? isAlvlActive : (newVal !== def.defaultVal);
@@ -5267,37 +6356,53 @@
           resetAllMockModifiers(true);
           return;
         }
+        var o = getMockOpts(rs, def);
+        if (def.requireText && !String(o.text || '').trim()) {
+          toast(t('mock.emptyTextErr'), 'error');
+          return;
+        }
         var roomId = state.selectedRoomId;
         if (isLiveControlForCurrentRoom(def.id)) {
-          var curOptsLive = def.defaultOpts ? Object.assign({}, getMockOpts(rs, def)) : {};
+          var curOptsLive = def.defaultOpts ? Object.assign({}, o) : {};
           var needsSandboxAuto = Boolean(LIVE_REQUIRES_SANDBOX[def.id]) && !rs.sandbox;
-          var dlgTitle = needsSandboxAuto ? t('mock.liveSandboxAutoTitle') : t('mock.liveConfirmTitle');
-          var dlgMsg = needsSandboxAuto
-            ? t('mock.liveSandboxAutoMsg', { name: t('mock.item.' + def.id + '.title'), id: roomId })
-            : t('mock.liveConfirmMsg', { name: t('mock.item.' + def.id + '.title'), id: roomId });
-          var dlgOk = needsSandboxAuto ? t('mock.liveSandboxAutoOk') : t('mock.liveConfirmOk');
-          confirmDialog(dlgTitle, dlgMsg, dlgOk).then(function (ok) {
-            if (!ok || state.selectedRoomId !== roomId) return;
+          var needsConfirm = requiresConfirm(def, rs);
+          var runLiveButton = function (enableSandboxFlag, confirmedFlag) {
+            if (state.selectedRoomId !== roomId) return;
             var payload = {
               controlId: def.id,
               target: rs.target,
-              opts: curOptsLive,
-              autoBroadcast: rs.autoBroadcast,
-              confirmed: true
+              autoBroadcast: rs.autoBroadcast
             };
-            if (needsSandboxAuto) payload.enableSandbox = true;
+            if (def.defaultOpts) payload.opts = curOptsLive;
+            if (enableSandboxFlag) payload.enableSandbox = true;
+            if (confirmedFlag) payload.confirmed = true;
+            var detailLive = '';
+            if (def.id === 'ctrl_announce' || def.id === 'fun_emote_announce') {
+              detailLive = String(curOptsLive.text || '').trim();
+            } else if (def.selectOpt) {
+              detailLive = findSelectLabel(def, curOptsLive[def.selectOpt.key]);
+            }
             executeLiveControlApi(roomId, 'execute', payload, {
               controlId: def.id,
               titleKey: 'mock.item.' + def.id + '.title',
               tier: def.tier,
-              actionKey: 'mock.stateTriggered'
+              actionKey: 'mock.stateTriggered',
+              detailRaw: detailLive
             });
-          });
-          return;
-        }
-        var o = getMockOpts(rs, def);
-        if (def.requireText && !String(o.text || '').trim()) {
-          toast(t('mock.emptyTextErr'), 'error');
+          };
+          if (needsSandboxAuto || needsConfirm) {
+            var dlgTitle = needsSandboxAuto ? t('mock.liveSandboxAutoTitle') : t('mock.liveConfirmTitle');
+            var dlgMsg = needsSandboxAuto
+              ? t('mock.liveSandboxAutoMsg', { name: t('mock.item.' + def.id + '.title'), id: roomId })
+              : t('mock.liveConfirmMsg', { name: t('mock.item.' + def.id + '.title'), id: roomId });
+            var dlgOk = needsSandboxAuto ? t('mock.liveSandboxAutoOk') : t('mock.liveConfirmOk');
+            confirmDialog(dlgTitle, dlgMsg, dlgOk).then(function (ok) {
+              if (!ok || state.selectedRoomId !== roomId) return;
+              runLiveButton(needsSandboxAuto, true);
+            });
+          } else {
+            runLiveButton(false, false);
+          }
           return;
         }
         runWithOptionalConfirm(def, rs, function () {
@@ -5460,9 +6565,32 @@
             var prev = curOpts[def.selectOpt.key];
             var next = osel.value;
             var roomId = state.selectedRoomId;
-            var applyOptChange = function () {
+            var isLiveActive = def.kind === 'toggle' && Boolean(rs.active[def.id]) && isLiveControlForCurrentRoom(def.id);
+            var applyOptChange = function (confirmedFlag) {
               var freshOpts = getMockOpts(rs, def);
               freshOpts[def.selectOpt.key] = next;
+              if (isLiveActive) {
+                var livePayload = {
+                  controlId: def.id,
+                  enabled: true,
+                  opts: Object.assign({}, freshOpts),
+                  target: rs.target,
+                  durationSec: def.timed ? (Number(rs.durationSec) || 0) : 0,
+                  autoBroadcast: rs.autoBroadcast
+                };
+                if (confirmedFlag || requiresConfirm(def, rs)) livePayload.confirmed = true;
+                executeLiveControlApi(roomId, 'execute', livePayload, {
+                  controlId: def.id,
+                  titleKey: 'mock.item.' + def.id + '.title',
+                  tier: getEffectiveTier(def, rs),
+                  actionKey: 'mock.stateUpdated',
+                  detailRaw: formatModifierChipValue(def, rs),
+                  onError: function () {
+                    freshOpts[def.selectOpt.key] = prev;
+                  }
+                });
+                return;
+              }
               if (def.kind === 'toggle' && rs.active[def.id]) {
                 var newTier = getEffectiveTier(def, rs);
                 rs.active[def.id].tier = newTier;
@@ -5484,16 +6612,19 @@
             };
             if (def.id === 'fun_polymorph' && next === 'dolls' && rs.active.fun_polymorph) {
               confirmDialog(
-                t('mock.confirmTitle'),
-                t('mock.confirmMsg', { name: t('mock.item.fun_polymorph.title') + ' (' + t('mock.opt.mobDolls') + ')', id: roomId }),
-                t('mock.confirmOk')
+                t(isLiveActive ? 'mock.liveConfirmTitle' : 'mock.confirmTitle'),
+                t(isLiveActive ? 'mock.liveConfirmMsg' : 'mock.confirmMsg', {
+                  name: t('mock.item.fun_polymorph.title') + ' (' + t('mock.opt.mobDolls') + ')',
+                  id: roomId
+                }),
+                t(isLiveActive ? 'mock.liveConfirmOk' : 'mock.confirmOk')
               ).then(function (ok) {
                 if (state.selectedRoomId !== roomId) return;
-                if (ok) applyOptChange();
+                if (ok) applyOptChange(true);
                 else osel.value = String(prev);
               });
             } else {
-              applyOptChange();
+              applyOptChange(false);
             }
           });
           osel.addEventListener('blur', function () {
@@ -5514,12 +6645,39 @@
               cb.setAttribute('data-mock-opt', pair[0]);
               cb.addEventListener('change', function () {
                 var curOpts = getMockOpts(rs, def);
+                var prevChecked = Boolean(curOpts[pair[0]]);
                 curOpts[pair[0]] = cb.checked;
                 if (def.id === 'boost_alvl') {
-                  commitValueControl(def, rs, Number(getMockVal(rs, def)) || 0);
+                  commitValueControl(def, rs, Number(getMockVal(rs, def)) || 0, function () {
+                    curOpts[pair[0]] = prevChecked;
+                  });
                 } else if (def.id === 'ctrl_announce' && pair[0] === 'repeat' && !cb.checked && rs.active.ctrl_announce) {
-                  cancelMockModifier('ctrl_announce');
+                  cancelMockModifier('ctrl_announce', function () {
+                    curOpts[pair[0]] = prevChecked;
+                  });
                 } else if (def.kind === 'toggle' && rs.active[def.id]) {
+                  if (isLiveControlForCurrentRoom(def.id)) {
+                    var roomId = state.selectedRoomId;
+                    var livePayload = {
+                      controlId: def.id,
+                      enabled: true,
+                      opts: Object.assign({}, curOpts),
+                      target: rs.target,
+                      durationSec: def.timed ? (Number(rs.durationSec) || 0) : 0,
+                      autoBroadcast: rs.autoBroadcast
+                    };
+                    if (requiresConfirm(def, rs)) livePayload.confirmed = true;
+                    executeLiveControlApi(roomId, 'execute', livePayload, {
+                      controlId: def.id,
+                      titleKey: 'mock.item.' + def.id + '.title',
+                      tier: rs.active[def.id].tier,
+                      actionKey: 'mock.stateUpdated',
+                      onError: function () {
+                        curOpts[pair[0]] = prevChecked;
+                      }
+                    });
+                    return;
+                  }
                   appendMockLog(rs, {
                     titleKey: 'mock.item.' + def.id + '.title',
                     tier: rs.active[def.id].tier,
@@ -5708,6 +6866,8 @@
 
       function clearRenderedConsoleState() {
         closeConfirm(false);
+        closeForceCloseModal();
+        stopDrainTimers();
         state.selectedRoomId = null;
         state.selectedSaveChar = null;
         state.selectedAccount = null;
@@ -5730,7 +6890,13 @@
         state.lastSaveFeedback = null;
         state.lastBcResult = null;
         state.mockRooms = {};
+        state.drainLocalDeadlineMs = null;
+        state.drainDeadlineKey = '';
+        state.drainWasPositive = false;
+        state.drainExpiryRefreshedKey = '';
+        state.drainRequestInFlight = false;
         syncMockTimer();
+        renderDrainCard();
 
         $('nav-badge-workers').textContent = '0';
         $('nav-badge-rooms').textContent = '0';
@@ -5745,7 +6911,7 @@
         $('status-boot-id').textContent = '';
         $('status-drlg-info').textContent = '';
         renderEmptyRow($('workers-tbody'), 9, t('status.authPrompt'));
-        renderEmptyRow($('rooms-tbody'), 9, t('rooms.empty'));
+        renderEmptyRow($('rooms-tbody'), 10, t('rooms.empty'));
         $('room-detail-card').classList.add('hidden');
         $('room-mock-card').classList.add('hidden');
         $('mock-active-chips').replaceChildren();
@@ -5779,10 +6945,12 @@
 
       document.addEventListener('keydown', function (ev) {
         if (ev.key !== 'Escape') return;
-        if ($('confirm-modal').classList.contains('open')) {
-          closeConfirm(false);
-        } else if ($('auth-modal').classList.contains('open')) {
+        if ($('auth-modal').classList.contains('open')) {
           closeAuthModal();
+        } else if ($('confirm-modal').classList.contains('open')) {
+          closeConfirm(false);
+        } else if ($('force-close-modal').classList.contains('open')) {
+          closeForceCloseModal();
         }
       });
 
@@ -5841,6 +7009,29 @@
 
       $('btn-confirm-cancel').addEventListener('click', function () { closeConfirm(false); });
       $('btn-confirm-ok').addEventListener('click', function () { closeConfirm(true); });
+
+      $('drain-timeout-select').addEventListener('change', syncDrainTimeoutField);
+      $('btn-drain-enable').addEventListener('click', function () { handleDrainEnableOrUpdate(false); });
+      $('btn-drain-update').addEventListener('click', function () { handleDrainEnableOrUpdate(true); });
+      $('btn-drain-disable').addEventListener('click', handleDrainDisable);
+
+      $('btn-room-force-close').addEventListener('click', function () {
+        if (state.lastRoomDetail) openForceCloseModal(state.lastRoomDetail);
+      });
+      $('btn-fc-cancel').addEventListener('click', closeForceCloseModal);
+      $('force-close-form').addEventListener('submit', submitForceClose);
+      $('fc-broadcast-toggle').addEventListener('change', function () {
+        state.forceCloseError = null;
+        renderFcError();
+        updateFcByteCounter();
+      });
+      $('fc-broadcast-input').addEventListener('input', function () {
+        if (state.forceCloseError && state.forceCloseError.key) {
+          state.forceCloseError = null;
+          renderFcError();
+        }
+        updateFcByteCounter();
+      });
 
       $('btn-load-mock-room').addEventListener('click', openMockPreviewRoom);
       $('btn-room-detail-close').addEventListener('click', closeRoomDetail);
@@ -6194,6 +7385,8 @@
       /* ── INIT ──────────────────────────────────────────────────────────── */
       $('actor-display').textContent = getActor();
       syncBroadcastFields();
+      syncDrainTimeoutField();
+      updateFcByteCounter();
       applyTranslations();
       if (getToken()) {
         setConnState('warn', 'conn.connecting');

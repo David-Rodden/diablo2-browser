@@ -1,8 +1,8 @@
 /**
  * `#2098` (`[K9-4]`) & `#2111` (Step-11 `s2cPre` alignment): regression suite for out-of-frame
  * real-DLL S2C capture (`s2cPre` / `s2cPost`), zero-drop F3+ lockstep comparison, strict
- * full-sequence Frame-2 `s2cPre` / `s2cPreByClient` equality across ALL 317 SP + 19 MP = 336
- * committed OOF pairs (+ `q0-ping-town-walk` probe = 337 total), real-DLL probe fixtures for
+ * full-sequence Frame-2 `s2cPre` / `s2cPreByClient` equality across ALL 344 SP + 23 MP = 367
+ * committed OOF pairs (+ `q0-ping-town-walk` probe = 368 total), real-DLL probe fixtures for
  * Queue-0 `C2S 0x6D -> S2C 0x8F` and `PlayerPos=1` `S2C 0x16`, fail-closed legacy/overflow/q0/
  * pong/s2cPre gates, and Phase-B TS parity fixes.
  */
@@ -33,6 +33,10 @@ import {
   oracleQueue0InputsFromScenario,
   strictLockstepViolations,
 } from '../../../tools/oracle/import-play-recording.ts'
+import {
+  iterNdjsonLines,
+  readGzipBufferSync,
+} from '../../../tools/oracle/lib/ndjson-gzip-lines.ts'
 import {
   expandOracle0x3eZeroTailPackets113c,
   normalizeS2cPacket113c,
@@ -154,9 +158,9 @@ function listCommittedPlayFixturesByMode(): {
 }
 
 describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', () => {
-  it('pins exact zero-drop F3+ lockstep, Frame-2 0x6FCEC030 join sync, and logon pong counts across all 317 committed single-client traces', () => {
+  it('pins exact zero-drop F3+ lockstep, Frame-2 0x6FCEC030 join sync, and logon pong counts across all 344 committed single-client traces', () => {
     const fixtures = listCommittedPlayFixturesByMode().singleClient
-    expect(fixtures.length).toBe(317)
+    expect(fixtures.length).toBe(344)
 
     const f3PreOpCounts = new Map<string, number>()
     const f3PostOpCounts = new Map<string, number>()
@@ -169,14 +173,17 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
 
     for (const fx of fixtures) {
       const bundle = parsePlayRecordingBundle113c(JSON.parse(readFileSync(fx.bundlePath, 'utf8')))
-      const oracleText = gunzipSync(readFileSync(fx.tracePath)).toString('utf8')
-      const lines = oracleText.split('\n')
-      const header = JSON.parse(lines[0]!) as { s2cOutOfFrame?: unknown }
+      const oracleBuf = readGzipBufferSync(fx.tracePath)
+      const lineIter = iterNdjsonLines(oracleBuf)
+      const firstLine = lineIter.next()
+      const header = JSON.parse(firstLine.done ? '{}' : firstLine.value) as {
+        s2cOutOfFrame?: unknown
+      }
       expect(header.s2cOutOfFrame, `${fx.name}: trace header must set s2cOutOfFrame: true`).toBe(
         true,
       )
 
-      const cmp = compareOracleWithRecording(oracleText, bundle.d2cap, bundle.scenario.frames, {
+      const cmp = compareOracleWithRecording(oracleBuf, bundle.d2cap, bundle.scenario.frames, {
         expectedQueue0: oracleQueue0InputsFromScenario(bundle.scenario),
       })
       expect(cmp.s2cOutOfFrame, `${fx.name}: report.s2cOutOfFrame`).toBe(true)
@@ -210,8 +217,8 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
         f2SyncOpCounts.set(op, (f2SyncOpCounts.get(op) ?? 0) + 1)
       }
 
-      for (let i = 1; i < lines.length; i++) {
-        const ln = lines[i]!.trim()
+      for (const rawLine of lineIter) {
+        const ln = rawLine.trim()
         if (ln.length === 0) continue
         const row = JSON.parse(ln) as { frame: number; s2cPre?: string[]; s2cPost?: string[] }
         if (row.frame === 2 && Array.isArray(row.s2cPost)) {
@@ -241,33 +248,33 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
       '8f': 1,
     })
     expect(totalF2PostPackets).toBe(1)
-    expect(totalF3OutOfFrame).toBe(37_461)
+    expect(totalF3OutOfFrame).toBe(49_086)
     expect(countMapToSortedRecord(f3PostOpCounts)).toEqual({
-      '18': 958,
-      '19': 5,
-      '1a': 2_608,
-      '1b': 1_196,
-      '1c': 17,
+      '18': 1_320,
+      '19': 50,
+      '1a': 2_843,
+      '1b': 1_693,
+      '1c': 19,
       '1d': 6,
       '1e': 10,
-      '1f': 13,
-      '95': 26_632,
-      '96': 6_015,
+      '1f': 61,
+      '95': 35_227,
+      '96': 7_856,
     })
-    expect(totalJoinSyncPackets).toBe(731)
+    expect(totalJoinSyncPackets).toBe(812)
     expect(countMapToSortedRecord(f2SyncOpCounts)).toEqual({
       '19': 2,
       '1b': 2,
-      '1c': 309,
+      '1c': 336,
       '1e': 11,
-      '1f': 90,
-      '95': 317,
+      '1f': 117,
+      '95': 344,
     })
-  }, 90_000)
+  }, 240_000)
 
-  it('[#2107/#2109/MP-GOLDEN] pins exact zero-drop multi-client OOF lockstep (s2cPreByClient/s2cByClient/s2cPostByClient) across all 19 multi-client traces (4 K9-MP + 1 K9-LONG + 7 MP-CORE + 7 MP-WORLD)', () => {
+  it('[#2107/#2109/MP-GOLDEN] pins exact zero-drop multi-client OOF lockstep (s2cPreByClient/s2cByClient/s2cPostByClient) across all 23 multi-client traces (4 K9-MP + 1 K9-LONG + 7 MP-CORE + 11 MP-WORLD)', () => {
     const fixtures = listCommittedPlayFixturesByMode().multiClient
-    expect(fixtures.length).toBe(19)
+    expect(fixtures.length).toBe(23)
 
     const postJoinOpCounts = new Map<string, number>()
     const postJoinPreOpCounts = new Map<string, number>()
@@ -287,13 +294,17 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
         joinFrameByCid.set(String(cl.clientId), cl.joinFrame)
       }
 
-      const oracleText = gunzipSync(readFileSync(fx.tracePath)).toString('utf8')
-      const lines = oracleText.split('\n')
-      const header = JSON.parse(lines[0]!) as { s2cOutOfFrame?: unknown; clients?: unknown }
+      const oracleBuf = readGzipBufferSync(fx.tracePath)
+      const lineIter = iterNdjsonLines(oracleBuf)
+      const firstLine = lineIter.next()
+      const header = JSON.parse(firstLine.done ? '{}' : firstLine.value) as {
+        s2cOutOfFrame?: unknown
+        clients?: unknown
+      }
       expect(header.s2cOutOfFrame, `${fx.name}: s2cOutOfFrame: true`).toBe(true)
       expect(header.clients, `${fx.name}: header.clients`).toBe(clients.length)
 
-      const cmp = compareMultiClientOracleWithRecording(oracleText, bundle, bundle.scenario, {
+      const cmp = compareMultiClientOracleWithRecording(oracleBuf, bundle, bundle.scenario, {
         expectedQueue0: oracleQueue0InputsForMultiClient(bundle.scenario),
       })
       expect(cmp.s2cOutOfFrame, `${fx.name}: report.s2cOutOfFrame`).toBe(true)
@@ -317,8 +328,8 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
       expect(strictLockstepViolations(cmp), `${fx.name}: zero strict violations`).toEqual([])
       totalDropped += cmp.droppedInvisibleRecordingPackets
 
-      for (let i = 1; i < lines.length; i++) {
-        const ln = lines[i]!.trim()
+      for (const rawLine of lineIter) {
+        const ln = rawLine.trim()
         if (ln.length === 0) continue
         const row = JSON.parse(ln) as {
           frame: number
@@ -351,20 +362,20 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
     expect(totalDropped).toBe(0)
     // Post-join s2cPre packets delivered to already-joined peers during peer join (3P..8P)
     // and peer leave (C2S 0x69 -> S2C 0x5C/0x5A/0x05/0x06), all strictly matched with 0 drops.
-    expect(totalPostJoinPrePackets).toBe(210)
+    expect(totalPostJoinPrePackets).toBe(286)
     expect(countMapToSortedRecord(postJoinPreOpCounts)).toEqual({
-      '05': 9,
-      '06': 9,
+      '05': 12,
+      '06': 12,
       '22': 8,
       '23': 1,
-      '5a': 25,
-      '5c': 25,
+      '5a': 41,
+      '5c': 41,
       '6d': 2,
-      '75': 72,
+      '75': 107,
       '77': 1,
       '7a': 6,
       '81': 2,
-      '8d': 12,
+      '8d': 15,
       '92': 4,
       '9e': 18,
       '9f': 2,
@@ -372,21 +383,21 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
       aa: 2,
       ac: 2,
     })
-    expect(totalPostJoinOutOfFrame).toBe(6029)
+    expect(totalPostJoinOutOfFrame).toBe(7033)
     expect(countMapToSortedRecord(postJoinOpCounts)).toEqual({
       '18': 36,
       '19': 2,
-      '1a': 556,
-      '1b': 107,
+      '1a': 580,
+      '1b': 139,
       '1c': 5,
       '1d': 3,
       '1e': 4,
-      '95': 3154,
-      '96': 2162,
+      '95': 3976,
+      '96': 2288,
     })
-  }, 120_000)
+  }, 240_000)
 
-  it('[#2111] enforces strict full-sequence s2cPre / s2cPreByClient equality (Items B..H CLOSED) across all 317 SP + 19 MP = 336 committed OOF pairs plus q0-ping-town-walk (337 total)', () => {
+  it('[#2111] enforces strict full-sequence s2cPre / s2cPreByClient equality (Items B..H CLOSED) across all 344 SP + 23 MP = 367 committed OOF pairs plus q0-ping-town-walk (368 total)', () => {
     const KNOWN_SP_DLL_PRE_OPCODES = new Set([
       '03', '07', '0b', '15', '19', '1b', '1c', '1d', '1e', '1f', '21', '22', '23', '27', '28',
       '29', '53', '59', '5e', '5f', '6d', '76', '7e', '94', '95', '9c', '9d', '9e', '9f', 'a0',
@@ -395,8 +406,8 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
     const STEP9_LOGON_PREFIX_OPS = ['af', '01', '00', '02'] as const
 
     const { singleClient, multiClient } = listCommittedPlayFixturesByMode()
-    expect(singleClient.length).toBe(317)
-    expect(multiClient.length).toBe(19)
+    expect(singleClient.length).toBe(344)
+    expect(multiClient.length).toBe(23)
 
     const spProbeFixture: CommittedPlayFixture = {
       name: Q0_PING_PROBE_NAME,
@@ -407,7 +418,7 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
       ...singleClient,
       spProbeFixture,
     ]
-    expect(allSingleClientFixtures.length + multiClient.length).toBe(337)
+    expect(allSingleClientFixtures.length + multiClient.length).toBe(368)
 
     const spDllPreOps = new Map<string, number>()
     const spTsPreOps = new Map<string, number>()
@@ -425,8 +436,14 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
       const fx = allSingleClientFixtures[fxIdx]!
       const isManifestSp = fxIdx < singleClient.length
       const bundle = parsePlayRecordingBundle113c(JSON.parse(readFileSync(fx.bundlePath, 'utf8')))
-      const oracleText = gunzipSync(readFileSync(fx.tracePath)).toString('utf8')
-      const f2Line = oracleText.split('\n').find((l) => l.startsWith('{"frame":2,'))
+      const oracleBuf = readGzipBufferSync(fx.tracePath)
+      let f2Line: string | undefined
+      for (const ln of iterNdjsonLines(oracleBuf)) {
+        if (ln.startsWith('{"frame":2,')) {
+          f2Line = ln
+          break
+        }
+      }
       expect(f2Line, `${fx.name}: Frame-2 oracle row`).toBeDefined()
       const f2Row = JSON.parse(f2Line!) as {
         s2cPre?: string[]
@@ -504,36 +521,36 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
       if (ts59[0]!.endsWith('00000000')) spItemDZeroCoords59++
     }
 
-    // Exact closed-state totals across all 317 committed SP manifest traces (0 packet gap):
-    expect(spStep9Stripped).toBe(317)
-    expect(spDllPreTotal).toBe(20_195)
-    expect(spTsPreTotal).toBe(20_195)
+    // Exact closed-state totals across all 344 committed SP manifest traces (0 packet gap):
+    expect(spStep9Stripped).toBe(344)
+    expect(spDllPreTotal).toBe(22_174)
+    expect(spTsPreTotal).toBe(22_174)
     expect(countMapToSortedRecord(spTsPreOps)).toEqual(countMapToSortedRecord(spDllPreOps))
 
     // All 7 former Option-B classes (Items B..H) verified CLOSED on TS recordings:
-    expect(spItemBStat1d).toBe(3_684)
-    expect(spItemBStat1e).toBe(736)
-    expect(spItemBStat1f).toBe(1_286)
-    expect(spItemC0bAfter29).toBe(317)
-    expect(spItemC94Before22).toBe(317)
-    expect(spItemDZeroCoords59).toBe(317)
-    expect(spTsPreOps.get('aa')).toBe(320) // 317 player + 3 merc
-    expect(spTsPreOps.get('76')).toBe(317)
+    expect(spItemBStat1d).toBe(4_000)
+    expect(spItemBStat1e).toBe(782)
+    expect(spItemBStat1f).toBe(1_402)
+    expect(spItemC0bAfter29).toBe(344)
+    expect(spItemC94Before22).toBe(344)
+    expect(spItemDZeroCoords59).toBe(344)
+    expect(spTsPreOps.get('aa')).toBe(347) // 344 player + 3 merc
+    expect(spTsPreOps.get('76')).toBe(344)
     expect(spTsPreOps.get('75') ?? 0).toBe(0)
     expect(spTsPreOps.get('81') ?? 0).toBe(0) // zero premature pre-placement merc 0x81
-    expect(spTsPreOps.get('5f')).toBe(317)
-    expect(spTsPreOps.get('23')).toBe(844) // includes all early 0x6FD0CE7C 0x23 packets
-    expect(spTsPreOps.get('07')).toBe(2_909) // includes all 317 leading spawn-room 0x07 packets
-    expect(spTsPreOps.get('7e')).toBe(317)
+    expect(spTsPreOps.get('5f')).toBe(344)
+    expect(spTsPreOps.get('23')).toBe(899) // includes all early 0x6FD0CE7C 0x23 packets
+    expect(spTsPreOps.get('07')).toBe(3_176) // includes all 344 leading spawn-room 0x07 packets
+    expect(spTsPreOps.get('7e')).toBe(344)
 
-    // Strict full-sequence `s2cPreByClient` equality across ALL 19 committed multi-client pairs:
+    // Strict full-sequence `s2cPreByClient` equality across ALL 23 committed multi-client pairs:
     // `cid === 1` strips only the matched 4-packet Step-9 prefix; `cid >= 2` enforces 0-strip exactness
     // starting directly from `[0x01, 0x00, 0x02, 0x59, ...]`.
     let mpClientsChecked = 0
     let mpMidJoinClientsChecked = 0
     for (const fx of multiClient) {
       const bundle = parsePlayRecordingBundle113c(JSON.parse(readFileSync(fx.bundlePath, 'utf8')))
-      const oracleText = gunzipSync(readFileSync(fx.tracePath)).toString('utf8')
+      const oracleBuf = readGzipBufferSync(fx.tracePath)
       const rowsByFrame = new Map<
         number,
         {
@@ -542,7 +559,9 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
           s2cPostByClient?: Record<string, string[]>
         }
       >()
-      for (const ln of oracleText.split('\n').slice(1)) {
+      const mpIter = iterNdjsonLines(oracleBuf)
+      mpIter.next() // skip header
+      for (const ln of mpIter) {
         const trimmed = ln.trim()
         if (trimmed.length === 0) continue
         const row = JSON.parse(trimmed) as {
@@ -610,7 +629,7 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
     }
     expect(mpClientsChecked).toBeGreaterThanOrEqual(38)
     expect(mpMidJoinClientsChecked).toBeGreaterThanOrEqual(19)
-  }, 120_000)
+  }, 240_000)
 
   it('pins the exact Phase-B out-of-frame parity frames across real-DLL traces (ama-jav, pal-deffensive, bar-combat-1/2, a3g4)', () => {
     const readFrameRow = (

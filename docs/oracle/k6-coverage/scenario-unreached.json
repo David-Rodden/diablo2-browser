@@ -2,12 +2,12 @@
   "schema": "d2w-k6-scenario-unreached-v1",
   "manifestD2GameTotal": 3331,
   "manifestD2CommonTotal": 1479,
-  "d2GameScenarioExecuted": 3024,
-  "d2GameUncoveredRegistered": 307,
+  "d2GameScenarioExecuted": 3026,
+  "d2GameUncoveredRegistered": 305,
   "d2CommonScenarioExecuted": 1399,
   "d2CommonUncoveredRegistered": 80,
-  "totalUnreachedRegistered": 387,
-  "structuralCount": 387,
+  "totalUnreachedRegistered": 385,
+  "structuralCount": 385,
   "spReachableCount": 0,
   "entries": [
     {
@@ -900,17 +900,6 @@
       "structural": true,
       "reason": "MISSILE_SrvDo_BlazeTrailAndFollowOwner sits at Missile SrvDo[21] (0x6FD2D9C4), assigned solely to Missiles.bin[393] (distraction); zero rows in Skills.txt, Missiles.txt, MonStats.txt, Objects.txt, or D2Game.dll spawn missile 393.",
       "evidence": "kb/oracle/tier3-unreached-structural-proofs-113c.md; D2Game:0x6FD2D9C4 (0x6FD2D970[21]), Missiles.bin[393] distraction has 0 producers across Patch_D2.mpq and D2Game.dll"
-    },
-    {
-      "module": "D2Game",
-      "va": "0x6FC63610",
-      "name": "SKILLS_SrvDo042_SpawnSrvMissileWithDeltaAndRange_6FC63610",
-      "size": 271,
-      "subsystem": "Skills",
-      "category": "deprecated_or_dead_unreferenced_113c",
-      "structural": true,
-      "reason": "SKILLS_SrvDo042_SpawnSrvMissileWithDeltaAndRange sits at SkillSrvDo[151] (0x6FD274A8 + 151*4); zero rows across all 357 records of Skills.bin reference 151 in srvdofunc (+0x2E) or srvprgfunc1..3 (+0x30..+0x34).",
-      "evidence": "kb/oracle/tier3-unreached-structural-proofs-113c.md; D2Game:0x6FD274A8[151], Skills.bin exhaustive scan (+0x2E..+0x34) = 0 rows"
     },
     {
       "module": "D2Game",
@@ -1860,17 +1849,6 @@
     },
     {
       "module": "D2Game",
-      "va": "0x6FC950F0",
-      "name": "MONSTER_NullModeEventFallback",
-      "size": 106,
-      "subsystem": "Combat/SUnitDmg",
-      "category": "deprecated_or_dead_unreferenced_113c",
-      "structural": true,
-      "reason": "MONSTER_NullModeEventFallback is only called by 0x6FC952A0/0x6FC952E0/0x6FC95E10 when MONSTER_GetModeEntry (0x6FC949A0) returns NULL or a NULL pfnStart/pfnStep/pfnEnd for a scheduled Event 0/1; all 16 rows of 0x6FD1A498 plus all 5 SplGetModeChart rows (0x6FD1A598..0x6FD1A5D8) have non-NULL pfnStart/pfnStep, MONSTER_StartMode clears prior Event 0/1 via 0x6FD00750, and the only scheduleEvents=1 modes with pfnEnd=0 (Mode 2 WL & Mode 15 RN) have ModeWalk=(1,0,0) in 0x6FD1BC50 so 0x6FC94F20 schedules only Event 0 (never Event 1).",
-      "evidence": "kb/oracle/tier3-unreached-structural-proofs-113c.md; D2Game:0x6FC949A0, 0x6FD1A498[0..15], 0x6FD1A598..0x6FD1A5D8, 0x6FD1BC50, 0x6FC95FE1->0x6FD00750"
-    },
-    {
-      "module": "D2Game",
       "va": "0x6FC959B0",
       "name": "MONMODE_StepPathAndAdvanceToMode11_6FC959B0",
       "size": 53,
@@ -2097,7 +2075,7 @@
       "subsystem": "Skills",
       "category": "deprecated_or_dead_unreferenced_113c",
       "structural": true,
-      "reason": "Zero data/pointer references; sole caller is 0x6FCB1ED9 (inside 0x6FCB1E30) strictly gated by Skills.bin[+0x44] == 3 (bPrgDam == 3). Exhaustive scan of all 357 records in Patch_D2.mpq data/global/excel/skills.bin at +0x44 yields only {1:[254], 2:[265], 4:[259,269,274]} \u2014 zero skills in stock v1.13c have bPrgDam == 3.",
+      "reason": "Zero data/pointer references; sole caller is 0x6FCB1ED9 (inside 0x6FCB1E30) strictly gated by Skills.bin[+0x44] == 3 (bPrgDam == 3). Exhaustive scan of all 357 records in Patch_D2.mpq data/global/excel/skills.bin at +0x44 yields only {1:[254], 2:[265], 4:[259,269,274]} — zero skills in stock v1.13c have bPrgDam == 3.",
       "evidence": "kb/oracle/tier3-unreached-structural-proofs-113c.md; D2Game:0x6FCB1E30 @ 0x6FCB1ED9; Skills.bin (+0x44 bPrgDam) exhaustive 357-row scan = 0 rows with value 3"
     },
     {

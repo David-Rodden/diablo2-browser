@@ -213,6 +213,10 @@ import {
   MONSTER_StartMode113c,
 } from './replay-kernel-113c.ts'
 import {
+  getRoomControlKernelState113c,
+  getRoomControlKernelStateForSetDrop113c,
+} from './room-controls-hooks-113c.ts'
+import {
   EVENT_CreateNodeWithGrowth113c,
   EVENT_DeleteEventByArg14_113c,
   EVENT_FreeNode113c,
@@ -1403,7 +1407,8 @@ export function ITEMS_MarkUniqueItemSpawned_6FC2EDC0_113c(
   const flagsByte = m.u8((pUniqueTxt + 0x2c) >>> 0)
   const pMasks = m.u32(D2GAME_IAT_GDW_BITMASKS_VA_113C) >>> 0
   const mask1 = m.u8((pMasks + 0x04) >>> 0)
-  if ((flagsByte & mask1) === 0) {
+  const rc = game !== 0 ? getRoomControlKernelState113c(m, game) : undefined
+  if ((flagsByte & mask1) === 0 && !(rc !== undefined && rc.uniqueAllowDupes)) {
     if (m.u8((pItemsTxt + 0x12a) >>> 0) === 0) {
       if (ITEMS_CheckUniqueItemAlreadySpawned_6FC2E800_113c(m, item, game) !== 0) {
         return 0
@@ -2104,12 +2109,15 @@ export function ITEMS_RollAndApplyUniqueItem_6FC33C20_113c(
   let totalWeight = 0
   let chosenIdx = -1
 
+  const rc = getRoomControlKernelStateForSetDrop113c(m, pItemDrop, pItem)
+  const bypassSetQlvl = rc !== undefined && rc.forceDropQuality === 5
+
   for (let i = 0; i < nSetItemsCount; i = (i + 1) | 0) {
     const pRec = (pSetItemsTxt + imul32(i, 0x1b8)) >>> 0
     if (m.u16((pRec + 0x22) >>> 0) >= 0x64 && wItemFormat < 0x64) {
       continue
     }
-    if (sx16(m.u16((pRec + 0x30) >>> 0)) > nItemLvl) {
+    if (!bypassSetQlvl && sx16(m.u16((pRec + 0x30) >>> 0)) > nItemLvl) {
       continue
     }
     if ((m.u32((pRec + 0x28) >>> 0) >>> 0) !== dwItemCode) {

@@ -48,6 +48,8 @@ import {
   type WorkerPlayerRuntimeInfo,
   type WorkerStatsSnapshot,
   type WorkerToMainMessage,
+  type WorkerWorldEventSojNotifyResult,
+  type WorkerWorldEventTriggerDcloneResult,
 } from './worker-protocol.ts'
 
 const ACT_TOWN_AREA_IDS: readonly number[] = [1, 40, 75, 103, 109]
@@ -134,6 +136,7 @@ export class TickLatencyTracker {
       counts: [...this.counts],
       tickCount: this.tickCount,
       overrunCount: this.overrunCount,
+      totalDurationMs: roundMs(this.totalDurationMs),
       avgMs: roundMs(this.totalDurationMs / this.tickCount),
       p50Ms: pick(0.5),
       p95Ms: pick(0.95),
@@ -153,6 +156,7 @@ export function createEmptyTickHistogram(): TickLatencyHistogramSnapshot {
     counts: [0, 0, 0, 0, 0, 0, 0],
     tickCount: 0,
     overrunCount: 0,
+    totalDurationMs: 0,
     avgMs: 0,
     p50Ms: 0,
     p95Ms: 0,
@@ -169,7 +173,7 @@ export function mergeTickHistograms(
   const counts = [0, 0, 0, 0, 0, 0, 0]
   let tickCount = 0
   let overrunCount = 0
-  let weightedSum = 0
+  let totalDurationMs = 0
   let maxMs = 0
   let p50Ms = 0
   let p95Ms = 0
@@ -180,7 +184,15 @@ export function mergeTickHistograms(
     }
     tickCount += s.tickCount
     overrunCount += s.overrunCount
-    weightedSum += s.avgMs * s.tickCount
+    const snapTotalMs =
+      s.totalDurationMs !== undefined && Number.isFinite(s.totalDurationMs) && s.totalDurationMs >= 0
+        ? s.totalDurationMs
+        : Number.isFinite(s.avgMs) && s.avgMs >= 0 && Number.isFinite(s.tickCount) && s.tickCount >= 0
+          ? s.avgMs * s.tickCount
+          : 0
+    if (Number.isFinite(snapTotalMs) && snapTotalMs >= 0) {
+      totalDurationMs += snapTotalMs
+    }
     if (s.maxMs > maxMs) maxMs = s.maxMs
     if (s.p50Ms > p50Ms) p50Ms = s.p50Ms
     if (s.p95Ms > p95Ms) p95Ms = s.p95Ms
@@ -191,7 +203,8 @@ export function mergeTickHistograms(
     counts,
     tickCount,
     overrunCount,
-    avgMs: tickCount > 0 ? roundMs(weightedSum / tickCount) : 0,
+    totalDurationMs: roundMs(totalDurationMs),
+    avgMs: tickCount > 0 ? roundMs(totalDurationMs / tickCount) : 0,
     p50Ms: roundMs(p50Ms),
     p95Ms: roundMs(p95Ms),
     p99Ms: roundMs(p99Ms),
@@ -287,8 +300,10 @@ interface HostedClient {
 interface HostedGame {
   readonly gameId: number
   readonly name: string
+  readonly difficulty: 0 | 1 | 2
   readonly expansion: boolean
-  readonly maxPlayers: number
+  readonly initialMaxPlayers: number
+  maxPlayers: number
   readonly bridge: D2gsKernelBridge113c
   readonly controls: RoomControlController
   readonly clients: Map<number, HostedClient>
@@ -298,8 +313,12 @@ interface HostedGame {
   hadAnyPlayer: boolean
   emptySinceMs: number
   lastEmptyCheckMs: number
+  slowMoSkipTick: boolean
   lastEmittedPaused: boolean
   lastEmittedSandbox: boolean
+  lastEmittedLocked: boolean
+  lastEmittedMaxPlayers: number
+  lastEmittedSlowMo: boolean
   closed: boolean
 }
 
@@ -423,7 +442,7 @@ export class RealmWorkerHost {
         this.handleKickClient(msg.reqId, msg.gameId, msg.clientId)
         break
       case 'end_game':
-        this.handleEndGame(msg.reqId, msg.gameId)
+        this.handleEndGame(msg.reqId, msg.gameId, msg.saveReason)
         break
       case 'broadcast_chat':
         this.handleBroadcastChat(msg)
@@ -436,6 +455,12 @@ export class RealmWorkerHost {
         break
       case 'room_control_exec':
         this.handleRoomControlExec(msg.reqId, msg.gameId, msg.command)
+        break
+      case 'world_event_soj_notify':
+        this.handleWorldEventSojNotify(msg)
+        break
+      case 'world_event_trigger_dclone':
+        this.handleWorldEventTriggerDclone(msg)
         break
       case 'stats_req':
         this.emit({ type: 'rpc_ok', reqId: msg.reqId, value: this.getStatsSnapshot() })
@@ -469,12 +494,24 @@ export class RealmWorkerHost {
         this.emitRoomControlStateIfChanged(game)
         if (game.controls.isPaused) {
           game.bridge.pumpSystemOnlyWhilePaused()
+        } else if (game.controls.isSlowMo) {
+          game.slowMoSkipTick = !game.slowMoSkipTick
+          if (game.slowMoSkipTick) {
+            game.bridge.pumpInboundQueues()
+          } else {
+            game.bridge.stepFrame()
+            if (game.controls.hasActiveTickHandlers) {
+              game.controls.onFrameTick(game.bridge.frame, nowEpochMs)
+            }
+          }
         } else {
+          game.slowMoSkipTick = false
           game.bridge.stepFrame()
           if (game.controls.hasActiveTickHandlers) {
             game.controls.onFrameTick(game.bridge.frame, nowEpochMs)
           }
         }
+        this.emitRoomControlStateIfChanged(game)
       } catch (err) {
         this.emit({
           type: 'worker_log',
@@ -552,7 +589,16 @@ export class RealmWorkerHost {
         hasFullDrlg: game.bridge.hasFullDrlg,
         sandbox: game.controls.isSandbox,
         paused: game.controls.isPaused,
+        locked: game.controls.isLocked,
+        maxPlayers: game.maxPlayers,
+        slowMo: game.controls.isSlowMo,
         activeModifierCount: game.controls.activeModifierCount,
+        ...(this.enableBattleNetEvents
+          ? {
+              diabloWalks: game.bridge.battleNetEvents.worldEvent.diabloWalks,
+              dcloneSpawned: game.bridge.battleNetEvents.worldEvent.dcloneSpawned,
+            }
+          : {}),
         players,
       })
     }
@@ -626,6 +672,15 @@ export class RealmWorkerHost {
     if (game.clients.size > 0) {
       game.emptySinceMs = 0
       game.bridge.checkEmptyGameLifetime(nowEpochMs)
+      return
+    }
+    const extendedUntilMs = game.controls.emptyExtendedUntilMs
+    if (
+      game.controls.keepEmptyAlive ||
+      (extendedUntilMs !== null && nowEpochMs < extendedUntilMs)
+    ) {
+      game.emptySinceMs = 0
+      game.bridge.getRoomControlBridgeAccess().resetEmptySinceTimer()
       return
     }
     if (game.emptySinceMs === 0) {
@@ -904,6 +959,26 @@ export class RealmWorkerHost {
         initSeed: payload.initSeed >>> 0,
         objectSeed: payload.objectSeed >>> 0,
         enableBattleNetEvents: this.enableBattleNetEvents,
+        ...(this.enableBattleNetEvents
+          ? {
+              onBattleNetSojSold: (info) => {
+                const game = hostedRef
+                if (game === null || game.closed || !game.expansion || game.controls.isSandbox) {
+                  return true
+                }
+                this.emit({
+                  type: 'world_event_soj_sold',
+                  workerId: this.workerId,
+                  gameId: payload.gameId,
+                  clientId: info.clientId,
+                  charName: info.charName,
+                  accountName: info.accountName,
+                  itemId: info.itemId,
+                })
+                return true
+              },
+            }
+          : {}),
         ...(this.drlgBundleData !== undefined ? { drlgBundleData: this.drlgBundleData } : {}),
         onAreaChange: (areaId) => {
           const game = hostedRef
@@ -929,11 +1004,41 @@ export class RealmWorkerHost {
       })
 
       const controlsAdapter = createRoomControlKernelAdapter113c(bridge)
-      const controls = new RoomControlController(controlsAdapter)
+      const controls = new RoomControlController(controlsAdapter, undefined, {
+        initialMaxPlayers: maxPlayers,
+        forceSaveAllPlayers: () => {
+          const game = hostedRef
+          if (game === null || game.closed || game.controls.isSandbox) {
+            return 0
+          }
+          game.saveReasonStack.push('periodic')
+          try {
+            return game.bridge.saveAllPlayers()
+          } finally {
+            game.saveReasonStack.pop()
+          }
+        },
+        onMaxPlayersChanged: (nextMaxPlayers: number) => {
+          const game = hostedRef
+          if (game === null || game.closed) return
+          game.maxPlayers = Math.max(1, Math.min(8, Math.trunc(nextMaxPlayers)))
+        },
+        onLockedChanged: (_locked: boolean) => {
+          // State diff emitted by `emitRoomControlStateIfChanged` after execute/tick.
+        },
+        onEmptyLifetimeExtended: (_extendedUntilMs: number | null, _keepEmptyAlive: boolean) => {
+          const game = hostedRef
+          if (game === null || game.closed) return
+          game.emptySinceMs = 0
+          game.bridge.getRoomControlBridgeAccess().resetEmptySinceTimer()
+        },
+      })
       const hosted: HostedGame = {
         gameId: payload.gameId,
         name: payload.name,
+        difficulty: payload.difficulty,
         expansion: payload.expansion,
+        initialMaxPlayers: maxPlayers,
         maxPlayers,
         bridge,
         controls,
@@ -944,8 +1049,12 @@ export class RealmWorkerHost {
         hadAnyPlayer: false,
         emptySinceMs: nowMs,
         lastEmptyCheckMs: nowMs,
+        slowMoSkipTick: false,
         lastEmittedPaused: false,
         lastEmittedSandbox: false,
+        lastEmittedLocked: false,
+        lastEmittedMaxPlayers: maxPlayers,
+        lastEmittedSlowMo: false,
         closed: false,
       }
       hostedRef = hosted
@@ -983,6 +1092,15 @@ export class RealmWorkerHost {
         reqId,
         code: 'GAME_NOT_FOUND',
         message: `Game ${gameId} is not active on worker ${this.workerId}`,
+      })
+      return
+    }
+    if (game.controls.isLocked) {
+      this.emit({
+        type: 'rpc_err',
+        reqId,
+        code: 'ROOM_LOCKED',
+        message: `Game "${game.name}" is locked by administrator`,
       })
       return
     }
@@ -1488,13 +1606,13 @@ export class RealmWorkerHost {
     return ended
   }
 
-  private handleEndGame(reqId: number, gameId: number): void {
+  private handleEndGame(reqId: number, gameId: number, saveReason?: RealmSaveReason): void {
     const game = this.games.get(gameId)
     if (game === undefined || game.closed) {
       this.emit({ type: 'rpc_ok', reqId, value: false })
       return
     }
-    const ended = this.endGameInternal(game, 'shutdown')
+    const ended = this.endGameInternal(game, saveReason ?? 'shutdown')
     this.emit({ type: 'rpc_ok', reqId, value: ended })
   }
 
@@ -1575,6 +1693,7 @@ export class RealmWorkerHost {
       this.emitRoomControlStateIfChanged(game)
       this.emit({ type: 'rpc_ok', reqId, value: result })
     } catch (err) {
+      this.emitRoomControlStateIfChanged(game)
       if (err instanceof RoomControlError) {
         this.emit({
           type: 'rpc_err',
@@ -1593,17 +1712,127 @@ export class RealmWorkerHost {
     }
   }
 
+  private handleWorldEventSojNotify(
+    msg: Extract<MainToWorkerMessage, { readonly type: 'world_event_soj_notify' }>,
+  ): void {
+    const game = this.games.get(msg.gameId)
+    if (
+      !this.enableBattleNetEvents ||
+      game === undefined ||
+      game.closed ||
+      !game.expansion ||
+      game.controls.isSandbox
+    ) {
+      const ignored: WorkerWorldEventSojNotifyResult = { accepted: false, deliveredClients: 0 }
+      this.emit({ type: 'rpc_ok', reqId: msg.reqId, value: ignored })
+      return
+    }
+    try {
+      const res: WorkerWorldEventSojNotifyResult = game.bridge.notifyRealmSojCount(msg.sojCount, {
+        emitS2c0x26: msg.emitS2c0x26,
+      })
+      this.emit({ type: 'rpc_ok', reqId: msg.reqId, value: res })
+    } catch (err) {
+      this.emit({
+        type: 'worker_log',
+        level: 'warn',
+        msg: 'Error delivering world event SoJ notice to game bridge',
+        fields: {
+          workerId: this.workerId,
+          gameId: msg.gameId,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      })
+      const fallback: WorkerWorldEventSojNotifyResult = { accepted: false, deliveredClients: 0 }
+      this.emit({ type: 'rpc_ok', reqId: msg.reqId, value: fallback })
+    }
+  }
+
+  private handleWorldEventTriggerDclone(
+    msg: Extract<MainToWorkerMessage, { readonly type: 'world_event_trigger_dclone' }>,
+  ): void {
+    const game = this.games.get(msg.gameId)
+    if (
+      !this.enableBattleNetEvents ||
+      game === undefined ||
+      game.closed ||
+      (game.controls.isSandbox && msg.allowSandbox !== true)
+    ) {
+      const ignored: WorkerWorldEventTriggerDcloneResult = {
+        armed: false,
+        alreadyWalked: false,
+        alreadySpawned: false,
+        deliveredClients: 0,
+      }
+      this.emit({ type: 'rpc_ok', reqId: msg.reqId, value: ignored })
+      return
+    }
+    if (!game.expansion || game.difficulty !== 2) {
+      const ineligible: WorkerWorldEventTriggerDcloneResult = {
+        armed: false,
+        alreadyWalked: game.bridge.battleNetEvents.worldEvent.diabloWalks,
+        alreadySpawned: game.bridge.battleNetEvents.worldEvent.dcloneSpawned,
+        deliveredClients: 0,
+      }
+      this.emit({ type: 'rpc_ok', reqId: msg.reqId, value: ineligible })
+      return
+    }
+    try {
+      const res: WorkerWorldEventTriggerDcloneResult = game.bridge.triggerRealmDiabloWalks({
+        ...(msg.sojCount !== undefined ? { sojCount: msg.sojCount } : {}),
+        ...(msg.forceRearm !== undefined ? { forceRearm: msg.forceRearm } : {}),
+        emitS2c0x26: msg.emitS2c0x26,
+      })
+      this.emit({ type: 'rpc_ok', reqId: msg.reqId, value: res })
+    } catch (err) {
+      this.emit({
+        type: 'worker_log',
+        level: 'warn',
+        msg: 'Error arming Diablo Clone walk in game bridge',
+        fields: {
+          workerId: this.workerId,
+          gameId: msg.gameId,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      })
+      const fallback: WorkerWorldEventTriggerDcloneResult = {
+        armed: false,
+        alreadyWalked: false,
+        alreadySpawned: false,
+        deliveredClients: 0,
+      }
+      this.emit({ type: 'rpc_ok', reqId: msg.reqId, value: fallback })
+    }
+  }
+
   private emitRoomControlStateIfChanged(game: HostedGame): void {
     const paused = game.controls.isPaused
     const sandbox = game.controls.isSandbox
-    if (paused === game.lastEmittedPaused && sandbox === game.lastEmittedSandbox) return
+    const locked = game.controls.isLocked
+    const maxPlayers = game.maxPlayers
+    const slowMo = game.controls.isSlowMo
+    if (
+      paused === game.lastEmittedPaused &&
+      sandbox === game.lastEmittedSandbox &&
+      locked === game.lastEmittedLocked &&
+      maxPlayers === game.lastEmittedMaxPlayers &&
+      slowMo === game.lastEmittedSlowMo
+    ) {
+      return
+    }
     game.lastEmittedPaused = paused
     game.lastEmittedSandbox = sandbox
+    game.lastEmittedLocked = locked
+    game.lastEmittedMaxPlayers = maxPlayers
+    game.lastEmittedSlowMo = slowMo
     this.emit({
       type: 'room_control_state',
       gameId: game.gameId,
       paused,
       sandbox,
+      locked,
+      maxPlayers,
+      slowMo,
     })
   }
 

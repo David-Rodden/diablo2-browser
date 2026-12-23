@@ -79,6 +79,7 @@ import {
   computeTouchActionBarLayout,
   hitTestCompactD2rHud,
   hitTestTouchActionBar,
+  MOUSE_JOYSTICK_POINTER_ID,
   readSafeAreaInsetsLogical,
   resolveEquippedComparisonCounterpart,
   triggerMobileHaptic,
@@ -151,9 +152,9 @@ export function handleHudMouseMove(hud: HudManager, logicalX: number, logicalY: 
   if (
     hud.touchControls.enabled &&
     hud.touchControls.joystick.active &&
-    hud.touchControls.joystick.pointerId === 1
+    hud.touchControls.joystick.pointerId === MOUSE_JOYSTICK_POINTER_ID
   ) {
-    hud.touchControls.handlePointerMove(1, logicalX, logicalY)
+    hud.touchControls.handlePointerMove(MOUSE_JOYSTICK_POINTER_ID, logicalX, logicalY)
     hud.syncPublishedState()
   }
   if (hud.worldPanels.escapeMenuOpen) {
@@ -1881,9 +1882,9 @@ export function handleHudMouseUp(
     button === 0 &&
     hud.touchControls.enabled &&
     hud.touchControls.joystick.active &&
-    hud.touchControls.joystick.pointerId === 1
+    hud.touchControls.joystick.pointerId === MOUSE_JOYSTICK_POINTER_ID
   ) {
-    hud.touchControls.handlePointerUp(1)
+    hud.touchControls.handlePointerUp(MOUSE_JOYSTICK_POINTER_ID)
     hud.syncPublishedState()
   }
   if (button === 0 && hud.questAlert) {
@@ -2373,6 +2374,7 @@ export function handleHudMouseDown(
   if (
     e.button === 0 &&
     hud.touchControls.enabled &&
+    !hud.touchControls.joystick.active &&
     resolveTouchHudContext(hud) === 'world' &&
     hud.touchControls.hitTestLockButton(
       pt.x,
@@ -2395,9 +2397,10 @@ export function handleHudMouseDown(
   if (
     e.button === 0 &&
     hud.touchControls.enabled &&
+    !hud.touchControls.joystick.active &&
     resolveTouchHudContext(hud) === 'world' &&
     hud.touchControls.handlePointerDown(
-      1,
+      MOUSE_JOYSTICK_POINTER_ID,
       pt.x,
       pt.y,
       hud.viewportProfile.width,

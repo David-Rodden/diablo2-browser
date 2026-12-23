@@ -23,6 +23,7 @@ import {
   InMemoryCharacterLockStore,
   InMemoryCharacterStore,
   InMemoryLadderStore,
+  InMemorySessionStore,
   LadderService,
   RealmDomainError,
   SessionService,
@@ -41,6 +42,8 @@ import {
   type RealmPasswordVerifyResult,
   type RealmRandom,
   type RealmScryptPasswordHash,
+  type RealmSessionRecord,
+  type SessionStore,
 } from '../../src/server-host/index.ts'
 import { encodeC2s0x68Logon } from '../../tools/oracle/multi-client-replay.ts'
 import { getSharedBootstrapResolver } from '../oracle/play/play-recording-suite-helper.ts'
@@ -768,6 +771,568 @@ describe('Pure Realm Domain Services (Account, Session, Character, GameDirectory
     expect(await chars.deleteCharacter('AcctA', 'SecondHero')).toBe(true)
     expect(await chars.getCharacter('SecondHero')).toBeNull()
     expect(await chars.listBackups('SecondHero')).toEqual([])
+  })
+
+  it('AccountService.changePassword: scrypt-v1, validation, opaque errors, legacy xsha1-v1 direct upgrade, and session revocation', async () => {
+    const clock = createFakeClock(1_700_000_000_000)
+    const random = createDeterministicRandom(2204)
+    const accountsStore = new InMemoryAccountStore()
+    const sessions = new SessionService({ clock, random, sessionTtlMs: 60_000 })
+    const service = new AccountService({
+      accounts: accountsStore,
+      hasher: createFakeHasher(),
+      clock,
+      sessions,
+    })
+
+    const fakeXsha1Hex = (pw: string): string => {
+      const lower = pw.toLowerCase()
+      let h = ''
+      for (let i = 0; i < lower.length; i++) h += (lower.charCodeAt(i) & 0xff).toString(16).padStart(2, '0')
+      return h.padEnd(40, '0')
+    }
+
+    // 1. Standard scrypt-v1 account with 3 active sessions + 1 pending game join token
+    await service.register({ username: 'HeroMain', password: 'OldPassword1' })
+    const loginA = await service.login({ username: 'HeroMain', password: 'OldPassword1' })
+    const loginB = await service.login({ username: 'HeroMain', password: 'OldPassword1' })
+    const loginC = await service.login({ username: 'HeroMain', password: 'OldPassword1' })
+    const ticketKeep = sessions.issueGameJoinToken({
+      gameId: 11,
+      gameName: 'KeepGame',
+      charName: 'SorcA',
+      accountName: 'HeroMain',
+    })
+    const hashBefore = (await accountsStore.getByUsername('HeroMain'))!.passwordHash
+
+    // 1a. Wrong / empty / oversized / NUL currentPassword -> opaque 401 INVALID_CREDENTIALS (zero leak, state untouched)
+    for (const badCurrent of ['WrongPass99', 'oldpassword1', '', 'x'.repeat(129), 'Old\0Password1']) {
+      const err = await expectDomainErrorCode(
+        () =>
+          service.changePassword({
+            username: 'HeroMain',
+            currentPassword: badCurrent,
+            newPassword: 'BrandNewPass2',
+            currentSessionToken: loginA.sessionToken!,
+          }),
+        'INVALID_CREDENTIALS',
+      )
+      expect(err.httpStatus).toBe(401)
+      expect(err.message).toBe('Invalid current password')
+      expect(err.message).not.toMatch(/scrypt|xsha1|salt|hash|legacy/i)
+    }
+    // Non-string currentPassword -> 400 BAD_REQUEST
+    const badTypeErr = await expectDomainErrorCode(
+      () =>
+        service.changePassword({
+          username: 'HeroMain',
+          currentPassword: 12345 as unknown as string,
+          newPassword: 'BrandNewPass2',
+          currentSessionToken: loginA.sessionToken!,
+        }),
+      'BAD_REQUEST',
+    )
+    expect(badTypeErr.httpStatus).toBe(400)
+
+    // 1b. Invalid newPassword (<3, >128, NUL, identical to currentPassword, non-string) -> 400 INVALID_PASSWORD
+    for (const badNew of ['ab', 'y'.repeat(129), 'Bad\0Pass', 'OldPassword1', 999 as unknown as string]) {
+      const err = await expectDomainErrorCode(
+        () =>
+          service.changePassword({
+            username: 'HeroMain',
+            currentPassword: 'OldPassword1',
+            newPassword: badNew,
+            currentSessionToken: loginA.sessionToken!,
+          }),
+        'INVALID_PASSWORD',
+      )
+      expect(err.httpStatus).toBe(400)
+    }
+    // Stored hash and all 3 sessions remain untouched after all rejected attempts
+    expect((await accountsStore.getByUsername('HeroMain'))!.passwordHash).toEqual(hashBefore)
+    expect(await sessions.verifySession(loginA.sessionToken!)).not.toBeNull()
+    expect(await sessions.verifySession(loginB.sessionToken!)).not.toBeNull()
+    expect(await sessions.verifySession(loginC.sessionToken!)).not.toBeNull()
+
+    // 1c. Invalid/unknown account -> 404 ACCOUNT_NOT_FOUND
+    for (const missingUser of ['NoSuchUser', 'bad name!']) {
+      const err = await expectDomainErrorCode(
+        () =>
+          service.changePassword({
+            username: missingUser,
+            currentPassword: 'OldPassword1',
+            newPassword: 'BrandNewPass2',
+          }),
+        'ACCOUNT_NOT_FOUND',
+      )
+      expect(err.httpStatus).toBe(404)
+    }
+
+    // 1d. Valid password change with default keepCurrentSession (true)
+    clock.advance(2_000)
+    const changeKeep = await service.changePassword({
+      username: 'heromain',
+      currentPassword: 'OldPassword1',
+      newPassword: 'NewCasePass2',
+      currentSessionToken: loginA.sessionToken!,
+    })
+    expect(changeKeep.account.username).toBe('HeroMain')
+    expect('passwordHash' in changeKeep.account).toBe(false)
+    expect(changeKeep.upgradedFromLegacyHash).toBe(false)
+    expect(changeKeep.revokedSessions).toBe(2)
+    expect(changeKeep.revokedJoinTokens).toBe(0)
+    expect(changeKeep.currentSessionRevoked).toBe(false)
+
+    const updatedRec = (await accountsStore.getByUsername('HeroMain'))!
+    expect(updatedRec.passwordUpgradedAt).toBe(clock.nowMs())
+    expect(updatedRec.passwordHash.scheme).toBe('scrypt-v1')
+    if (updatedRec.passwordHash.scheme === 'scrypt-v1') {
+      expect(updatedRec.passwordHash.caseInsensitiveLegacy).toBe(false)
+    }
+    // Current token preserved; other tokens revoked; pending join token remains intact while current session kept
+    expect(await sessions.verifySession(loginA.sessionToken!)).not.toBeNull()
+    expect(await sessions.verifySession(loginB.sessionToken!)).toBeNull()
+    expect(await sessions.verifySession(loginC.sessionToken!)).toBeNull()
+    expect(sessions.listPendingJoinTokens().some((t) => t.gameSessionId === ticketKeep.gameSessionId)).toBe(true)
+
+    // Old password & wrong-case new password rejected; exact-case new password accepted
+    await expectDomainErrorCode(
+      () => service.login({ username: 'HeroMain', password: 'OldPassword1' }),
+      'INVALID_CREDENTIALS',
+    )
+    await expectDomainErrorCode(
+      () => service.login({ username: 'HeroMain', password: 'newcasepass2' }),
+      'INVALID_CREDENTIALS',
+    )
+    const loginAfterKeep = await service.login({ username: 'HeroMain', password: 'NewCasePass2' })
+    expect(loginAfterKeep.sessionToken).toBeDefined()
+
+    // 1e. Mismatched-account currentSessionToken & revoked currentSessionToken rejected inside lock
+    await service.register({ username: 'OtherUser', password: 'OtherPassword1' })
+    const otherLogin = await service.login({ username: 'OtherUser', password: 'OtherPassword1' })
+    await expectDomainErrorCode(
+      () =>
+        service.changePassword({
+          username: 'HeroMain',
+          currentPassword: 'NewCasePass2',
+          newPassword: 'ThirdPassword3',
+          currentSessionToken: otherLogin.sessionToken!,
+        }),
+      'UNAUTHENTICATED',
+    )
+    await expectDomainErrorCode(
+      () =>
+        service.changePassword({
+          username: 'HeroMain',
+          currentPassword: 'NewCasePass2',
+          newPassword: 'ThirdPassword3',
+          currentSessionToken: loginB.sessionToken!,
+        }),
+      'UNAUTHENTICATED',
+    )
+
+    // 1f. keepCurrentSession: false revokes ALL sessions (including current) and pending join tokens
+    clock.advance(1_000)
+    const changeAll = await service.changePassword({
+      username: 'HeroMain',
+      currentPassword: 'NewCasePass2',
+      newPassword: 'RevokeAllPass3',
+      currentSessionToken: loginA.sessionToken!,
+      keepCurrentSession: false,
+    })
+    expect(changeAll.revokedSessions).toBe(2) // loginA + loginAfterKeep
+    expect(changeAll.revokedJoinTokens).toBe(1) // ticketKeep
+    expect(changeAll.currentSessionRevoked).toBe(true)
+    expect(await sessions.verifySession(loginA.sessionToken!)).toBeNull()
+    expect(await sessions.verifySession(loginAfterKeep.sessionToken!)).toBeNull()
+    await expectDomainErrorCode(
+      () => sessions.consumeGameJoinToken(ticketKeep.gameSessionId),
+      'INVALID_GAME_TICKET',
+    )
+
+    // 2. Legacy xsha1-v1 direct upgrade (case-insensitive old -> case-sensitive scrypt-v1) + case-only change
+    await accountsStore.create({
+      username: '[clan]XshaHero',
+      passwordHash: { scheme: 'xsha1-v1', hex: fakeXsha1Hex('legacypw') },
+      banned: false,
+      createdAt: 1000,
+    })
+    const legacySessA = await sessions.createSession('[clan]XshaHero')
+    const legacySessB = await sessions.createSession('[clan]XshaHero')
+    clock.advance(500)
+    const legacyUp = await service.changePassword({
+      username: '[clan]xshahero',
+      currentPassword: 'LegacyPW',
+      newPassword: 'StrictNew99',
+      currentSessionToken: legacySessA.token,
+    })
+    expect(legacyUp.upgradedFromLegacyHash).toBe(true)
+    expect(legacyUp.revokedSessions).toBe(1)
+    expect(legacyUp.currentSessionRevoked).toBe(false)
+    const legacyRec = (await accountsStore.getByUsername('[clan]XshaHero'))!
+    expect(legacyRec.passwordHash.scheme).toBe('scrypt-v1')
+    expect(legacyRec.passwordUpgradedAt).toBe(clock.nowMs())
+    if (legacyRec.passwordHash.scheme === 'scrypt-v1') {
+      expect(legacyRec.passwordHash.caseInsensitiveLegacy).toBe(false)
+    }
+    expect(await sessions.verifySession(legacySessA.token)).not.toBeNull()
+    expect(await sessions.verifySession(legacySessB.token)).toBeNull()
+    await expectDomainErrorCode(
+      () => service.login({ username: '[clan]XshaHero', password: 'strictnew99' }),
+      'INVALID_CREDENTIALS',
+    )
+    expect((await service.login({ username: '[clan]XshaHero', password: 'StrictNew99' })).sessionToken).toBeDefined()
+
+    // Case-only password change on legacy xsha1-v1 ('legacypw' -> 'LegacyPW') is allowed & locks case
+    await accountsStore.create({
+      username: 'CaseOnlyLegacy',
+      passwordHash: { scheme: 'xsha1-v1', hex: fakeXsha1Hex('legacypw') },
+      banned: false,
+      createdAt: 1000,
+    })
+    const caseOnlyRes = await service.changePassword({
+      username: 'CaseOnlyLegacy',
+      currentPassword: 'legacypw',
+      newPassword: 'LegacyPW',
+    })
+    expect(caseOnlyRes.upgradedFromLegacyHash).toBe(true)
+    await expectDomainErrorCode(
+      () => service.login({ username: 'CaseOnlyLegacy', password: 'legacypw' }),
+      'INVALID_CREDENTIALS',
+    )
+    expect((await service.login({ username: 'CaseOnlyLegacy', password: 'LegacyPW' })).sessionToken).toBeDefined()
+
+    // 3. Previously login-migrated scrypt-v1 (caseInsensitiveLegacy: true) clears flag on changePassword
+    await accountsStore.create({
+      username: 'MigratedLegacy',
+      passwordHash: { scheme: 'xsha1-v1', hex: fakeXsha1Hex('migratedpw') },
+      banned: false,
+      createdAt: 1000,
+    })
+    const migLogin = await service.login({ username: 'MigratedLegacy', password: 'MigratedPW' })
+    expect(migLogin.upgradedFromLegacyHash).toBe(true)
+    const migBefore = (await accountsStore.getByUsername('MigratedLegacy'))!
+    if (migBefore.passwordHash.scheme === 'scrypt-v1') {
+      expect(migBefore.passwordHash.caseInsensitiveLegacy).toBe(true)
+    }
+    const migChange = await service.changePassword({
+      username: 'MigratedLegacy',
+      currentPassword: 'MIGRATEDPW',
+      newPassword: 'StrictAfterMig1',
+      currentSessionToken: migLogin.sessionToken!,
+    })
+    expect(migChange.upgradedFromLegacyHash).toBe(false)
+    const migAfter = (await accountsStore.getByUsername('MigratedLegacy'))!
+    if (migAfter.passwordHash.scheme === 'scrypt-v1') {
+      expect(migAfter.passwordHash.caseInsensitiveLegacy).toBe(false)
+    }
+    await expectDomainErrorCode(
+      () => service.login({ username: 'MigratedLegacy', password: 'strictaftermig1' }),
+      'INVALID_CREDENTIALS',
+    )
+    expect((await service.login({ username: 'MigratedLegacy', password: 'StrictAfterMig1' })).sessionToken).toBeDefined()
+
+    // 4. Banned account -> 403 ACCOUNT_BANNED
+    await service.banAccount('HeroMain', 'compromised')
+    const banErr = await expectDomainErrorCode(
+      () =>
+        service.changePassword({
+          username: 'HeroMain',
+          currentPassword: 'RevokeAllPass3',
+          newPassword: 'BlockedNew4',
+        }),
+      'ACCOUNT_BANNED',
+    )
+    expect(banErr.httpStatus).toBe(403)
+    expect(banErr.message).toContain('compromised')
+
+    // 5. Expired currentSessionToken -> 401 SESSION_EXPIRED
+    const expLogin = await service.login({ username: 'OtherUser', password: 'OtherPassword1' })
+    clock.advance(60_001)
+    const expErr = await expectDomainErrorCode(
+      () =>
+        service.changePassword({
+          username: 'OtherUser',
+          currentPassword: 'OtherPassword1',
+          newPassword: 'AfterExpPass2',
+          currentSessionToken: expLogin.sessionToken!,
+        }),
+      'SESSION_EXPIRED',
+    )
+    expect(expErr.httpStatus).toBe(401)
+
+    // 6. Isolated AccountService without SessionService returns 0 revocations & currentSessionRevoked: false
+    const isolatedStore = new InMemoryAccountStore()
+    const isolatedSvc = new AccountService({
+      accounts: isolatedStore,
+      hasher: createFakeHasher(),
+      clock,
+    })
+    await isolatedSvc.register({ username: 'SoloUser', password: 'SoloPassword1' })
+    const soloRes = await isolatedSvc.changePassword({
+      username: 'SoloUser',
+      currentPassword: 'SoloPassword1',
+      newPassword: 'SoloPassword2',
+      keepCurrentSession: false,
+    })
+    expect(soloRes.revokedSessions).toBe(0)
+    expect(soloRes.revokedJoinTokens).toBe(0)
+    expect(soloRes.currentSessionRevoked).toBe(false)
+
+    // 7. revokeOtherSessionsForAccount with empty keepToken delegates to revokeAllForAccount
+    const fallbackSess = await sessions.createSession('FallbackUser')
+    const fallbackTicket = sessions.issueGameJoinToken({
+      gameId: 77,
+      gameName: 'EmptyKeepGame',
+      charName: 'Barb',
+      accountName: 'FallbackUser',
+    })
+    const fallbackRes = await sessions.revokeOtherSessionsForAccount('FallbackUser', '')
+    expect(fallbackRes.revokedSessions).toBe(1)
+    expect(fallbackRes.revokedJoinTokens).toBe(1)
+    expect(await sessions.verifySession(fallbackSess.token)).toBeNull()
+    await expectDomainErrorCode(
+      () => sessions.consumeGameJoinToken(fallbackTicket.gameSessionId),
+      'INVALID_GAME_TICKET',
+    )
+  })
+
+  it('AccountService.changePassword & SessionService.revokeOtherSessionsForAccount concurrency races', async () => {
+    const clock = createFakeClock(1_700_000_000_000)
+    const random = createDeterministicRandom(2205)
+
+    // 1. Concurrent changePassword from two sessions (tokenA: P1->P2, tokenB: P1->P3) serializes cleanly
+    {
+      const store = new InMemoryAccountStore()
+      const sessions = new SessionService({ clock, random, sessionTtlMs: 60_000 })
+      const baseHasher = createFakeHasher()
+      let releaseFirstVerify!: () => void
+      const firstVerifyGate = new Promise<void>((res) => {
+        releaseFirstVerify = res
+      })
+      let onFirstVerifyEntered!: () => void
+      const firstVerifyStarted = new Promise<void>((res) => {
+        onFirstVerifyEntered = res
+      })
+      let verifyCalls = 0
+      const service = new AccountService({
+        accounts: store,
+        hasher: {
+          hashModern: (pw, opts) => baseHasher.hashModern(pw, opts),
+          async verifyPassword(pw, stored) {
+            verifyCalls++
+            if (verifyCalls === 1) {
+              onFirstVerifyEntered()
+              await firstVerifyGate
+            }
+            return baseHasher.verifyPassword(pw, stored)
+          },
+        },
+        clock,
+        sessions,
+      })
+
+      await service.register({ username: 'DualRace', password: 'InitPassword1' })
+      const sessA = await sessions.createSession('DualRace')
+      const sessB = await sessions.createSession('DualRace')
+
+      const pA = service.changePassword({
+        username: 'DualRace',
+        currentPassword: 'InitPassword1',
+        newPassword: 'WinnerPassA2',
+        currentSessionToken: sessA.token,
+      })
+      await firstVerifyStarted
+      const pB = service.changePassword({
+        username: 'DualRace',
+        currentPassword: 'InitPassword1',
+        newPassword: 'LoserPassB3',
+        currentSessionToken: sessB.token,
+      })
+      releaseFirstVerify()
+
+      const settled = await Promise.allSettled([pA, pB])
+      expect(settled[0]!.status).toBe('fulfilled')
+      expect(settled[1]!.status).toBe('rejected')
+      if (settled[1]!.status === 'rejected') {
+        expect(settled[1]!.reason).toBeInstanceOf(RealmDomainError)
+        expect(['UNAUTHENTICATED', 'INVALID_CREDENTIALS']).toContain(
+          (settled[1]!.reason as RealmDomainError).code,
+        )
+      }
+      expect(await sessions.verifySession(sessA.token)).not.toBeNull()
+      expect(await sessions.verifySession(sessB.token)).toBeNull()
+      expect((await service.login({ username: 'DualRace', password: 'WinnerPassA2' })).sessionToken).toBeDefined()
+    }
+
+    // 2. Concurrent changePassword vs banAccount never leaves a live session on a banned account
+    {
+      const store = new InMemoryAccountStore()
+      const sessions = new SessionService({ clock, random, sessionTtlMs: 60_000 })
+      const baseHasher = createFakeHasher()
+      let releaseVerify!: () => void
+      const verifyGate = new Promise<void>((res) => {
+        releaseVerify = res
+      })
+      let onEntered!: () => void
+      const entered = new Promise<void>((res) => {
+        onEntered = res
+      })
+      const service = new AccountService({
+        accounts: store,
+        hasher: {
+          hashModern: (pw, opts) => baseHasher.hashModern(pw, opts),
+          async verifyPassword(pw, stored) {
+            onEntered()
+            await verifyGate
+            return baseHasher.verifyPassword(pw, stored)
+          },
+        },
+        clock,
+        sessions,
+      })
+
+      await service.register({ username: 'BanRace', password: 'InitPassword1' })
+      const sess = await sessions.createSession('BanRace')
+      const cpPromise = service.changePassword({
+        username: 'BanRace',
+        currentPassword: 'InitPassword1',
+        newPassword: 'AfterBanTry2',
+        currentSessionToken: sess.token,
+        keepCurrentSession: true,
+      })
+      await entered
+      const banPromise = service.banAccount('BanRace', 'abuse')
+      releaseVerify()
+
+      await Promise.allSettled([cpPromise, banPromise])
+      expect((await store.getByUsername('BanRace'))?.banned).toBe(true)
+      expect(await sessions.verifySession(sess.token)).toBeNull()
+    }
+
+    // 3. SessionService.revokeOtherSessionsForAccount vs verifySession/requireSession/setSelectedCharacter
+    //    for BOTH slidingExpiration: true and slidingExpiration: false (no resurrection, keepToken unaffected)
+    for (const slidingExpiration of [false, true] as const) {
+      const backing = new InMemorySessionStore()
+      let pausedGetToken: string | null = null
+      let pausedSetToken: string | null = null
+      let releasePause!: () => void
+      let pauseGate: Promise<void> | null = null
+      let notifyPaused: (() => void) | null = null
+      const wrappedStore: SessionStore = {
+        async get(token: string): Promise<RealmSessionRecord | null> {
+          const rec = await backing.get(token)
+          if (pausedGetToken !== null && token === pausedGetToken && pauseGate !== null) {
+            pausedGetToken = null
+            notifyPaused?.()
+            await pauseGate
+          }
+          return rec
+        },
+        async set(record: RealmSessionRecord): Promise<void> {
+          await backing.set(record)
+          if (pausedSetToken !== null && record.token === pausedSetToken && pauseGate !== null) {
+            pausedSetToken = null
+            notifyPaused?.()
+            await pauseGate
+          }
+        },
+        delete: (token) => backing.delete(token),
+        deleteAllForAccount: (acct) => backing.deleteAllForAccount(acct),
+        listByAccount: (acct) => backing.listByAccount(acct),
+        pruneExpired: (nowMs) => backing.pruneExpired(nowMs),
+      }
+      const sessSvc = new SessionService({
+        store: wrappedStore,
+        clock,
+        random,
+        sessionTtlMs: 30_000,
+        slidingExpiration,
+      })
+
+      const keep = await sessSvc.createSession('SlideUser')
+      const victim1 = await sessSvc.createSession('SlideUser')
+      const victim2 = await sessSvc.createSession('SlideUser')
+
+      // Pause verifySession(victim2) right inside store.get(), then start revokeOtherSessionsForAccount.
+      // Because revokingTokenCounts is marked upfront for ALL targets, victim2 must return null and never resurrect,
+      // while concurrent ops on keepToken must continue succeeding!
+      pauseGate = new Promise<void>((res) => {
+        releasePause = res
+      })
+      const pausedReady = new Promise<void>((res) => {
+        notifyPaused = res
+      })
+      pausedGetToken = victim2.token
+
+      const verifyVictim2Promise = sessSvc.verifySession(victim2.token)
+      await pausedReady
+
+      const revokePromise = sessSvc.revokeOtherSessionsForAccount('SlideUser', keep.token)
+      await Promise.resolve()
+      await Promise.resolve()
+
+      // Concurrent operations on keepToken must NOT be falsely aborted
+      const keepVerify = await sessSvc.verifySession(keep.token)
+      expect(keepVerify?.token).toBe(keep.token)
+      const keepSelected = await sessSvc.setSelectedCharacter(keep.token, 'KeepHero')
+      expect(keepSelected.selectedCharName).toBe('KeepHero')
+
+      releasePause()
+      const victim2Result = await verifyVictim2Promise
+      const revokeResult = await revokePromise
+
+      expect(victim2Result).toBeNull()
+      expect(revokeResult.revokedSessions).toBe(2)
+      expect(revokeResult.revokedJoinTokens).toBe(0)
+      expect(await sessSvc.verifySession(victim1.token)).toBeNull()
+      expect(await sessSvc.verifySession(victim2.token)).toBeNull()
+      expect((await sessSvc.requireSession(keep.token)).selectedCharName).toBe('KeepHero')
+
+      // Test setSelectedCharacter racing with revokeOtherSessionsForAccount (paused during store.set)
+      const victim3 = await sessSvc.createSession('SlideUser')
+      pauseGate = new Promise<void>((res) => {
+        releasePause = res
+      })
+      const pausedReady3 = new Promise<void>((res) => {
+        notifyPaused = res
+      })
+      pausedSetToken = victim3.token
+
+      const selVictim3Promise = sessSvc.setSelectedCharacter(victim3.token, 'StaleChar')
+      await pausedReady3
+      const revoke3Promise = sessSvc.revokeOtherSessionsForAccount('SlideUser', keep.token)
+      await Promise.resolve()
+      await Promise.resolve()
+      releasePause()
+
+      await expectDomainErrorCode(() => selVictim3Promise, 'UNAUTHENTICATED')
+      expect((await revoke3Promise).revokedSessions).toBe(1)
+      expect(await sessSvc.verifySession(victim3.token)).toBeNull()
+      expect((await sessSvc.verifySession(keep.token))?.selectedCharName).toBe('KeepHero')
+
+      // Test requireSession racing with revokeOtherSessionsForAccount (paused during store.get)
+      const victim4 = await sessSvc.createSession('SlideUser')
+      pauseGate = new Promise<void>((res) => {
+        releasePause = res
+      })
+      const pausedReady4 = new Promise<void>((res) => {
+        notifyPaused = res
+      })
+      pausedGetToken = victim4.token
+
+      const reqVictim4Promise = sessSvc.requireSession(victim4.token)
+      await pausedReady4
+      const revoke4Promise = sessSvc.revokeOtherSessionsForAccount('SlideUser', keep.token)
+      await Promise.resolve()
+      await Promise.resolve()
+      releasePause()
+
+      await expectDomainErrorCode(() => reqVictim4Promise, 'UNAUTHENTICATED')
+      expect((await revoke4Promise).revokedSessions).toBe(1)
+      expect(await sessSvc.verifySession(victim4.token)).toBeNull()
+      expect((await sessSvc.verifySession(keep.token))?.selectedCharName).toBe('KeepHero')
+    }
   })
 })
 

@@ -232,6 +232,7 @@ import {
 } from './k2-w6b7-113c'
 import { UNITS_ChangeAnimMode113c } from './monster-events'
 import { UNIT_GetPosX113c, UNIT_GetPosY113c } from './regpop-spawn-113c'
+import { getRoomControlKernelState113c } from './room-controls-hooks-113c.ts'
 import { EVENT_SetEventFull113c } from './timer-wheel'
 import { hitD2GameVa113c } from '../va-trace-113c'
 
@@ -1445,6 +1446,10 @@ export function ITEMS_PickupGroundItemToCursor_6FCF7160_113c(
     throw new D2CommonAssertError('Items.cpp', 0x55a)
   }
   m.setU32(pOut, 0)
+  const rc = getRoomControlKernelState113c(m, ebx)
+  if (rc !== undefined && rc.disableLoot) {
+    return
+  }
   const ebp = m.u32((edi + 0x60) >>> 0) >>> 0
   if (ebp === 0) {
     throw new D2CommonAssertError('Items.cpp', 0x55f)

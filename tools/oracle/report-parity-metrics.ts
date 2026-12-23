@@ -42,7 +42,12 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { gunzipSync } from 'node:zlib'
+
+import {
+  iterNdjsonLines,
+  readGzipBufferSync,
+  type NdjsonLineSource,
+} from './lib/ndjson-gzip-lines.ts'
 
 import {
   DEFAULT_NODE_MPQ_DIR,
@@ -1063,10 +1068,11 @@ function getCached113cItemDataTables(): ItemDataTables {
 
 /**
  * Extract raw F3+ DLL-trace evidence (levels, monster class IDs, skill selections/casts, and S2C
- * quest packets) from an uncompressed `d2oracle/1` NDJSON trace string.
+ * quest packets) from an uncompressed `d2oracle/1` NDJSON trace source (`string`, `Buffer`,
+ * `Uint8Array`, or `Iterable<string>`).
  */
 export function extractTraceEvidence(
-  ndjsonText: string,
+  ndjsonSource: NdjsonLineSource,
   recordingName: string,
   initial?: TraceInitialState,
 ): TraceRecordingEvidence {
@@ -1130,9 +1136,8 @@ export function extractTraceEvidence(
   let normalCompletion61 = false
   let firstNormalCompletionFrame: number | null = null
 
-  const lines = ndjsonText.split('\n')
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!.trim()
+  for (const rawLine of iterNdjsonLines(ndjsonSource)) {
+    const line = rawLine.trim()
     if (line.length === 0) continue
     const row = JSON.parse(line) as {
       readonly schema?: unknown
@@ -4132,9 +4137,9 @@ function loadTraceEvidenceForEntry(
   if (!existsSync(tracePath)) {
     throw new Error(`Missing real-DLL trace for non-blocked recording "${entry.name}": ${tracePath}`)
   }
-  const ndjsonText = gunzipSync(readFileSync(tracePath)).toString('utf8')
+  const ndjsonBuf = readGzipBufferSync(tracePath)
   const initial = loadInitialStateFromBundle(dir, entry.name)
-  return extractTraceEvidence(ndjsonText, entry.name, initial)
+  return extractTraceEvidence(ndjsonBuf, entry.name, initial)
 }
 
 function evaluateQuestChainsOnTraces(

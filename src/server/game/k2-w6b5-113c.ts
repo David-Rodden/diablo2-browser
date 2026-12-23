@@ -223,6 +223,7 @@ import {
   SKILLS_CastTriggeredCoordSkillAndQueue9A_6FD11730_113c,
   SUBPARTY_InsertUnitAfterBucketHead_6FD0FE40_113c,
 } from './k2-w5b9-113c'
+import { getRoomControlKernelState113c } from './room-controls-hooks-113c.ts'
 import { AI_CircleStrafeTarget_6FD126B0_113c } from './k2-w5b10-113c'
 import { SUNIT_IsDeadOrDying113c, UNITS_ChangeAnimMode113c } from './monster-events'
 import {
@@ -2843,6 +2844,10 @@ export function C2S_HandlePacket5E_PartyRelationToggle_6FCEC8E0_113c(
   const bAction = m.u8((pkt + 0x01) >>> 0)
   if (bAction > 0x0a) return 2
   const bExtraArg = m.u8((pkt + 0x02) >>> 0)
+  const rc = getRoomControlKernelState113c(m, pGame >>> 0)
+  if (rc !== undefined && rc.disablePvp && bAction === 0x04 && bExtraArg !== 0) {
+    return 0
+  }
   return (
     PARTY_DispatchRelationAction_6FD10A70_113c(
       m,

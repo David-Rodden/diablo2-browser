@@ -81,7 +81,7 @@ import {
 } from './session-d2cap-replay.ts'
 import {
   applyViewRetention, enforceActiveInteractionRange113c, findObjectNearLocalPlayer,
-  findObjectNearSubTile, findStoneAlphaNearLocalPlayer, startNihlathakShowIfNear, getCandidateAreaIds, isLocalPlayerInTown,
+  findObjectNearSubTile, findStoneAlphaNearLocalPlayer, startNihlathakShowIfNear, getCandidateAreaIds, getWorldSubTileCollisionWord, isLocalPlayerInTown,
   isSubTileBlockedInView, isSubTileCollisionMaskBlockedInView, isSubTileInTown, isSubTileMissileBlockedInView,
   isWorldSubTileBlocked, isWorldSubTileCollisionMaskBlocked, isWorldSubTileMissileBlocked, prefetchGateNeighbourLevels, pruneMissingInterpolatorEntities,
   resolveCollisionLevelView, resolveNeighbourLevelViews, resolveSceneAmbient,
@@ -720,6 +720,9 @@ export class OnlineSession {
     )
     this.world.setCollisionMaskChecker((subX, subY, maskBits) =>
       isWorldSubTileCollisionMaskBlocked(this.asNavHost(), subX, subY, maskBits),
+    )
+    this.world.setCollisionWordReader((subX, subY) =>
+      getWorldSubTileCollisionWord(this.asNavHost(), subX, subY),
     )
     this.interpolator.setCollisionChecker((x, y) => this.world.isSubTileBlocked(x, y))
     this.predictor.setCollisionChecker((x, y) => this.world.isSubTileBlocked(x, y))

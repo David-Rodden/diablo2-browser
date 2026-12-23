@@ -685,6 +685,10 @@ import {
   ITEMS_EvaluateMonsterDropTableEntry_6FC3E900_113c,
 } from './k2-w14b1-113c.ts'
 import {
+  getRoomControlKernelState113c,
+  matchesRoomControlTargetPlayer113c,
+} from './room-controls-hooks-113c.ts'
+import {
   MONMODE_StepPathAndAdvanceToMode11_6FC959B0_113c,
   MONMODE_StepPathOrFinishToDeadMode12_6FC959F0_113c,
   NET_SendPacket10B_UnitByteStat_6FCAB9B0_113c,
@@ -3266,9 +3270,23 @@ export function PLAYER_Event3_RegenTick113c(
   } else {
     return
   }
+  const rc = getRoomControlKernelState113c(m, pGame)
+  const rcGodModeActive =
+    rc !== undefined &&
+    rc.godMode &&
+    unitType === UNIT_PLAYER &&
+    matchesRoomControlTargetPlayer113c(m, u, rc.godModeTarget, pGame)
+  const hpBeforeRegen = rcGodModeActive ? (STATLIST_GetUnitStat113c(m, u, STAT_HITPOINTS, 0) | 0) : 0
   if (PLAYER_UpdateHpRegen113c(m, u) !== 0) {
     PLAYER_UpdateStaminaRegen113c(m, u)
     PLAYER_UpdateManaRegen113c(m, u)
+  }
+  if (rcGodModeActive) {
+    const minHp = hpBeforeRegen > 256 ? hpBeforeRegen : 256
+    const hpAfterRegen = STATLIST_GetUnitStat113c(m, u, STAT_HITPOINTS, 0) | 0
+    if (hpAfterRegen < minHp) {
+      STATLIST_SetUnitStat113c(m, u, STAT_HITPOINTS, minHp, 0)
+    }
   }
 }
 

@@ -18,13 +18,17 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import {
+  PVPGN_CHARINFO_FULL_SIZE,
   PVPGN_CHARINFO_MAGIC,
+  PVPGN_CHARINFO_MIN_HEADER_SIZE,
   PVPGN_CHARINFO_VERSION,
+  PVPGN_CHARSAVE_MAGIC,
   PVPGN_LADDER_HEADER_SIZE,
   PVPGN_NEWBIE_SAVE_SIZE,
   PVPGN_NEWBIE_SAVE_VERSION,
   computePvpgnLadderChecksum,
   importPvpgnDirectory,
+  parsePvpgnCharInfo,
   parsePvpgnLadderFile,
   parsePvpgnNewbieSaveV89,
   parsePvpgnUserFile,
@@ -70,15 +74,18 @@ afterEach(async () => {
 function buildPvpgnCharInfo192(opts: {
   readonly charName: string
   readonly accountName: string
-  readonly realmName?: string
+  readonly realmName?: string | undefined
   readonly createTime: number
   readonly lastTime: number
-  readonly summary?: {
-    readonly experience: number
-    readonly charStatus: number
-    readonly charLevel: number
-    readonly charClass: number
-  }
+  readonly portrait?: Uint8Array | undefined
+  readonly summary?:
+    | {
+        readonly experience: number
+        readonly charStatus: number
+        readonly charLevel: number
+        readonly charClass: number
+      }
+    | undefined
 }): Uint8Array {
   const buf = new Uint8Array(192)
   const view = new DataView(buf.buffer)
@@ -93,6 +100,9 @@ function buildPvpgnCharInfo192(opts: {
   writeStr(0x30, 16, opts.charName)
   writeStr(0x40, 16, opts.accountName)
   writeStr(0x50, 32, opts.realmName ?? 'D2Realm')
+  if (opts.portrait !== undefined) {
+    buf.set(opts.portrait.subarray(0, 34), 0x70)
+  }
   if (opts.summary !== undefined) {
     view.setUint32(0xb0, opts.summary.experience >>> 0, true)
     view.setUint32(0xb4, opts.summary.charStatus >>> 0, true)
@@ -107,17 +117,24 @@ function buildPvpgnNewbieSaveV89(opts: {
   readonly charName: string
   readonly classId: number
   readonly status: number
-  readonly version?: number
+  readonly version?: number | undefined
+  readonly magic?: number | undefined
 }): Uint8Array {
   const buf = new Uint8Array(PVPGN_NEWBIE_SAVE_SIZE)
   const view = new DataView(buf.buffer)
-  view.setUint32(0x00, 0xaa55aa55, true)
+  view.setUint32(0x00, opts.magic ?? PVPGN_CHARSAVE_MAGIC, true)
   view.setUint32(0x04, opts.version ?? PVPGN_NEWBIE_SAVE_VERSION, true)
   const name = opts.charName.slice(0, 15)
   for (let i = 0; i < name.length; i++) buf[0x08 + i] = name.charCodeAt(i) & 0xff
   view.setUint16(0x18, opts.status & 0xffff, true)
   buf[0x22] = opts.classId & 0xff
   return buf
+}
+
+function wrapSubarray(bytes: Uint8Array, byteOffset = 19): Uint8Array {
+  const padded = new Uint8Array(byteOffset + bytes.byteLength + 17).fill(0xa5)
+  padded.set(bytes, byteOffset)
+  return padded.subarray(byteOffset, byteOffset + bytes.byteLength)
 }
 
 /** Builds an authentic PvPGN binary `d2ladder` file (`t_d2ladderfile_*`, 8-byte header + checksum). */
@@ -289,6 +306,241 @@ describe('PvPGN Golden BE-Word `passhash1` Vectors & Unix->FILETIME Conversion',
     const badCsumRes = parsePvpgnLadderFile(badCsum, false, 5000)
     expect(badCsumRes.ok).toBe(false)
     expect(badCsumRes.error).toContain('checksum mismatch')
+  })
+
+  it('enforces parsePvpgnCharInfo length boundaries (0x6f..0xc0) and non-zero byteOffset subarrays', () => {
+    expect(PVPGN_CHARINFO_MIN_HEADER_SIZE).toBe(0x70)
+    expect(PVPGN_CHARINFO_FULL_SIZE).toBe(0xc0)
+
+    const portrait = Uint8Array.from({ length: 34 }, (_, i) => (i + 1) & 0xff)
+    const full = buildPvpgnCharInfo192({
+      charName: 'BoundaryHero',
+      accountName: 'BoundaryAcct',
+      realmName: 'TestRealm',
+      createTime: 1_700_000_123,
+      lastTime: 1_700_000_456,
+      portrait,
+      summary: { experience: 123_456, charStatus: 0x65, charLevel: 42, charClass: 5 },
+    })
+
+    // < 0x70 -> null
+    expect(parsePvpgnCharInfo(full.subarray(0, 0x6f))).toBeNull()
+
+    // 0x70 -> header only (no portrait, no summary)
+    const at70 = parsePvpgnCharInfo(full.subarray(0, 0x70))
+    expect(at70).not.toBeNull()
+    expect(at70).toMatchObject({
+      createTime: 1_700_000_123,
+      lastTime: 1_700_000_456,
+      charName: 'BoundaryHero',
+      accountName: 'BoundaryAcct',
+      realmName: 'TestRealm',
+    })
+    expect(at70!.portrait).toBeUndefined()
+    expect(at70!.summary).toBeUndefined()
+
+    // 0x91 -> still no portrait, no summary
+    const at91 = parsePvpgnCharInfo(full.subarray(0, 0x91))
+    expect(at91?.portrait).toBeUndefined()
+    expect(at91?.summary).toBeUndefined()
+
+    // 0x92 -> 34-byte portrait present, no summary
+    const at92 = parsePvpgnCharInfo(full.subarray(0, 0x92))
+    expect(at92?.portrait).toEqual(portrait)
+    expect(at92?.portrait?.byteLength).toBe(34)
+    expect(at92?.summary).toBeUndefined()
+
+    // 0xbf -> portrait present, still no summary
+    const atBf = parsePvpgnCharInfo(full.subarray(0, 0xbf))
+    expect(atBf?.portrait).toEqual(portrait)
+    expect(atBf?.summary).toBeUndefined()
+
+    // 0xc0 -> full portrait + 16-byte summary
+    const atC0 = parsePvpgnCharInfo(full)
+    expect(atC0?.portrait).toEqual(portrait)
+    expect(atC0?.summary).toEqual({
+      experience: 123_456,
+      charStatus: 0x65,
+      charLevel: 42,
+      charClass: 5,
+    })
+
+    // Non-zero byteOffset subarray produces identical result
+    expect(parsePvpgnCharInfo(wrapSubarray(full, 23))).toEqual(atC0)
+  })
+
+  it('validates all 8 v89 newbie.save status combinations, edge rejections, and non-zero byteOffset subarrays', () => {
+    expect(PVPGN_CHARSAVE_MAGIC).toBe(0xaa55aa55)
+
+    const allEightCombos = [
+      { status: 0x01, classId: 0, expansion: false, hardcore: false, ladder: false },
+      { status: 0x05, classId: 1, expansion: false, hardcore: true, ladder: false },
+      { status: 0x21, classId: 5, expansion: true, hardcore: false, ladder: false },
+      { status: 0x25, classId: 6, expansion: true, hardcore: true, ladder: false },
+      { status: 0x41, classId: 2, expansion: false, hardcore: false, ladder: true },
+      { status: 0x45, classId: 3, expansion: false, hardcore: true, ladder: true },
+      { status: 0x61, classId: 4, expansion: true, hardcore: false, ladder: true },
+      { status: 0x65, classId: 6, expansion: true, hardcore: true, ladder: true },
+    ] as const
+
+    for (const tc of allEightCombos) {
+      const stub = buildPvpgnNewbieSaveV89({
+        charName: `Hero${tc.status.toString(16)}`,
+        classId: tc.classId,
+        status: tc.status,
+      })
+      const direct = parsePvpgnNewbieSaveV89(stub)
+      expect(direct).toEqual({
+        charName: `Hero${tc.status.toString(16)}`,
+        classId: tc.classId,
+        status: tc.status,
+        expansion: tc.expansion,
+        hardcore: tc.hardcore,
+        ladder: tc.ladder,
+      })
+      expect(parsePvpgnNewbieSaveV89(wrapSubarray(stub, 17))).toEqual(direct)
+    }
+
+    const rejectedCases: ReadonlyArray<readonly [string, Uint8Array]> = [
+      ['len=129', new Uint8Array(129)],
+      ['len=131', new Uint8Array(131)],
+      ['bad magic', buildPvpgnNewbieSaveV89({ charName: 'BadMagic', classId: 1, status: 0x61, magic: 0x11223344 })],
+      ['bad version', buildPvpgnNewbieSaveV89({ charName: 'BadVer', classId: 1, status: 0x61, version: 0x58 })],
+      ['missing INIT', buildPvpgnNewbieSaveV89({ charName: 'NoInit', classId: 1, status: 0x60 })],
+      ['DEAD bit 0x08', buildPvpgnNewbieSaveV89({ charName: 'DeadStub', classId: 1, status: 0x69 })],
+      ['unknown bit 0x81', buildPvpgnNewbieSaveV89({ charName: 'UnkLo', classId: 1, status: 0x81 })],
+      ['unknown bit 0x0101', buildPvpgnNewbieSaveV89({ charName: 'UnkHi', classId: 1, status: 0x0101 })],
+      ['classByte > 6', buildPvpgnNewbieSaveV89({ charName: 'BadCls', classId: 7, status: 0x61 })],
+      ['Classic Druid', buildPvpgnNewbieSaveV89({ charName: 'ClsDruid', classId: 5, status: 0x01 })],
+      ['Classic Assassin', buildPvpgnNewbieSaveV89({ charName: 'ClsAsn', classId: 6, status: 0x41 })],
+      ['empty name', buildPvpgnNewbieSaveV89({ charName: '', classId: 1, status: 0x61 })],
+      ['whitespace name', buildPvpgnNewbieSaveV89({ charName: '   ', classId: 1, status: 0x61 })],
+    ]
+    for (const [label, buf] of rejectedCases) {
+      expect(parsePvpgnNewbieSaveV89(buf), label).toBeNull()
+    }
+  })
+
+  it('verifies binary ladder checksum bit-31 carry, O(1) indexEnd check before checksum, subarray safety, and D2DV type boundaries', () => {
+    // Golden bit-31 carry wraparound vector (bytes 4..7 non-zero must be treated as 0):
+    // i=0 (0x80) -> 0x80; 24 zero steps -> 0x80000000; i=25 (0x05) -> carry=1, (0+5+1)=6;
+    // 10 zero steps -> 6 << 10 = 0x00001800.
+    const carryBuf = new Uint8Array(36)
+    carryBuf[0] = 0x80
+    carryBuf.set([0xde, 0xad, 0xbe, 0xef], 4)
+    carryBuf[25] = 0x05
+    expect(computePvpgnLadderChecksum(carryBuf)).toBe(0x00001800)
+    expect(computePvpgnLadderChecksum(wrapSubarray(carryBuf, 13))).toBe(0x00001800)
+
+    // < 8 bytes rejected
+    const tooShort = parsePvpgnLadderFile(new Uint8Array(7), false, 5000)
+    expect(tooShort.ok).toBe(false)
+    expect(tooShort.format).toBe('invalid')
+    expect(tooShort.error).toContain('too short')
+
+    // Invalid maxType bounds (0 and > 64)
+    for (const badMaxType of [0, 65]) {
+      const hdr = new Uint8Array(8)
+      new DataView(hdr.buffer).setUint32(0, badMaxType, true)
+      const res = parsePvpgnLadderFile(hdr, false, 5000)
+      expect(res.ok).toBe(false)
+      expect(res.error).toContain('maxtype')
+    }
+
+    // M3: Truncated index table (< 8 + maxType * 12) MUST fail BEFORE checksum verification
+    // even when the stored checksum is intentionally bogus!
+    const truncIdx = new Uint8Array(32)
+    const tv = new DataView(truncIdx.buffer)
+    tv.setUint32(0, 10, true) // indexEnd = 8 + 10 * 12 = 128 > 32
+    tv.setUint32(4, 0xdeadbeef, true) // intentionally invalid checksum
+    const truncRes = parsePvpgnLadderFile(truncIdx, false, 5000)
+    expect(truncRes.ok).toBe(false)
+    expect(truncRes.error).toContain('Truncated binary ladder index table')
+    expect(truncRes.error).not.toContain('checksum mismatch')
+
+    // Unified ladder.D2DV (`defaultExpansion = false`) exact boundary types:
+    // 0x00 & 0x12 -> Classic, 0x13 & 0x22 -> Expansion (even without 0x20 in raw record status),
+    // 0x23 -> non-Expansion.
+    const boundaryLadder = buildPvpgnBinaryLadderMulti([
+      {
+        type: 0x00,
+        records: [{ experience: 400_000, status: 0x44, level: 30, charClass: 0, charName: 'ClHcZero' }],
+      },
+      {
+        type: 0x12,
+        records: [{ experience: 500_000, status: 0x40, level: 35, charClass: 1, charName: 'ClScUpper' }],
+      },
+      {
+        type: 0x13,
+        records: [{ experience: 600_000, status: 0x44, level: 40, charClass: 5, charName: 'ExHcLower' }],
+      },
+      {
+        type: 0x22,
+        records: [{ experience: 700_000, status: 0x40, level: 45, charClass: 6, charName: 'ExScUpper' }],
+      },
+      {
+        type: 0x23,
+        records: [{ experience: 300_000, status: 0x40, level: 25, charClass: 2, charName: 'BeyondExp' }],
+      },
+    ])
+    const parsedDirect = parsePvpgnLadderFile(boundaryLadder, false, 5000)
+    expect(parsedDirect.ok).toBe(true)
+    expect(parsedDirect.entries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: 'ClHcZero', mode: 'hc_classic', expansion: false, hardcore: true }),
+        expect.objectContaining({ name: 'ClScUpper', mode: 'sc_classic', expansion: false, hardcore: false }),
+        expect.objectContaining({ name: 'ExHcLower', mode: 'hc_exp', expansion: true, hardcore: true }),
+        expect.objectContaining({ name: 'ExScUpper', mode: 'sc_exp', expansion: true, hardcore: false }),
+        expect.objectContaining({ name: 'BeyondExp', mode: 'sc_classic', expansion: false, hardcore: false }),
+      ]),
+    )
+    // Non-zero byteOffset subarray parity
+    expect(parsePvpgnLadderFile(wrapSubarray(boundaryLadder, 29), false, 5000)).toEqual(parsedDirect)
+  })
+
+  it('parses valid binary ladder files across maxType 1..64 including maxType=60 (0x3c) without XML misclassification', () => {
+    // LE u32 maxType = 60 encodes as [0x3c, 0x00, 0x00, 0x00], where 0x3c is ASCII '<'.
+    // Valid binary ladders with maxType = 60 (populated or empty) MUST parse as binary, not XML.
+    const sections60 = Array.from({ length: 60 }, (_, idx) => ({
+      type: idx,
+      records:
+        idx === 0x1b
+          ? [{ experience: 900_000, status: 0x60, level: 88, charClass: 1, charName: 'SixtyHero' }]
+          : [],
+    }))
+    const ladder60 = buildPvpgnBinaryLadderMulti(sections60)
+    expect(ladder60[0]).toBe(0x3c)
+    expect(ladder60[1]).toBe(0x00)
+
+    const parsed60 = parsePvpgnLadderFile(ladder60, false, 5000)
+    expect(parsed60.ok).toBe(true)
+    expect(parsed60.format).toBe('binary')
+    expect(parsed60.entries).toHaveLength(1)
+    expect(parsed60.entries[0]).toMatchObject({
+      name: 'SixtyHero',
+      mode: 'sc_exp',
+      level: 88,
+      experience: 900_000,
+    })
+    expect(parsePvpgnLadderFile(wrapSubarray(ladder60, 29), false, 5000)).toEqual(parsed60)
+
+    // Empty valid binary ladder with maxType = 60
+    const empty60 = buildPvpgnBinaryLadderMulti(
+      Array.from({ length: 60 }, (_, idx) => ({ type: idx, records: [] })),
+    )
+    const parsedEmpty60 = parsePvpgnLadderFile(empty60, false, 5000)
+    expect(parsedEmpty60).toEqual({ ok: true, format: 'binary', entries: [] })
+
+    // Truncated binary ladder with maxType = 60 MUST fail fast with index table diagnostic, not XML error
+    const trunc60 = new Uint8Array(PVPGN_LADDER_HEADER_SIZE + 60 * 12 - 1)
+    const tv = new DataView(trunc60.buffer)
+    tv.setUint32(0, 60, true)
+    tv.setUint32(4, 0xdeadbeef, true)
+    const trunc60Res = parsePvpgnLadderFile(trunc60, false, 5000)
+    expect(trunc60Res.ok).toBe(false)
+    expect(trunc60Res.error).toContain('Truncated binary ladder index table')
+    expect(trunc60Res.error).not.toContain('XML')
+    expect(trunc60Res.error).not.toContain('checksum mismatch')
   })
 })
 
@@ -911,4 +1163,293 @@ describe('PvPGN Offline Importer End-to-End (Dry-Run, Edge Cases, Login Upgrade 
       }
     }
   }, 60_000)
+
+  it('reports explicit v89 guard diagnostics, all 6 charinfo summary mismatches, invalid_char_name classification, and leaves destination sessions untouched', async () => {
+    const root = await makeTempDir('d2realm-pvpgn-v89-diag-')
+    const pvpgnRoot = join(root, 'pvpgn')
+    const outDir = join(root, 'out')
+    for (const sub of ['users', 'charsave', 'charinfo/diagacct', 'ladders']) {
+      await mkdir(join(pvpgnRoot, 'var', sub), { recursive: true })
+    }
+    await writeFile(
+      join(pvpgnRoot, 'var', 'users', 'diagacct'),
+      `"BNET\\\\acct\\\\username"="DiagAcct"\n"BNET\\\\acct\\\\passhash1"="${formatPvpgnPasshash1('DiagPass1')}"\n`,
+    )
+
+    // Pre-seed legacy sessions.json in outDir to prove importer passes { hydrateSessions: false }
+    // and never scans, migrates, or unlinks destination session files.
+    const legacySessionPath = join(outDir, 'sessions', 'sessions.json')
+    const legacySessionPayload = JSON.stringify({
+      schemaVersion: 1,
+      sessions: [
+        {
+          token: 'preserve-me-during-import',
+          accountName: 'DiagAcct',
+          createdAt: 1000,
+          expiresAt: 9_999_999_999_999,
+          lastSeenAt: 1000,
+        },
+      ],
+    })
+    await mkdir(join(outDir, 'sessions'), { recursive: true })
+    await writeFile(legacySessionPath, legacySessionPayload)
+
+    const createSec = 1_750_000_000
+    // Two valid stubs covering the remaining 2 of the 8 status combos (0x05 Classic HC NL, 0x25 Exp HC NL)
+    const validStubs = [
+      { file: 'valclhcnl', charName: 'ValClHcNl', classId: 2 as const, status: 0x05 },
+      { file: 'valexhcnl', charName: 'ValExHcNl', classId: 5 as const, status: 0x25 },
+    ]
+    for (const tc of validStubs) {
+      await writeFile(
+        join(pvpgnRoot, 'var', 'charsave', tc.file),
+        buildPvpgnNewbieSaveV89({ charName: tc.charName, classId: tc.classId, status: tc.status }),
+      )
+      await writeFile(
+        join(pvpgnRoot, 'var', 'charinfo', 'diagacct', tc.file),
+        buildPvpgnCharInfo192({
+          charName: tc.charName,
+          accountName: 'DiagAcct',
+          createTime: createSec,
+          lastTime: createSec,
+          summary: { experience: 0, charStatus: tc.status, charLevel: 1, charClass: tc.classId },
+        }),
+      )
+    }
+
+    // M1: Authentic 130-byte v89 headers failing each internal guard must emit explicit v89 diagnostics
+    // (NEVER falling through to "Invalid .d2s save size: 130 bytes") and land in corruptSaves[].
+    const v89GuardFailures: ReadonlyArray<{
+      readonly file: string
+      readonly charName: string
+      readonly stub: Uint8Array
+      readonly summary: {
+        readonly experience: number
+        readonly charStatus: number
+        readonly charLevel: number
+        readonly charClass: number
+      }
+      readonly expectedPattern: RegExp
+    }> = [
+      {
+        file: 'guarddead',
+        charName: 'GuardDead',
+        stub: buildPvpgnNewbieSaveV89({ charName: 'GuardDead', classId: 1, status: 0x69 }),
+        summary: { experience: 0, charStatus: 0x69, charLevel: 1, charClass: 1 },
+        expectedPattern: /dead|0x0?8/i,
+      },
+      {
+        file: 'guardnoinit',
+        charName: 'GuardNoInit',
+        stub: buildPvpgnNewbieSaveV89({ charName: 'GuardNoInit', classId: 1, status: 0x60 }),
+        summary: { experience: 0, charStatus: 0x60, charLevel: 1, charClass: 1 },
+        expectedPattern: /init|0x0?1/i,
+      },
+      {
+        file: 'guardunkbits',
+        charName: 'GuardUnkBits',
+        stub: buildPvpgnNewbieSaveV89({ charName: 'GuardUnkBits', classId: 1, status: 0x81 }),
+        summary: { experience: 0, charStatus: 0x81, charLevel: 1, charClass: 1 },
+        expectedPattern: /0x81/i,
+      },
+      {
+        file: 'guardbadcls',
+        charName: 'GuardBadCls',
+        stub: buildPvpgnNewbieSaveV89({ charName: 'GuardBadCls', classId: 7, status: 0x61 }),
+        summary: { experience: 0, charStatus: 0x61, charLevel: 1, charClass: 7 },
+        expectedPattern: /class/i,
+      },
+      {
+        file: 'guardclsdruid',
+        charName: 'GuardClsDruid',
+        stub: buildPvpgnNewbieSaveV89({ charName: 'GuardClsDruid', classId: 5, status: 0x01 }),
+        summary: { experience: 0, charStatus: 0x01, charLevel: 1, charClass: 5 },
+        expectedPattern: /druid|assassin/i,
+      },
+      {
+        file: 'guardclsasn',
+        charName: 'GuardClsAsn',
+        stub: buildPvpgnNewbieSaveV89({ charName: 'GuardClsAsn', classId: 6, status: 0x41 }),
+        summary: { experience: 0, charStatus: 0x41, charLevel: 1, charClass: 6 },
+        expectedPattern: /druid|assassin/i,
+      },
+      {
+        file: 'guardblankname',
+        charName: 'GuardBlankName',
+        stub: buildPvpgnNewbieSaveV89({ charName: '', classId: 1, status: 0x61 }),
+        summary: { experience: 0, charStatus: 0x61, charLevel: 1, charClass: 1 },
+        expectedPattern: /empty|blank|name/i,
+      },
+    ]
+
+    for (const tc of v89GuardFailures) {
+      await writeFile(join(pvpgnRoot, 'var', 'charsave', tc.file), tc.stub)
+      await writeFile(
+        join(pvpgnRoot, 'var', 'charinfo', 'diagacct', tc.file),
+        buildPvpgnCharInfo192({
+          charName: tc.charName,
+          accountName: 'DiagAcct',
+          createTime: createSec,
+          lastTime: createSec,
+          summary: tc.summary,
+        }),
+      )
+    }
+
+    // M4: All 6 charinfo summary mismatch conditions against valid v89 stubs
+    const summaryMismatchCases: ReadonlyArray<{
+      readonly file: string
+      readonly charName: string
+      readonly charinfoBytes: Uint8Array
+    }> = [
+      {
+        file: 'sumtruncbf',
+        charName: 'SumTruncBf',
+        charinfoBytes: buildPvpgnCharInfo192({
+          charName: 'SumTruncBf',
+          accountName: 'DiagAcct',
+          createTime: createSec,
+          lastTime: createSec,
+        }).subarray(0, 0xbf),
+      },
+      {
+        file: 'sumexpnonzero',
+        charName: 'SumExpNonZero',
+        charinfoBytes: buildPvpgnCharInfo192({
+          charName: 'SumExpNonZero',
+          accountName: 'DiagAcct',
+          createTime: createSec,
+          lastTime: createSec,
+          summary: { experience: 500, charStatus: 0x61, charLevel: 1, charClass: 1 },
+        }),
+      },
+      {
+        file: 'sumleveltwo',
+        charName: 'SumLevelTwo',
+        charinfoBytes: buildPvpgnCharInfo192({
+          charName: 'SumLevelTwo',
+          accountName: 'DiagAcct',
+          createTime: createSec,
+          lastTime: createSec,
+          summary: { experience: 0, charStatus: 0x61, charLevel: 2, charClass: 1 },
+        }),
+      },
+      {
+        file: 'sumclsmismatch',
+        charName: 'SumClsMismatch',
+        charinfoBytes: buildPvpgnCharInfo192({
+          charName: 'SumClsMismatch',
+          accountName: 'DiagAcct',
+          createTime: createSec,
+          lastTime: createSec,
+          summary: { experience: 0, charStatus: 0x61, charLevel: 1, charClass: 3 },
+        }),
+      },
+      {
+        file: 'sumdeadbit',
+        charName: 'SumDeadBit',
+        charinfoBytes: buildPvpgnCharInfo192({
+          charName: 'SumDeadBit',
+          accountName: 'DiagAcct',
+          createTime: createSec,
+          lastTime: createSec,
+          summary: { experience: 0, charStatus: 0x69, charLevel: 1, charClass: 1 },
+        }),
+      },
+      {
+        file: 'sumstatusdiff',
+        charName: 'SumStatusDiff',
+        charinfoBytes: buildPvpgnCharInfo192({
+          charName: 'SumStatusDiff',
+          accountName: 'DiagAcct',
+          createTime: createSec,
+          lastTime: createSec,
+          summary: { experience: 0, charStatus: 0x65, charLevel: 1, charClass: 1 },
+        }),
+      },
+    ]
+
+    for (const tc of summaryMismatchCases) {
+      await writeFile(
+        join(pvpgnRoot, 'var', 'charsave', tc.file),
+        buildPvpgnNewbieSaveV89({ charName: tc.charName, classId: 1, status: 0x61 }),
+      )
+      await writeFile(join(pvpgnRoot, 'var', 'charinfo', 'diagacct', tc.file), tc.charinfoBytes)
+    }
+
+    // Invalid 1.13c char name on otherwise valid v89 stub -> invalidCharNamesSkipped (NOT corruptSavesSkipped)
+    await writeFile(
+      join(pvpgnRoot, 'var', 'charsave', 'badstub1'),
+      buildPvpgnNewbieSaveV89({ charName: 'BadStub1', classId: 1, status: 0x61 }),
+    )
+    await writeFile(
+      join(pvpgnRoot, 'var', 'charinfo', 'diagacct', 'badstub1'),
+      buildPvpgnCharInfo192({
+        charName: 'BadStub1',
+        accountName: 'DiagAcct',
+        createTime: createSec,
+        lastTime: createSec,
+        summary: { experience: 0, charStatus: 0x61, charLevel: 1, charClass: 1 },
+      }),
+    )
+
+    // Non-v89 130-byte save (wrong version) still falls through to standard .d2s validation -> corrupt_save
+    await writeFile(
+      join(pvpgnRoot, 'var', 'charsave', 'nonv89stub'),
+      buildPvpgnNewbieSaveV89({ charName: 'NonV89Stub', classId: 1, status: 0x61, version: 0x58 }),
+    )
+    await writeFile(
+      join(pvpgnRoot, 'var', 'charinfo', 'diagacct', 'nonv89stub'),
+      buildPvpgnCharInfo192({
+        charName: 'NonV89Stub',
+        accountName: 'DiagAcct',
+        createTime: createSec,
+        lastTime: createSec,
+        summary: { experience: 0, charStatus: 0x61, charLevel: 1, charClass: 1 },
+      }),
+    )
+
+    const nowMs = 1_760_000_000_000
+    const expectedCorruptCount = v89GuardFailures.length + summaryMismatchCases.length + 1
+    const dry = await importPvpgnDirectory({ pvpgnDir: pvpgnRoot, outDir, dryRun: true, nowMs })
+    const real = await importPvpgnDirectory({ pvpgnDir: pvpgnRoot, outDir, nowMs })
+    const rerun = await importPvpgnDirectory({ pvpgnDir: pvpgnRoot, outDir, nowMs })
+
+    for (const report of [dry, real]) {
+      expect(report.charsImported).toBe(2)
+      expect(report.newbieSavesConverted).toBe(2)
+      expect(report.invalidCharNamesSkipped).toBe(1)
+      expect(report.corruptSavesSkipped).toBe(expectedCorruptCount)
+      expect(report.corruptSaves).toHaveLength(expectedCorruptCount)
+      expect(report.corruptSaves).not.toContain('badstub1')
+      expect(report.corruptSaves).toContain('nonv89stub')
+
+      for (const tc of v89GuardFailures) {
+        expect(report.corruptSaves).toContain(tc.file)
+        const issue = report.issues.find((i) => i.category === 'corrupt_save' && i.file === tc.file)
+        expect(issue, `Missing corrupt_save issue for ${tc.file}`).toBeDefined()
+        expect(issue!.reason).not.toContain('Invalid .d2s save size')
+        expect(issue!.reason).toMatch(tc.expectedPattern)
+      }
+
+      for (const tc of summaryMismatchCases) {
+        expect(report.corruptSaves).toContain(tc.file)
+        const issue = report.issues.find((i) => i.category === 'corrupt_save' && i.file === tc.file)
+        expect(issue, `Missing corrupt_save issue for ${tc.file}`).toBeDefined()
+        expect(issue!.reason).not.toContain('Invalid .d2s save size')
+      }
+
+      const badNameIssue = report.issues.find(
+        (i) => i.category === 'invalid_char_name' && i.file === 'badstub1',
+      )
+      expect(badNameIssue).toBeDefined()
+    }
+
+    expect(rerun.charsImported).toBe(0)
+    expect(rerun.newbieSavesConverted).toBe(0)
+
+    // Pre-existing legacy sessions.json must remain untouched by offline PvPGN import.
+    expect(existsSync(legacySessionPath)).toBe(true)
+    expect(await readFile(legacySessionPath, 'utf8')).toBe(legacySessionPayload)
+  })
 })

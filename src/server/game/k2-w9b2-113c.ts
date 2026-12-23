@@ -104,6 +104,7 @@ import { ACT3Q1_OnBossKilledDropJadeFigurine_6FD08010_113c } from './k2-w8b4-113
 import { UNITS_ChangeAnimMode113c } from './monster-events'
 import { SEED_RollRangeHalfOpen113c } from './regpop-spawn-113c'
 import { ITEMS_CheckItemTypeId113c } from './replay-kernel-113c'
+import { getRoomControlKernelState113c } from './room-controls-hooks-113c.ts'
 import { hitD2GameVa113c } from '../va-trace-113c'
 
 export type { SparseMemory113c }
@@ -569,6 +570,10 @@ export function ITEMS_PickupGroundItemToInventoryOrEquip_6FCF6E30_113c(
     throw new D2CommonAssertError('0x6fd19ff9', 0x77c)
   }
   m.setU32(pOutErrorCode >>> 0, 0)
+  const rc = getRoomControlKernelState113c(m, pGame >>> 0)
+  if (rc !== undefined && rc.disableLoot) {
+    return 0
+  }
   const pInventory = m.u32((pPlayer + 0x60) >>> 0) >>> 0
   if (pInventory === 0) {
     throw new D2CommonAssertError('0x6fd19ff9', 0x781)

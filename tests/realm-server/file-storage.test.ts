@@ -10,14 +10,18 @@
  * - `scrypt-v1` + `xsha1-v1` verification contract
  */
 
+import { createHash, randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { startRealmServer, type RealmLogEntry } from '../../realm-server/index.ts'
 import {
   FileRealmStorage,
   KeyedAsyncMutex,
+  SESSION_RECORD_SCHEMA_VERSION,
+  hashSessionToken,
 } from '../../realm-server/storage/file-storage.ts'
 import {
   DEFAULT_SCRYPT_PARAMS,
@@ -31,14 +35,17 @@ import {
 } from '../../src/netproto/index.ts'
 import {
   RealmDomainError,
+  SessionService,
   buildStarterRealmD2s113c,
   charSummaryToJson,
   decodeSafeStorageKey,
   encodeSafeStorageKey,
   unixSecondsToWindowsFileTime,
   type RealmCharacterMeta,
+  type RealmSessionRecord,
   type StaleLockRecoveryEntry,
 } from '../../src/server-host/index.ts'
+import { FAST_SCRYPT_PARAMS } from './daemon-test-helpers.ts'
 
 const tempDirs: string[] = []
 
@@ -613,5 +620,866 @@ describe('NodeRealmPasswordHasher (`scrypt-v1` + PvPGN BE-word `xsha1-v1`)', () 
       ok: false,
       needsUpgrade: false,
     })
+  })
+})
+
+function makeSessionRecord(
+  token: string,
+  accountName: string,
+  overrides?: Partial<Omit<RealmSessionRecord, 'token' | 'accountName'>>,
+): RealmSessionRecord {
+  return {
+    token,
+    accountName,
+    createdAt: overrides?.createdAt ?? 1_000,
+    expiresAt: overrides?.expiresAt ?? 100_000,
+    lastSeenAt: overrides?.lastSeenAt ?? 1_000,
+    ...(overrides?.selectedCharName !== undefined
+      ? { selectedCharName: overrides.selectedCharName }
+      : {}),
+  }
+}
+
+function sessionShardFilePath(dataDir: string, token: string): string {
+  const hash = hashSessionToken(token)
+  return join(dataDir, 'sessions', hash.slice(0, 2), `${hash}.json`)
+}
+
+function findSameShardTokenPair(prefix: string): readonly [string, string] {
+  const seenByShard = new Map<string, string>()
+  for (let i = 0; i < 4096; i++) {
+    const candidate = `${prefix}-${i}`
+    const shard = hashSessionToken(candidate).slice(0, 2)
+    const prev = seenByShard.get(shard)
+    if (prev !== undefined) {
+      return [prev, candidate]
+    }
+    seenByShard.set(shard, candidate)
+  }
+  throw new Error('Failed to find two tokens sharing a 2-hex shard prefix')
+}
+
+describe('FileSessionStore: 256-way Sharded Atomic Storage, Concurrency, Migration & Resilience', () => {
+  it('stores sessions in sharded <xx>/<sha256>.json (0o600), hides raw tokens from paths, validates records, and handles arbitrary token filenames safely', async () => {
+    expect(SESSION_RECORD_SCHEMA_VERSION).toBe(2)
+    const dir = await makeTempDir()
+    const storage = new FileRealmStorage({ dataDir: dir })
+    const initRes = await storage.init('boot-sess-layout')
+    expect(initRes.migratedLegacySessions).toBe(0)
+
+    const rawBearer = randomBytes(32).toString('base64url')
+    const expectedHash = createHash('sha256').update(rawBearer, 'utf8').digest('hex')
+    expect(hashSessionToken(rawBearer)).toBe(expectedHash)
+    expect(expectedHash).toMatch(/^[0-9a-f]{64}$/)
+
+    const rec = makeSessionRecord(rawBearer, 'ShardAcct', {
+      createdAt: 1_700_000_000_000,
+      expiresAt: 1_700_086_400_000,
+      lastSeenAt: 1_700_000_100_000,
+      selectedCharName: 'ShardHero',
+    })
+    await storage.sessions.set(rec)
+
+    const shardDir = join(dir, 'sessions', expectedHash.slice(0, 2))
+    const filePath = join(shardDir, `${expectedHash}.json`)
+    expect(existsSync(filePath)).toBe(true)
+    expect(existsSync(join(dir, 'sessions', 'sessions.json'))).toBe(false)
+
+    if (process.platform !== 'win32') {
+      const st = await stat(filePath)
+      expect(st.mode & 0o777).toBe(0o600)
+    }
+
+    const parsedDisk = JSON.parse(await readFile(filePath, 'utf8')) as Record<string, unknown>
+    expect(parsedDisk).toEqual({
+      schemaVersion: SESSION_RECORD_SCHEMA_VERSION,
+      token: rawBearer,
+      accountName: 'ShardAcct',
+      createdAt: 1_700_000_000_000,
+      expiresAt: 1_700_086_400_000,
+      lastSeenAt: 1_700_000_100_000,
+      selectedCharName: 'ShardHero',
+    })
+    expect(await storage.sessions.get(rawBearer)).toEqual(rec)
+
+    // Reassigning an existing token to another account updates the account index cleanly.
+    const movedRec = makeSessionRecord(rawBearer, 'OtherShardAcct', {
+      createdAt: rec.createdAt,
+      expiresAt: rec.expiresAt,
+      lastSeenAt: rec.lastSeenAt + 1000,
+    })
+    await storage.sessions.set(movedRec)
+    expect(await storage.sessions.listByAccount('ShardAcct')).toEqual([])
+    expect(await storage.sessions.listByAccount('OtherShardAcct')).toEqual([movedRec])
+    const movedDisk = JSON.parse(await readFile(filePath, 'utf8')) as Record<string, unknown>
+    expect('selectedCharName' in movedDisk).toBe(false)
+
+    // Empty / unknown tokens & malformed set() payloads
+    expect(await storage.sessions.get('')).toBeNull()
+    expect(await storage.sessions.delete('')).toBe(false)
+    expect(await storage.sessions.get('never-existed-token')).toBeNull()
+    expect(await storage.sessions.delete('never-existed-token')).toBe(false)
+
+    const invalidRecords: readonly RealmSessionRecord[] = [
+      makeSessionRecord('', 'ValidAcct'),
+      makeSessionRecord('tok-blank-acct', '   '),
+      makeSessionRecord('tok-nan-exp', 'ValidAcct', { expiresAt: Number.NaN }),
+      makeSessionRecord('tok-inf-seen', 'ValidAcct', { lastSeenAt: Number.POSITIVE_INFINITY }),
+      makeSessionRecord('tok-empty-char', 'ValidAcct', { selectedCharName: '' }),
+    ]
+    for (const bad of invalidRecords) {
+      await expect(storage.sessions.set(bad)).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    }
+
+    // Filename-hostile and case-sensitive tokens store/retrieve/delete cleanly without collision or traversal.
+    const trickyTokens = [
+      '../escape',
+      '../../etc/passwd',
+      'a/b\\c',
+      'CON',
+      'nul.json',
+      '.hidden',
+      'CaseA',
+      'casea',
+      'a\0b',
+      randomBytes(32).toString('base64url'),
+    ] as const
+    await Promise.all(
+      trickyTokens.map((tok, i) =>
+        storage.sessions.set(makeSessionRecord(tok, `SafeAcct${i}`, { lastSeenAt: 2000 + i })),
+      ),
+    )
+    for (let i = 0; i < trickyTokens.length; i++) {
+      const tok = trickyTokens[i]!
+      const loaded = await storage.sessions.get(tok)
+      expect(loaded?.token).toBe(tok)
+      expect(loaded?.accountName).toBe(`SafeAcct${i}`)
+      expect(existsSync(sessionShardFilePath(dir, tok))).toBe(true)
+    }
+
+    // Zero raw tokens in any path under sessions/ and zero leftover .tmp.* files.
+    const relPaths = await listAllRelativeFiles(join(dir, 'sessions'))
+    expect(relPaths.filter((p) => p.includes('.tmp.'))).toEqual([])
+    for (const tok of [rawBearer, ...trickyTokens]) {
+      for (const rel of relPaths) {
+        if (tok.length >= 4) {
+          expect(rel).not.toContain(tok)
+        }
+      }
+    }
+
+    // Deleting removes file, returns true once / false thereafter, and leaves shard directory intact (never rmdir'd).
+    expect(await storage.sessions.delete(rawBearer)).toBe(true)
+    expect(await storage.sessions.delete(rawBearer)).toBe(false)
+    expect(existsSync(filePath)).toBe(false)
+    expect(existsSync(shardDir)).toBe(true)
+    expect(storage.stats.getStorageErrorCount()).toBe(0)
+  })
+
+  it('proves non-blocking per-token parallelism (zero global lock), same-shard safety, and 200-token concurrent scaling wave', async () => {
+    const dir = await makeTempDir()
+    const storage = new FileRealmStorage({ dataDir: dir })
+    await storage.init('boot-sess-perf')
+
+    // Pre-seed a hot token for O(1) in-memory read checks during write load.
+    const hotRec = makeSessionRecord('hot-read-token', 'HotAcct')
+    await storage.sessions.set(hotRec)
+
+    // Explicit proof of zero cross-token global FIFO serialization:
+    // Queue 40 serial writes on tokA, then immediately enqueue 1 write on distinct tokB.
+    // Under a global FIFO lock (`sessions:global`), tokB could only finish AFTER all 40 tokA writes;
+    // with per-token `session:<hash>` locks, tokB finishes while tokA is still draining its queue.
+    const tokA = 'serial-queue-token-A'
+    const tokB = 'parallel-bypass-token-B'
+    const QUEUE_DEPTH = 40
+    let tokACompleted = 0
+    const tokAPromises = Array.from({ length: QUEUE_DEPTH }, (_, i) =>
+      storage.sessions
+        .set(makeSessionRecord(tokA, 'QueueAcct', { lastSeenAt: 10_000 + i }))
+        .then(() => {
+          tokACompleted++
+        }),
+    )
+    let tokACompletedWhenTokBFinished = -1
+    const tokBPromise = storage.sessions
+      .set(makeSessionRecord(tokB, 'ParallelAcct', { lastSeenAt: 99_000 }))
+      .then(() => {
+        tokACompletedWhenTokBFinished = tokACompleted
+      })
+
+    // O(1) memory reads for unrelated hot token do not wait behind tokA's write queue.
+    const hotDuringWrites = await storage.sessions.get(hotRec.token)
+    expect(hotDuringWrites).toEqual(hotRec)
+
+    await Promise.all([tokBPromise, ...tokAPromises])
+    expect(tokACompletedWhenTokBFinished).toBeGreaterThanOrEqual(0)
+    expect(tokACompletedWhenTokBFinished).toBeLessThan(QUEUE_DEPTH)
+    expect((await storage.sessions.get(tokB))?.lastSeenAt).toBe(99_000)
+
+    // Same-shard distinct tokens execute concurrent writes & deletes with zero temp-path collision.
+    const [sameA, sameB] = findSameShardTokenPair('same-shard-tok')
+    expect(hashSessionToken(sameA).slice(0, 2)).toBe(hashSessionToken(sameB).slice(0, 2))
+    await Promise.all([
+      ...Array.from({ length: 10 }, (_, i) =>
+        storage.sessions.set(makeSessionRecord(sameA, 'SameShardAcct', { lastSeenAt: 100 + i })),
+      ),
+      ...Array.from({ length: 10 }, (_, i) =>
+        storage.sessions.set(makeSessionRecord(sameB, 'SameShardAcct', { lastSeenAt: 200 + i })),
+      ),
+    ])
+    expect(await storage.sessions.get(sameA)).not.toBeNull()
+    expect(await storage.sessions.get(sameB)).not.toBeNull()
+    await Promise.all([storage.sessions.delete(sameA), storage.sessions.delete(sameB)])
+
+    // 200-token concurrent wave: login (set) -> refresh (set) -> read (get) -> 100 logouts (delete).
+    const WAVE_SIZE = 200
+    const waveTokens = Array.from({ length: WAVE_SIZE }, (_, i) => `wave-token-${i}-${randomBytes(8).toString('hex')}`)
+    const t0 = performance.now()
+    await Promise.all(
+      waveTokens.map((tok, i) =>
+        storage.sessions.set(makeSessionRecord(tok, `WaveAcct${i % 50}`, { lastSeenAt: 5000 + i })),
+      ),
+    )
+    await Promise.all(
+      waveTokens.map((tok, i) =>
+        storage.sessions.set(
+          makeSessionRecord(tok, `WaveAcct${i % 50}`, {
+            lastSeenAt: 6000 + i,
+            selectedCharName: `Hero${i}`,
+          }),
+        ),
+      ),
+    )
+    const readBack = await Promise.all(waveTokens.map((tok) => storage.sessions.get(tok)))
+    for (let i = 0; i < WAVE_SIZE; i++) {
+      expect(readBack[i]?.selectedCharName).toBe(`Hero${i}`)
+    }
+    const deletedFlags = await Promise.all(
+      waveTokens.slice(0, 100).map((tok) => storage.sessions.delete(tok)),
+    )
+    const elapsedMs = performance.now() - t0
+    expect(deletedFlags.every((flag) => flag)).toBe(true)
+
+    // Clean up non-wave tokens to assert exact remaining disk file count === 100.
+    await Promise.all([
+      storage.sessions.delete(hotRec.token),
+      storage.sessions.delete(tokA),
+      storage.sessions.delete(tokB),
+    ])
+    const remainingFiles = await listAllRelativeFiles(join(dir, 'sessions'))
+    expect(remainingFiles.filter((f) => f.includes('.tmp.'))).toEqual([])
+    expect(remainingFiles).toHaveLength(100)
+    const uniqueShards = new Set(remainingFiles.map((f) => f.split('/')[0]))
+    expect(uniqueShards.size).toBeGreaterThan(20)
+    expect(elapsedMs).toBeLessThan(30_000)
+    const totalOps = WAVE_SIZE * 3 + 100
+    const opsPerSec = Math.round((totalOps / Math.max(elapsedMs, 0.1)) * 1000)
+    console.info(
+      `[FileSessionStore benchmark] ${WAVE_SIZE} tokens (${totalOps} ops: 200 set + 200 refresh + 200 get + 100 delete) completed in ${elapsedMs.toFixed(1)}ms (~${opsPerSec} ops/s across ${uniqueShards.size} shards)`,
+    )
+    expect(storage.stats.getStorageErrorCount()).toBe(0)
+  }, 30_000)
+
+  it('guarantees same-token serialization, SessionService revoke-vs-refresh non-resurrection, raw coherence, and pruneExpired-vs-refresh safety', async () => {
+    const dir = await makeTempDir()
+    const storage = new FileRealmStorage({ dataDir: dir })
+    await storage.init('boot-sess-races')
+
+    // 1. Same-token concurrent updates serialize cleanly with disk === memory === cold restart.
+    const sameTok = 'same-token-race'
+    await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        storage.sessions.set(
+          makeSessionRecord(sameTok, 'SameTokAcct', {
+            lastSeenAt: 1000 + i,
+            selectedCharName: `Char${i}`,
+          }),
+        ),
+      ),
+    )
+    const memFinal = await storage.sessions.get(sameTok)
+    const diskFinal = JSON.parse(await readFile(sessionShardFilePath(dir, sameTok), 'utf8')) as Record<string, unknown>
+    expect(memFinal).not.toBeNull()
+    expect(diskFinal.lastSeenAt).toBe(memFinal!.lastSeenAt)
+    expect(diskFinal.selectedCharName).toBe(memFinal!.selectedCharName)
+    await storage.sessions.delete(sameTok)
+
+    // 2. (a) SessionService + FileSessionStore integration race:
+    // concurrent revokeAllForAccount vs sliding verifySession + setSelectedCharacter NEVER resurrects.
+    let clockMs = 10_000
+    const service = new SessionService({
+      store: storage.sessions,
+      clock: { nowMs: () => clockMs },
+      random: {
+        randomBytes: (len: number) => {
+          const buf = randomBytes(len)
+          return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength).slice()
+        },
+      },
+      sessionTtlMs: 60_000,
+      slidingExpiration: true,
+    })
+
+    for (let round = 0; round < 5; round++) {
+      const acct = `SvcRaceAcct${round}`
+      const created = await Promise.all(
+        Array.from({ length: 5 }, () => service.createSession(acct)),
+      )
+      clockMs += 1_000
+      await Promise.allSettled([
+        ...created.map((rec) => service.verifySession(rec.token)),
+        ...created.map((rec, i) => service.setSelectedCharacter(rec.token, `RaceHero${i}`)),
+        service.revokeAllForAccount(acct),
+        ...created.map((rec) => service.verifySession(rec.token)),
+      ])
+      for (const rec of created) {
+        expect(await service.verifySession(rec.token)).toBeNull()
+        expect(await storage.sessions.get(rec.token)).toBeNull()
+        expect(existsSync(sessionShardFilePath(dir, rec.token))).toBe(false)
+      }
+      expect(await storage.sessions.listByAccount(acct)).toEqual([])
+    }
+
+    // 3. (b) Raw FileSessionStore race:
+    // (i) deterministic deletion when set() is already holding session:<hash> before deleteAllForAccount starts.
+    for (let round = 0; round < 5; round++) {
+      const acct = `RawHoldAcct${round}`
+      const existingTok = `raw-hold-tok-${round}`
+      await storage.sessions.set(makeSessionRecord(existingTok, acct, { lastSeenAt: 1000 }))
+      const inFlightSet = storage.sessions.set(
+        makeSessionRecord(existingTok, acct, { lastSeenAt: 2000, selectedCharName: 'InFlight' }),
+      )
+      const revoke = storage.sessions.deleteAllForAccount(acct)
+      await Promise.all([inFlightSet, revoke])
+      expect(await storage.sessions.get(existingTok)).toBeNull()
+      expect(existsSync(sessionShardFilePath(dir, existingTok))).toBe(false)
+    }
+
+    // (ii) concurrent deleteAllForAccount vs set(newTokenForAcct) leaves live index 100% coherent with disk.
+    for (let round = 0; round < 5; round++) {
+      const acct = `CoherentAcct${round}`
+      await Promise.all(
+        Array.from({ length: 8 }, (_, i) =>
+          storage.sessions.set(makeSessionRecord(`coh-old-${round}-${i}`, acct)),
+        ),
+      )
+      await Promise.all([
+        storage.sessions.deleteAllForAccount(acct),
+        ...Array.from({ length: 6 }, (_, i) =>
+          storage.sessions.set(makeSessionRecord(`coh-new-${round}-${i}`, acct, { lastSeenAt: 3000 + i })),
+        ),
+      ])
+      const liveTokens = (await storage.sessions.listByAccount(acct)).map((r) => r.token).sort()
+      const coldRestart = new FileRealmStorage({ dataDir: dir })
+      const diskTokens = (await coldRestart.sessions.listByAccount(acct)).map((r) => r.token).sort()
+      expect(diskTokens).toEqual(liveTokens)
+    }
+
+    // 4. Concurrent pruneExpired(nowMs) vs sliding set({ expiresAt: nowMs + 60_000 }) NEVER deletes refreshed token.
+    for (let round = 0; round < 5; round++) {
+      const targetTok = `refresh-vs-prune-${round}`
+      const siblingTokens = Array.from({ length: 12 }, (_, i) => `expired-sib-${round}-${i}`)
+      await Promise.all([
+        storage.sessions.set(makeSessionRecord(targetTok, 'PruneRaceAcct', { expiresAt: 5_000 })),
+        ...siblingTokens.map((t) =>
+          storage.sessions.set(makeSessionRecord(t, 'PruneRaceAcct', { expiresAt: 5_000 })),
+        ),
+      ])
+      const refreshP = storage.sessions.set(
+        makeSessionRecord(targetTok, 'PruneRaceAcct', { lastSeenAt: 5_000, expiresAt: 65_000 }),
+      )
+      const pruneP = storage.sessions.pruneExpired(5_000)
+      await Promise.all([refreshP, pruneP])
+
+      const surviving = await storage.sessions.get(targetTok)
+      expect(surviving?.expiresAt).toBe(65_000)
+      expect(existsSync(sessionShardFilePath(dir, targetTok))).toBe(true)
+      for (const sib of siblingTokens) {
+        expect(await storage.sessions.get(sib)).toBeNull()
+        expect(existsSync(sessionShardFilePath(dir, sib))).toBe(false)
+      }
+    }
+
+    // Final cold-start restart confirms zero resurrected revoked sessions across all rounds.
+    const afterRestart = new FileRealmStorage({ dataDir: dir })
+    await afterRestart.init('boot-sess-races-verify')
+    for (let round = 0; round < 5; round++) {
+      expect(await afterRestart.sessions.listByAccount(`SvcRaceAcct${round}`)).toEqual([])
+      expect(await afterRestart.sessions.listByAccount(`RawHoldAcct${round}`)).toEqual([])
+      expect((await afterRestart.sessions.get(`refresh-vs-prune-${round}`))?.expiresAt).toBe(65_000)
+    }
+    expect(storage.stats.getStorageErrorCount()).toBe(0)
+  }, 30_000)
+
+  it('isolates per-file unlink failures in pruneExpired (never throws, keeps retryable) and drains all sibling tokens in deleteAllForAccount', async () => {
+    const dir = await makeTempDir()
+    const storage = new FileRealmStorage({ dataDir: dir })
+    await storage.init('boot-partial-fail')
+
+    // 1. pruneExpired partial-failure isolation via deterministic EISDIR obstruction
+    const expTokens = ['prune-e1', 'prune-e2', 'prune-e3-fail', 'prune-e4', 'prune-e5'] as const
+    const liveToken = 'prune-live'
+    for (const tok of expTokens) {
+      await storage.sessions.set(makeSessionRecord(tok, 'PruneAcct', { expiresAt: 2_000 }))
+    }
+    await storage.sessions.set(makeSessionRecord(liveToken, 'PruneAcct', { expiresAt: 99_000 }))
+
+    const badPrunePath = sessionShardFilePath(dir, 'prune-e3-fail')
+    await rm(badPrunePath)
+    await mkdir(badPrunePath) // unlink() on a directory deterministically fails with EISDIR/EPERM
+
+    const errBeforePrune = storage.stats.getStorageErrorCount()
+    const prunedCount = await storage.sessions.pruneExpired(5_000)
+    expect(prunedCount).toBe(4)
+    expect(storage.stats.getStorageErrorCount()).toBe(errBeforePrune + 1)
+    for (const tok of ['prune-e1', 'prune-e2', 'prune-e4', 'prune-e5']) {
+      expect(await storage.sessions.get(tok)).toBeNull()
+      expect(existsSync(sessionShardFilePath(dir, tok))).toBe(false)
+    }
+    expect(await storage.sessions.get(liveToken)).not.toBeNull()
+    // Failed token remains tracked in memory so subsequent sweeps retry deletion.
+    expect(await storage.sessions.get('prune-e3-fail')).not.toBeNull()
+
+    // Clearing the obstruction lets the next pruneExpired sweep clean up the retryable entry.
+    await rm(badPrunePath, { recursive: true })
+    await writeFile(badPrunePath, '{}')
+    expect(await storage.sessions.pruneExpired(5_000)).toBe(1)
+    expect(await storage.sessions.get('prune-e3-fail')).toBeNull()
+    expect(existsSync(badPrunePath)).toBe(false)
+
+    // 2. deleteAllForAccount full worker-pool drain (25 sessions > 16 concurrency, 2 obstructed)
+    const banTokens = Array.from({ length: 25 }, (_, i) => `ban-tok-${i}`)
+    const safeTokens = ['other-tok-0', 'other-tok-1'] as const
+    await Promise.all([
+      ...banTokens.map((t) => storage.sessions.set(makeSessionRecord(t, 'BannedAcct'))),
+      ...safeTokens.map((t) => storage.sessions.set(makeSessionRecord(t, 'SafeSiblingAcct'))),
+    ])
+
+    const obstructedTokens = [banTokens[0]!, banTokens[10]!] as const
+    for (const badTok of obstructedTokens) {
+      const p = sessionShardFilePath(dir, badTok)
+      await rm(p)
+      await mkdir(p)
+    }
+
+    const errBeforeBan = storage.stats.getStorageErrorCount()
+    await expect(storage.sessions.deleteAllForAccount('BannedAcct')).rejects.toThrow()
+    expect(storage.stats.getStorageErrorCount()).toBe(errBeforeBan + 2)
+
+    // ALL 23 non-obstructed sibling sessions MUST have drained and deleted (zero live siblings left!)
+    for (const tok of banTokens) {
+      if (obstructedTokens.includes(tok)) {
+        expect(await storage.sessions.get(tok)).not.toBeNull()
+      } else {
+        expect(await storage.sessions.get(tok)).toBeNull()
+        expect(existsSync(sessionShardFilePath(dir, tok))).toBe(false)
+      }
+    }
+    expect((await storage.sessions.listByAccount('BannedAcct')).map((r) => r.token).sort()).toEqual(
+      [...obstructedTokens].sort(),
+    )
+    // Unrelated account completely untouched.
+    expect((await storage.sessions.listByAccount('SafeSiblingAcct')).map((r) => r.token).sort()).toEqual(
+      [...safeTokens].sort(),
+    )
+
+    // Removing obstructions allows retry to complete cleanly.
+    for (const badTok of obstructedTokens) {
+      await rm(sessionShardFilePath(dir, badTok), { recursive: true })
+    }
+    expect(await storage.sessions.deleteAllForAccount('BannedAcct')).toBe(2)
+    expect(await storage.sessions.listByAccount('BannedAcct')).toEqual([])
+  })
+
+  it('recovers live sessions across cold-start restarts (both lazy without init() and eager init(), preserving synthetic-clock records)', async () => {
+    const dir = await makeTempDir()
+    const storage1 = new FileRealmStorage({ dataDir: dir })
+    await storage1.init('boot-cold-1')
+
+    // Intentionally use small synthetic-clock expiresAt (5000) to verify hydration does NOT drop
+    // already-sharded sessions against Date.now().
+    const a1 = makeSessionRecord('cold-a1', 'AcctAlpha', { expiresAt: 5_000, selectedCharName: 'AlphaPal' })
+    const a2 = makeSessionRecord('cold-a2', 'AcctAlpha', { expiresAt: 5_000 })
+    const b1 = makeSessionRecord('cold-b1', 'AcctBeta', { expiresAt: 10_000, selectedCharName: 'BetaSorc' })
+    const bExp = makeSessionRecord('cold-bexp', 'AcctBeta', { expiresAt: 3_000 })
+    await Promise.all([
+      storage1.sessions.set(a1),
+      storage1.sessions.set(a2),
+      storage1.sessions.set(b1),
+      storage1.sessions.set(bExp),
+    ])
+    expect(await storage1.sessions.delete('cold-a2')).toBe(true)
+    expect(await storage1.sessions.pruneExpired(4_000)).toBe(1)
+
+    // Restart #1: lazy hydration WITHOUT calling init()
+    const lazyRestart = new FileRealmStorage({ dataDir: dir })
+    expect(await lazyRestart.sessions.get('cold-a1')).toEqual(a1)
+    expect(await lazyRestart.sessions.get('cold-a2')).toBeNull()
+    expect(await lazyRestart.sessions.get('cold-bexp')).toBeNull()
+    expect(await lazyRestart.sessions.listByAccount('AcctBeta')).toEqual([b1])
+
+    // Restart #2: eager init()
+    const eagerRestart = new FileRealmStorage({ dataDir: dir })
+    const initRes = await eagerRestart.init('boot-cold-2')
+    expect(initRes.migratedLegacySessions).toBe(0)
+    expect(await eagerRestart.sessions.get('cold-a1')).toEqual(a1)
+    expect(await eagerRestart.sessions.get('cold-b1')).toEqual(b1)
+    expect(await eagerRestart.sessions.listByAccount('AcctAlpha')).toEqual([a1])
+    expect(await eagerRestart.sessions.listByAccount('AcctBeta')).toEqual([b1])
+  })
+
+  it('migrates legacy sessions.json (last-wins duplicates, drops expired, crash-retry idempotent, unlinks corrupt without plaintext residue)', async () => {
+    // 1. Live + expired + duplicate last-wins + malformed entry
+    const dir1 = await makeTempDir()
+    await mkdir(join(dir1, 'sessions'), { recursive: true })
+    const legacyPath1 = join(dir1, 'sessions', 'sessions.json')
+    await writeFile(
+      legacyPath1,
+      JSON.stringify({
+        schemaVersion: 1,
+        sessions: [
+          makeSessionRecord('leg-live-1', 'AcctOne', { expiresAt: 100_000, selectedCharName: 'HeroOne' }),
+          makeSessionRecord('leg-dup', 'AcctOne', { lastSeenAt: 1_000, expiresAt: 100_000, selectedCharName: 'OldChar' }),
+          makeSessionRecord('leg-expired', 'AcctOne', { expiresAt: 10_000 }),
+          { token: '', accountName: 'MalformedEntry', createdAt: 1, expiresAt: 100_000, lastSeenAt: 1 },
+          makeSessionRecord('leg-dup', 'AcctOne', { lastSeenAt: 2_500, expiresAt: 120_000, selectedCharName: 'NewestChar' }),
+          makeSessionRecord('leg-live-2', 'AcctTwo', { expiresAt: 150_000 }),
+        ],
+      }),
+    )
+
+    const migStorage = new FileRealmStorage({ dataDir: dir1, clock: { nowMs: () => 50_000 } })
+    const migInit = await migStorage.init('boot-mig-1')
+    expect(migInit.migratedLegacySessions).toBe(3)
+    expect(migStorage.stats.getStorageErrorCount()).toBe(1) // malformed entry
+    expect(existsSync(legacyPath1)).toBe(false)
+
+    // Zero residual .bak / .migrated / .corrupt files anywhere under sessions/
+    const sessFiles1 = await listAllRelativeFiles(join(dir1, 'sessions'))
+    expect(sessFiles1).toHaveLength(3)
+    for (const rel of sessFiles1) {
+      expect(rel).toMatch(/^[0-9a-f]{2}\/[0-9a-f]{64}\.json$/)
+    }
+
+    expect(await migStorage.sessions.get('leg-live-1')).toMatchObject({ selectedCharName: 'HeroOne' })
+    expect(await migStorage.sessions.get('leg-dup')).toMatchObject({
+      lastSeenAt: 2_500,
+      expiresAt: 120_000,
+      selectedCharName: 'NewestChar',
+    })
+    expect(await migStorage.sessions.get('leg-live-2')).toMatchObject({ accountName: 'AcctTwo' })
+    expect(await migStorage.sessions.get('leg-expired')).toBeNull()
+
+    // Idempotent subsequent restart reports 0 migrated legacy sessions
+    const migRestart = new FileRealmStorage({ dataDir: dir1, clock: { nowMs: () => 50_000 } })
+    expect((await migRestart.init('boot-mig-2')).migratedLegacySessions).toBe(0)
+    expect((await migRestart.sessions.get('leg-dup'))?.selectedCharName).toBe('NewestChar')
+
+    // 2. Partial-migration crash simulation: newer pre-existing sharded file + legacy sessions.json
+    const dir2 = await makeTempDir()
+    const preSeed = new FileRealmStorage({ dataDir: dir2, clock: { nowMs: () => 50_000 } })
+    await preSeed.init('boot-pre-crash')
+    const newerSharded = makeSessionRecord('crash-tok-a', 'CrashAcct', {
+      expiresAt: 200_000,
+      lastSeenAt: 49_000,
+      selectedCharName: 'NewerShardedChar',
+    })
+    await preSeed.sessions.set(newerSharded)
+    const legacyPath2 = join(dir2, 'sessions', 'sessions.json')
+    await writeFile(
+      legacyPath2,
+      JSON.stringify({
+        schemaVersion: 1,
+        sessions: [
+          makeSessionRecord('crash-tok-a', 'CrashAcct', {
+            expiresAt: 120_000,
+            lastSeenAt: 10_000,
+            selectedCharName: 'StaleLegacyChar',
+          }),
+          makeSessionRecord('crash-tok-b', 'CrashAcct', { expiresAt: 160_000 }),
+          makeSessionRecord('crash-tok-exp', 'CrashAcct', { expiresAt: 1_000 }),
+        ],
+      }),
+    )
+
+    const retryStorage = new FileRealmStorage({ dataDir: dir2, clock: { nowMs: () => 50_000 } })
+    const retryInit = await retryStorage.init('boot-crash-retry')
+    expect(retryInit.migratedLegacySessions).toBe(1) // only crash-tok-b migrated
+    expect(existsSync(legacyPath2)).toBe(false)
+    expect(await retryStorage.sessions.get('crash-tok-a')).toEqual(newerSharded)
+    expect(await retryStorage.sessions.get('crash-tok-b')).not.toBeNull()
+    expect(await retryStorage.sessions.get('crash-tok-exp')).toBeNull()
+
+    const retryAgain = new FileRealmStorage({ dataDir: dir2, clock: { nowMs: () => 50_000 } })
+    expect((await retryAgain.init('boot-crash-retry-2')).migratedLegacySessions).toBe(0)
+    expect(await retryAgain.sessions.get('crash-tok-a')).toEqual(newerSharded)
+    expect(await retryAgain.sessions.get('crash-tok-b')).not.toBeNull()
+
+    // 3. Corrupt legacy sessions.json: increments error count, unlinks cleanly, preserves sharded sessions
+    const dir3 = await makeTempDir()
+    const validFirst = new FileRealmStorage({ dataDir: dir3 })
+    await validFirst.init('boot-corrupt-pre')
+    const survivingSharded = makeSessionRecord('survive-tok', 'SurviveAcct')
+    await validFirst.sessions.set(survivingSharded)
+    const corruptLegacyPath = join(dir3, 'sessions', 'sessions.json')
+    await writeFile(corruptLegacyPath, '{"sessions": [{"token": "truncated-secret')
+
+    const afterCorrupt = new FileRealmStorage({ dataDir: dir3 })
+    const corruptInit = await afterCorrupt.init('boot-corrupt-post')
+    expect(corruptInit.migratedLegacySessions).toBe(0)
+    expect(afterCorrupt.stats.getStorageErrorCount()).toBeGreaterThanOrEqual(1)
+    expect(existsSync(corruptLegacyPath)).toBe(false)
+    const files3 = await listAllRelativeFiles(join(dir3, 'sessions'))
+    expect(files3.some((f) => f.includes('corrupt') || f.includes('sessions.json'))).toBe(false)
+    expect(await afterCorrupt.sessions.get('survive-tok')).toEqual(survivingSharded)
+  })
+
+  it('self-heals corrupt sharded files, never follows or unlinks symlinks, and cleans orphan temp files inside shard subdirs', async () => {
+    const dir = await makeTempDir()
+    const outsideDir = await makeTempDir()
+    const pre = new FileRealmStorage({ dataDir: dir })
+    await pre.init('boot-resil-pre')
+
+    const validRec = makeSessionRecord('resil-good-token', 'GoodAcct', { selectedCharName: 'GoodHero' })
+    await pre.sessions.set(validRec)
+
+    // Corrupt sharded files: truncated JSON, wrong schemaVersion, and token-hash mismatch.
+    const truncHash = hashSessionToken('resil-trunc')
+    const truncPath = join(dir, 'sessions', truncHash.slice(0, 2), `${truncHash}.json`)
+    await mkdir(join(dir, 'sessions', truncHash.slice(0, 2)), { recursive: true })
+    await writeFile(truncPath, '{"schemaVersion":2,"token":')
+
+    const badVerHash = hashSessionToken('resil-badver')
+    const badVerPath = join(dir, 'sessions', badVerHash.slice(0, 2), `${badVerHash}.json`)
+    await mkdir(join(dir, 'sessions', badVerHash.slice(0, 2)), { recursive: true })
+    await writeFile(
+      badVerPath,
+      JSON.stringify({ schemaVersion: 99, ...makeSessionRecord('resil-badver', 'BadVerAcct') }),
+    )
+
+    const mismatchFileHash = hashSessionToken('resil-file-slot')
+    const mismatchPath = join(dir, 'sessions', mismatchFileHash.slice(0, 2), `${mismatchFileHash}.json`)
+    await mkdir(join(dir, 'sessions', mismatchFileHash.slice(0, 2)), { recursive: true })
+    await writeFile(
+      mismatchPath,
+      JSON.stringify({
+        schemaVersion: SESSION_RECORD_SCHEMA_VERSION,
+        ...makeSessionRecord('resil-different-token', 'MismatchAcct'),
+      }),
+    )
+
+    // Symlinks inside a shard subdir (.json and .tmp.*): MUST NEVER be followed or unlinked.
+    const symHash = hashSessionToken('resil-symlink-slot')
+    const symShard = join(dir, 'sessions', symHash.slice(0, 2))
+    await mkdir(symShard, { recursive: true })
+    const outsideJson = join(outsideDir, 'outside-session.json')
+    const outsideTmp = join(outsideDir, 'outside-temp.txt')
+    await writeFile(
+      outsideJson,
+      JSON.stringify({
+        schemaVersion: SESSION_RECORD_SCHEMA_VERSION,
+        ...makeSessionRecord('resil-symlink-slot', 'OutsideAcct'),
+      }),
+    )
+    await writeFile(outsideTmp, 'preserve-outside-tmp')
+    const symJsonPath = join(symShard, `${symHash}.json`)
+    const symTmpPath = join(symShard, `${symHash}.json.tmp.99999.1.deadbeef`)
+    await symlink(outsideJson, symJsonPath)
+    await symlink(outsideTmp, symTmpPath)
+
+    // Regular orphan temp files inside shard subdirs and top-level sessions/.
+    await mkdir(join(dir, 'sessions', 'ab'), { recursive: true })
+    await mkdir(join(dir, 'sessions', 'cd'), { recursive: true })
+    await writeFile(join(dir, 'sessions', 'ab', 'orphan1.json.tmp.99999.1.aabbccdd'), 'partial1')
+    await writeFile(join(dir, 'sessions', 'cd', 'orphan2.json.tmp.99999.2'), 'partial2')
+    await writeFile(join(dir, 'sessions', 'sessions.json.tmp.99999.3'), 'partial3')
+
+    const restarted = new FileRealmStorage({ dataDir: dir })
+    const initRes = await restarted.init('boot-resil-post')
+
+    expect(initRes.cleanedTempFiles).toBe(3)
+    expect(restarted.stats.getStorageErrorCount()).toBeGreaterThanOrEqual(4)
+    // Corrupt regular files unlinked (self-healing)
+    expect(existsSync(truncPath)).toBe(false)
+    expect(existsSync(badVerPath)).toBe(false)
+    expect(existsSync(mismatchPath)).toBe(false)
+    // Symlinks untouched and outside targets intact; symlinked session NOT loaded
+    expect(existsSync(symJsonPath)).toBe(true)
+    expect(existsSync(symTmpPath)).toBe(true)
+    expect(await readFile(outsideTmp, 'utf8')).toBe('preserve-outside-tmp')
+    expect(await restarted.sessions.get('resil-symlink-slot')).toBeNull()
+    // Valid sibling hydrated cleanly
+    expect(await restarted.sessions.get('resil-good-token')).toEqual(validRec)
+  })
+
+  it('preserves persistSessions: false isolation (zero session writes, leaves legacy sessions.json untouched) and migrates when persistSessions: true', async () => {
+    // 1. Direct FileRealmStorage.init(boot, { hydrateSessions: false })
+    const directDir = await makeTempDir()
+    await mkdir(join(directDir, 'sessions'), { recursive: true })
+    const directLegacyPath = join(directDir, 'sessions', 'sessions.json')
+    const directLegacyBody = JSON.stringify({
+      schemaVersion: 1,
+      sessions: [makeSessionRecord('lazy-mig-tok', 'LazyAcct', { expiresAt: 9_999_999_999_999 })],
+    })
+    await writeFile(directLegacyPath, directLegacyBody)
+
+    const directStorage = new FileRealmStorage({ dataDir: directDir })
+    const noHydInit = await directStorage.init('boot-no-hyd', { hydrateSessions: false })
+    expect(noHydInit.migratedLegacySessions).toBe(0)
+    expect(existsSync(directLegacyPath)).toBe(true)
+    expect(await readFile(directLegacyPath, 'utf8')).toBe(directLegacyBody)
+    // Subsequent direct call still lazily hydrates cleanly.
+    expect((await directStorage.sessions.get('lazy-mig-tok'))?.accountName).toBe('LazyAcct')
+    expect(existsSync(directLegacyPath)).toBe(false)
+
+    // 2. Full startRealmServer({ persistSessions: false }): zero session files written & legacy untouched
+    const nonPersistDir = await makeTempDir()
+    await mkdir(join(nonPersistDir, 'sessions'), { recursive: true })
+    const nonPersistLegacy = join(nonPersistDir, 'sessions', 'sessions.json')
+    const nonPersistBody = JSON.stringify({
+      schemaVersion: 1,
+      sessions: [makeSessionRecord('untouched-legacy-tok', 'LegacyAcct', { expiresAt: 9_999_999_999_999 })],
+    })
+    await writeFile(nonPersistLegacy, nonPersistBody)
+
+    const serverNoPersist = await startRealmServer({
+      host: '127.0.0.1',
+      port: 0,
+      tls: false,
+      dataDir: nonPersistDir,
+      drlgBundleDir: null,
+      allowSyntheticWorldForTests: true,
+      workerMode: 'inline',
+      persistSessions: false,
+      scryptParams: FAST_SCRYPT_PARAMS,
+      logLevel: 'error',
+    })
+    try {
+      const memSess = await serverNoPersist.services.sessions.createSession('InMemOnlyAcct')
+      expect((await serverNoPersist.services.sessions.verifySession(memSess.token))?.accountName).toBe(
+        'InMemOnlyAcct',
+      )
+      const sessFiles = await listAllRelativeFiles(join(nonPersistDir, 'sessions'))
+      expect(sessFiles).toEqual(['sessions.json'])
+      expect(await readFile(nonPersistLegacy, 'utf8')).toBe(nonPersistBody)
+    } finally {
+      await serverNoPersist.close()
+    }
+
+    // 3. Full startRealmServer({ persistSessions: true }): migrates legacy sessions.json & logs count
+    const persistDir = await makeTempDir()
+    await mkdir(join(persistDir, 'sessions'), { recursive: true })
+    const persistLegacy = join(persistDir, 'sessions', 'sessions.json')
+    await writeFile(
+      persistLegacy,
+      JSON.stringify({
+        schemaVersion: 1,
+        sessions: [makeSessionRecord('boot-mig-tok', 'PersistAcct', { expiresAt: Date.now() + 600_000 })],
+      }),
+    )
+    const logEntries: RealmLogEntry[] = []
+    const serverPersist = await startRealmServer({
+      host: '127.0.0.1',
+      port: 0,
+      tls: false,
+      dataDir: persistDir,
+      drlgBundleDir: null,
+      allowSyntheticWorldForTests: true,
+      workerMode: 'inline',
+      persistSessions: true,
+      scryptParams: FAST_SCRYPT_PARAMS,
+      logLevel: 'info',
+      logSink: (entry) => {
+        logEntries.push(entry)
+      },
+    })
+    try {
+      expect(existsSync(persistLegacy)).toBe(false)
+      expect((await serverPersist.services.sessions.verifySession('boot-mig-tok'))?.accountName).toBe(
+        'PersistAcct',
+      )
+      expect(
+        logEntries.some(
+          (e) => e.component === 'storage' && e.migratedLegacySessions === 1,
+        ),
+      ).toBe(true)
+    } finally {
+      await serverPersist.close()
+    }
+  }, 30_000)
+
+  it('rejects symlinked shard directories <xx> on set(), delete(), legacy migration, and hydration without escaping dataDir or losing sessions', async () => {
+    // 1. set() MUST NOT follow a symlinked shard directory <sessionsDir>/<xx> -> outsideDir.
+    const dir1 = await makeTempDir()
+    const outside1 = await makeTempDir()
+    const store1 = new FileRealmStorage({ dataDir: dir1 })
+    await store1.init('boot-sym-shard-set')
+
+    const tok1 = 'symlink-shard-set-token'
+    const hash1 = hashSessionToken(tok1)
+    const shard1 = hash1.slice(0, 2)
+    const shardLink1 = join(dir1, 'sessions', shard1)
+    await symlink(outside1, shardLink1)
+
+    await expect(store1.sessions.set(makeSessionRecord(tok1, 'SymShardAcct'))).rejects.toMatchObject({
+      code: 'STORAGE_ERROR',
+    })
+    expect(existsSync(join(outside1, `${hash1}.json`))).toBe(false)
+    expect(await store1.sessions.get(tok1)).toBeNull()
+    expect(store1.stats.getStorageErrorCount()).toBeGreaterThanOrEqual(1)
+    expect((await lstat(shardLink1)).isSymbolicLink()).toBe(true)
+
+    // 2. Hydration MUST skip a symlinked shard directory without following or unlinking it and record an error.
+    const cold1 = new FileRealmStorage({ dataDir: dir1 })
+    await cold1.init('boot-sym-shard-hydrate')
+    expect(cold1.stats.getStorageErrorCount()).toBeGreaterThanOrEqual(1)
+    expect((await lstat(shardLink1)).isSymbolicLink()).toBe(true)
+
+    // 3. Legacy sessions.json migration MUST NOT follow a symlinked shard dir or unlink sessions.json on failure.
+    const dir2 = await makeTempDir()
+    const outside2 = await makeTempDir()
+    await mkdir(join(dir2, 'sessions'), { recursive: true })
+    const tok2 = 'symlink-shard-legacy-token'
+    const hash2 = hashSessionToken(tok2)
+    const shard2 = hash2.slice(0, 2)
+    await symlink(outside2, join(dir2, 'sessions', shard2))
+    const legacyPath2 = join(dir2, 'sessions', 'sessions.json')
+    const legacyPayload2 = JSON.stringify({
+      schemaVersion: 1,
+      sessions: [makeSessionRecord(tok2, 'SymMigAcct', { expiresAt: 9_999_999_999_999 })],
+    })
+    await writeFile(legacyPath2, legacyPayload2)
+
+    const store2 = new FileRealmStorage({ dataDir: dir2 })
+    await expect(store2.init('boot-sym-shard-mig')).rejects.toMatchObject({
+      code: 'STORAGE_ERROR',
+    })
+    expect(existsSync(join(outside2, `${hash2}.json`))).toBe(false)
+    expect(existsSync(legacyPath2)).toBe(true)
+    expect(await readFile(legacyPath2, 'utf8')).toBe(legacyPayload2)
+    expect(store2.stats.getStorageErrorCount()).toBeGreaterThanOrEqual(1)
+
+    // 4. delete() MUST NOT follow a shard directory swapped to a symlink to delete an outside file.
+    const dir3 = await makeTempDir()
+    const outside3 = await makeTempDir()
+    const store3 = new FileRealmStorage({ dataDir: dir3 })
+    await store3.init('boot-sym-shard-del')
+
+    const tok3 = 'symlink-shard-del-token'
+    const hash3 = hashSessionToken(tok3)
+    const shard3 = hash3.slice(0, 2)
+    await store3.sessions.set(makeSessionRecord(tok3, 'SymDelAcct'))
+    const shardDir3 = join(dir3, 'sessions', shard3)
+    const outsideTarget3 = join(outside3, `${hash3}.json`)
+    await writeFile(outsideTarget3, 'preserve-outside-file')
+    await rm(shardDir3, { recursive: true, force: true })
+    await symlink(outside3, shardDir3)
+
+    await expect(store3.sessions.delete(tok3)).rejects.toMatchObject({
+      code: 'STORAGE_ERROR',
+    })
+    expect(existsSync(outsideTarget3)).toBe(true)
+    expect(await readFile(outsideTarget3, 'utf8')).toBe('preserve-outside-file')
+    expect(store3.stats.getStorageErrorCount()).toBeGreaterThanOrEqual(1)
   })
 })

@@ -17,6 +17,13 @@
  *   `.d2s` integrity, restores the latest valid backup if corrupt, and unlinks the stale lock.
  * - Per-key re-entrant async mutex queue (`AsyncLocalStorage` with active-frame guard so detached
  *   tasks cannot bypass mutual exclusion after release) and deadlock-free ordered locking.
+ * - Per-token 256-way prefix-sharded atomic session storage (`sessions/<xx>/<sha256(token)>.json`,
+ *   mode `0o600`, `schemaVersion: 2`) with coherent in-memory index, per-token mutex
+ *   (`session:<hash>`), zero global write lock, crash-safe idempotent legacy `sessions.json`
+ *   migration, and bounded-concurrency partial-failure-isolated batch deletion/pruning.
+ * - Hardened per-account social storage (`social/<safeKey>.json`) and global MOTD storage
+ *   (`meta/motd.json`) with `O_NOFOLLOW` bounded (`<= 64 KiB`) reads, parent/target symlink
+ *   rejection, strict schema validation, per-account/global mutexes, and atomic `0o600` writes.
  * - Pre-overwrite `.d2s` guard: rejects bad magic/version/checksum/parse BEFORE touching live
  *   saves or backups; rotates bounded backup ring with post-write pruning, post-restart sequence
  *   monotonicity, and corrupt-live preservation during rollback; removes backups on char delete.
@@ -26,7 +33,8 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
+import { constants as fsConstants } from 'node:fs'
 import { link, lstat, mkdir, open, readdir, readFile, rename, rm, unlink } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import {
@@ -39,6 +47,7 @@ import {
   canonicalRealmKey,
   charSummaryToJson,
   compareLadderStoredEntries,
+  constantTimeStringEquals,
   decodeSafeStorageKey,
   encodeSafeStorageKey,
   queryLadderEntries,
@@ -50,30 +59,49 @@ import {
   type CharacterStore,
   type CreateCharacterStoreOptions,
   type LadderStore,
+  type MotdStore,
   type RealmAccountRecord,
   type RealmBackupInfo,
   type RealmCharLockState,
   type RealmCharacterMeta,
   type RealmCharacterRecord,
   type RealmCharacterSummaryJson,
+  type RealmClock,
   type RealmLadderMode,
   type RealmLadderQuery,
   type RealmLadderQueryResult,
   type RealmLadderStoredEntry,
+  type RealmMotdRecord,
   type RealmSaveReason,
   type RealmSessionRecord,
+  type RealmSocialRecord,
   type RealmStorage,
   type RealmStorageStats,
   type SaveCharacterD2sResult,
   type SessionStore,
+  type SocialStore,
   type StaleLockRecoveryEntry,
   type TransitionCharLockInput,
 } from '../../src/server-host/index.ts'
 
 export const DEFAULT_MAX_BACKUPS_PER_CHAR = 20
+export const SESSION_RECORD_SCHEMA_VERSION = 2
+export const MAX_SOCIAL_FILE_BYTES = 64 * 1024
+export const MAX_MOTD_FILE_BYTES = 64 * 1024
 const BACKUP_FILE_RE = /^(\d+)-(\d+)-([A-Za-z0-9_-]+)\.d2s$/
 const TEMP_FILE_RE = /\.tmp\.\d+\.\d+(?:\.[0-9a-f]+)?$/
+const SESSION_SHARD_DIR_RE = /^[0-9a-f]{2}$/
+const SESSION_FILE_RE = /^[0-9a-f]{64}\.json$/
+const SESSION_BATCH_DELETE_CONCURRENCY = 16
 const STORAGE_SCHEMA_VERSION = 1
+const NOFOLLOW_FLAG = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0
+const NONBLOCK_FLAG = typeof fsConstants.O_NONBLOCK === 'number' ? fsConstants.O_NONBLOCK : 0
+const HARDENED_READ_FLAGS = fsConstants.O_RDONLY | NOFOLLOW_FLAG | NONBLOCK_FLAG
+
+/** Returns the canonical 64-char lowercase SHA-256 hex digest of a session bearer token. */
+export function hashSessionToken(token: string): string {
+  return createHash('sha256').update(token, 'utf8').digest('hex')
+}
 
 // Process-wide monotonic counter & active temp-file registry so concurrent instances never collide
 // and orphan temp cleanup never unlinks an in-flight write.
@@ -212,9 +240,11 @@ interface StorageIoContext {
   readonly locksDir: string
   readonly ladderDir: string
   readonly sessionsDir: string
+  readonly socialDir: string
   readonly auditDir: string
   readonly mutex: KeyedAsyncMutex
   readonly tables: ItemDataTables
+  readonly clock: RealmClock
   readonly maxBackupsPerChar: number
   readonly onRecoveryWarning?: ((entry: StaleLockRecoveryEntry) => void) | undefined
   readonly recordError: () => void
@@ -284,6 +314,148 @@ async function assertNotSymlinkIfExists(filePath: string, recordLabel: string): 
     if (getErrCode(err) === 'ENOENT') return false
     throw err
   }
+}
+
+async function assertNotSymlinkDirIfExists(
+  dirPath: string,
+  recordLabel: string,
+): Promise<boolean> {
+  try {
+    const st = await lstat(dirPath)
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      throw new RealmDomainError(
+        'STORAGE_ERROR',
+        `Unexpected non-directory or symlink for ${recordLabel}`,
+        500,
+      )
+    }
+    return true
+  } catch (err) {
+    const code = getErrCode(err)
+    if (code === 'ENOENT') return false
+    if (err instanceof RealmDomainError) throw err
+    if (code === 'ELOOP' || code === 'EMLINK' || code === 'ENOTDIR') {
+      throw new RealmDomainError(
+        'STORAGE_ERROR',
+        `Unexpected non-directory or symlink for ${recordLabel}`,
+        500,
+      )
+    }
+    throw err
+  }
+}
+
+function isSymlinkOrNonRegularFsCode(code: string | undefined): boolean {
+  return code === 'ELOOP' || code === 'EMLINK' || code === 'EISDIR' || code === 'ENOTDIR'
+}
+
+async function assertSafeWriteTarget(
+  io: StorageIoContext,
+  dirPath: string,
+  dirLabel: string,
+  filePath: string,
+  fileLabel: string,
+): Promise<void> {
+  try {
+    await assertNotSymlinkDirIfExists(dirPath, dirLabel)
+    await assertNotSymlinkIfExists(filePath, fileLabel)
+  } catch (err) {
+    io.recordError()
+    if (err instanceof RealmDomainError) throw err
+    if (isSymlinkOrNonRegularFsCode(getErrCode(err))) {
+      throw new RealmDomainError(
+        'STORAGE_ERROR',
+        `Unexpected non-regular file or symlink for ${fileLabel}`,
+        500,
+      )
+    }
+    throw new RealmDomainError('STORAGE_ERROR', `Unable to verify write target for ${fileLabel}`, 500)
+  }
+}
+
+async function readHardenedJsonRecord<T>(
+  io: StorageIoContext,
+  dirPath: string,
+  dirLabel: string,
+  filePath: string,
+  fileLabel: string,
+  maxBytes: number,
+  validate: (obj: Record<string, unknown>) => T,
+): Promise<T | null> {
+  try {
+    await assertNotSymlinkDirIfExists(dirPath, dirLabel)
+  } catch (err) {
+    io.recordError()
+    if (err instanceof RealmDomainError) throw err
+    throw new RealmDomainError('STORAGE_ERROR', `Unable to inspect ${dirLabel}`, 500)
+  }
+
+  let fh: Awaited<ReturnType<typeof open>>
+  try {
+    fh = await open(filePath, HARDENED_READ_FLAGS)
+  } catch (err) {
+    const code = getErrCode(err)
+    if (code === 'ENOENT') return null
+    io.recordError()
+    if (isSymlinkOrNonRegularFsCode(code)) {
+      throw new RealmDomainError(
+        'STORAGE_ERROR',
+        `Unexpected non-regular file or symlink for ${fileLabel}`,
+        500,
+      )
+    }
+    throw new RealmDomainError('STORAGE_ERROR', `Unable to read ${fileLabel}`, 500)
+  }
+
+  try {
+    const st = await fh.stat()
+    if (!st.isFile()) {
+      throw new RealmDomainError(
+        'STORAGE_ERROR',
+        `Unexpected non-regular file for ${fileLabel}`,
+        500,
+      )
+    }
+    if (st.size > maxBytes) {
+      throw new RealmDomainError(
+        'STORAGE_ERROR',
+        `Oversized ${fileLabel} (exceeds ${maxBytes} bytes)`,
+        500,
+      )
+    }
+    const raw = await fh.readFile({ encoding: 'utf8' })
+    if (Buffer.byteLength(raw, 'utf8') > maxBytes) {
+      throw new RealmDomainError(
+        'STORAGE_ERROR',
+        `Oversized ${fileLabel} (exceeds ${maxBytes} bytes)`,
+        500,
+      )
+    }
+    const obj = parseJsonObject<Record<string, unknown>>(raw, fileLabel)
+    return validate(obj)
+  } catch (err) {
+    io.recordError()
+    if (err instanceof RealmDomainError) throw err
+    if (isSymlinkOrNonRegularFsCode(getErrCode(err))) {
+      throw new RealmDomainError(
+        'STORAGE_ERROR',
+        `Unexpected non-regular file or symlink for ${fileLabel}`,
+        500,
+      )
+    }
+    throw new RealmDomainError('STORAGE_ERROR', `Unable to read ${fileLabel}`, 500)
+  } finally {
+    await fh.close().catch(() => {})
+  }
+}
+
+function isNonEmptyStringArray(value: unknown): value is readonly string[] {
+  if (!Array.isArray(value)) return false
+  for (let i = 0; i < value.length; i++) {
+    const item = value[i]
+    if (typeof item !== 'string' || item.trim().length === 0) return false
+  }
+  return true
 }
 
 function validateSafeKeyFromStem(stem: string): {
@@ -1554,92 +1726,553 @@ export class FileLadderStore implements LadderStore {
 
 // ─── FileSessionStore ────────────────────────────────────────────────────────
 
-interface SessionSnapshotFile {
-  readonly schemaVersion: number
-  readonly sessions: readonly RealmSessionRecord[]
+interface ShardedSessionRecordFile {
+  readonly schemaVersion: typeof SESSION_RECORD_SCHEMA_VERSION
+  readonly token: string
+  readonly accountName: string
+  readonly createdAt: number
+  readonly expiresAt: number
+  readonly lastSeenAt: number
+  readonly selectedCharName?: string | undefined
+}
+
+function normalizeSessionRecord(raw: unknown): RealmSessionRecord | null {
+  if (!isPlainObject(raw)) return null
+  const token = raw.token
+  const accountName = raw.accountName
+  const createdAt = raw.createdAt
+  const expiresAt = raw.expiresAt
+  const lastSeenAt = raw.lastSeenAt
+  const selectedCharName = raw.selectedCharName
+  if (typeof token !== 'string' || token.length === 0) return null
+  if (typeof accountName !== 'string' || accountName.trim().length === 0) return null
+  if (typeof createdAt !== 'number' || !Number.isFinite(createdAt)) return null
+  if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt)) return null
+  if (typeof lastSeenAt !== 'number' || !Number.isFinite(lastSeenAt)) return null
+  if (
+    selectedCharName !== undefined &&
+    (typeof selectedCharName !== 'string' || selectedCharName.length === 0)
+  ) {
+    return null
+  }
+  return {
+    token,
+    accountName,
+    createdAt,
+    expiresAt,
+    lastSeenAt,
+    ...(selectedCharName !== undefined ? { selectedCharName } : {}),
+  }
+}
+
+function isSessionExpiredAt(expiresAt: number, nowMs: number): boolean {
+  if (!Number.isFinite(expiresAt)) return true
+  return !Number.isNaN(nowMs) && nowMs >= expiresAt
+}
+
+async function runBoundedPool<T>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return
+  let nextIdx = 0
+  const workerCount = Math.min(Math.max(1, concurrency), items.length)
+  const workers: Promise<void>[] = []
+  for (let w = 0; w < workerCount; w++) {
+    workers.push(
+      (async () => {
+        while (true) {
+          const idx = nextIdx++
+          if (idx >= items.length) return
+          await worker(items[idx]!)
+        }
+      })(),
+    )
+  }
+  await Promise.all(workers)
 }
 
 export class FileSessionStore implements SessionStore {
   private readonly io: StorageIoContext
-  private readonly filePath: string
+  private readonly legacyFilePath: string
+  private readonly byHash = new Map<string, RealmSessionRecord>()
+  private readonly hashesByAccount = new Map<string, Set<string>>()
+  private hydrated = false
+  private hydratePromise: Promise<number> | null = null
 
   constructor(io: StorageIoContext) {
     this.io = io
-    this.filePath = resolveInsideDir(io.sessionsDir, 'sessions.json')
+    this.legacyFilePath = resolveInsideDir(io.sessionsDir, 'sessions.json')
   }
 
-  private async readMap(): Promise<Map<string, RealmSessionRecord>> {
+  private sessionPathByHash(hash: string): {
+    readonly shardDir: string
+    readonly filePath: string
+  } {
+    const shard = hash.slice(0, 2)
+    const shardDir = resolveInsideDir(this.io.sessionsDir, shard)
+    const filePath = resolveInsideDir(shardDir, `${hash}.json`)
+    return { shardDir, filePath }
+  }
+
+  private async assertNotSymlinkDirIfExists(dirPath: string, label: string): Promise<void> {
+    let st: Awaited<ReturnType<typeof lstat>>
     try {
-      const exists = await assertNotSymlinkIfExists(this.filePath, 'sessions snapshot')
-      if (!exists) return new Map()
-      const raw = await readFile(this.filePath, 'utf8')
-      const parsed = parseJsonObject<SessionSnapshotFile>(raw, 'sessions snapshot')
-      const map = new Map<string, RealmSessionRecord>()
-      if (Array.isArray(parsed.sessions)) {
-        for (const rec of parsed.sessions) {
-          map.set(rec.token, rec)
-        }
-      }
-      return map
+      st = await lstat(dirPath)
     } catch (err) {
-      if (getErrCode(err) === 'ENOENT') return new Map()
+      if (getErrCode(err) === 'ENOENT') return
       this.io.recordError()
       throw err
     }
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      this.io.recordError()
+      throw new RealmDomainError(
+        'STORAGE_ERROR',
+        `Unexpected non-directory or symlink for ${label}`,
+        500,
+      )
+    }
   }
 
-  private async writeMap(map: ReadonlyMap<string, RealmSessionRecord>): Promise<void> {
-    const payload: SessionSnapshotFile = {
-      schemaVersion: STORAGE_SCHEMA_VERSION,
-      sessions: Array.from(map.values()),
+  private indexAdd(
+    byHash: Map<string, RealmSessionRecord>,
+    hashesByAccount: Map<string, Set<string>>,
+    hash: string,
+    record: RealmSessionRecord,
+  ): void {
+    const prev = byHash.get(hash)
+    const nextAcctKey = canonicalRealmKey(record.accountName)
+    if (prev !== undefined) {
+      const prevAcctKey = canonicalRealmKey(prev.accountName)
+      if (prevAcctKey !== nextAcctKey) {
+        const prevSet = hashesByAccount.get(prevAcctKey)
+        if (prevSet !== undefined) {
+          prevSet.delete(hash)
+          if (prevSet.size === 0) {
+            hashesByAccount.delete(prevAcctKey)
+          }
+        }
+      }
     }
-    await this.io.atomicWriteFile(this.filePath, `${JSON.stringify(payload, null, 2)}\n`)
+    byHash.set(hash, record)
+    let set = hashesByAccount.get(nextAcctKey)
+    if (set === undefined) {
+      set = new Set<string>()
+      hashesByAccount.set(nextAcctKey, set)
+    }
+    set.add(hash)
+  }
+
+  private indexRemove(hash: string): void {
+    const prev = this.byHash.get(hash)
+    if (prev === undefined) return
+    this.byHash.delete(hash)
+    const acctKey = canonicalRealmKey(prev.accountName)
+    const set = this.hashesByAccount.get(acctKey)
+    if (set !== undefined) {
+      set.delete(hash)
+      if (set.size === 0) {
+        this.hashesByAccount.delete(acctKey)
+      }
+    }
+  }
+
+  private commitHydratedIndex(
+    nextByHash: ReadonlyMap<string, RealmSessionRecord>,
+    nextHashesByAccount: ReadonlyMap<string, Set<string>>,
+  ): void {
+    this.byHash.clear()
+    for (const [hash, rec] of nextByHash.entries()) {
+      this.byHash.set(hash, rec)
+    }
+    this.hashesByAccount.clear()
+    for (const [acctKey, hashes] of nextHashesByAccount.entries()) {
+      this.hashesByAccount.set(acctKey, hashes)
+    }
+    this.hydrated = true
+  }
+
+  /**
+   * Eagerly hydrates sharded session files (`sessions/<xx>/<sha256>.json`) and performs
+   * crash-safe, idempotent migration from any legacy `sessions/sessions.json`.
+   * Returns the count of live legacy sessions migrated on this call.
+   */
+  init(): Promise<number> {
+    return this.ensureHydrated()
+  }
+
+  private ensureHydrated(): Promise<number> {
+    if (this.hydrated) return Promise.resolve(0)
+    if (this.hydratePromise !== null) return this.hydratePromise
+    const promise = this.io.mutex
+      .runExclusive('sessions:init', async () => {
+        if (this.hydrated) return 0
+        return this.hydrateFromDisk()
+      })
+      .finally(() => {
+        if (this.hydratePromise === promise) {
+          this.hydratePromise = null
+        }
+      })
+    this.hydratePromise = promise
+    return promise
+  }
+
+  private async hydrateFromDisk(): Promise<number> {
+    const nextByHash = new Map<string, RealmSessionRecord>()
+    const nextHashesByAccount = new Map<string, Set<string>>()
+
+    // Step 1: Load all valid 256-way prefix-sharded session files (`<sessionsDir>/<xx>/<hash>.json`).
+    await this.assertNotSymlinkDirIfExists(this.io.sessionsDir, 'sessions directory')
+    let topEntries: string[]
+    try {
+      topEntries = await readdir(this.io.sessionsDir)
+    } catch (err) {
+      if (getErrCode(err) === 'ENOENT') {
+        this.commitHydratedIndex(nextByHash, nextHashesByAccount)
+        return 0
+      }
+      this.io.recordError()
+      throw err
+    }
+
+    const dirtyShards = new Set<string>()
+    try {
+      for (const shardName of topEntries.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+        if (!SESSION_SHARD_DIR_RE.test(shardName)) continue
+        const shardDir = resolveInsideDir(this.io.sessionsDir, shardName)
+        let shardStat: Awaited<ReturnType<typeof lstat>>
+        try {
+          shardStat = await lstat(shardDir)
+        } catch (err) {
+          if (getErrCode(err) !== 'ENOENT') {
+            this.io.recordError()
+          }
+          continue
+        }
+        if (shardStat.isSymbolicLink() || !shardStat.isDirectory()) {
+          this.io.recordError()
+          continue
+        }
+
+        let shardFiles: string[]
+        try {
+          shardFiles = await readdir(shardDir)
+        } catch (err) {
+          if (getErrCode(err) !== 'ENOENT') {
+            this.io.recordError()
+          }
+          continue
+        }
+
+        for (const fileName of shardFiles) {
+          if (TEMP_FILE_RE.test(fileName)) continue
+          if (!SESSION_FILE_RE.test(fileName)) continue
+          const filePath = resolveInsideDir(shardDir, fileName)
+
+          let fileStat: Awaited<ReturnType<typeof lstat>>
+          try {
+            fileStat = await lstat(filePath)
+          } catch (err) {
+            if (getErrCode(err) !== 'ENOENT') {
+              this.io.recordError()
+            }
+            continue
+          }
+          if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
+            this.io.recordError()
+            continue
+          }
+
+          let rawText: string
+          try {
+            rawText = await readFile(filePath, 'utf8')
+          } catch (err) {
+            if (getErrCode(err) !== 'ENOENT') {
+              this.io.recordError()
+            }
+            continue
+          }
+
+          const expectedHash = fileName.slice(0, -'.json'.length)
+          let validRecord: RealmSessionRecord | null = null
+          try {
+            const parsed: unknown = JSON.parse(rawText)
+            if (isPlainObject(parsed) && parsed.schemaVersion === SESSION_RECORD_SCHEMA_VERSION) {
+              const normalized = normalizeSessionRecord(parsed)
+              if (
+                normalized !== null &&
+                expectedHash.slice(0, 2) === shardName &&
+                hashSessionToken(normalized.token) === expectedHash
+              ) {
+                validRecord = normalized
+              }
+            }
+          } catch {
+            validRecord = null
+          }
+
+          if (validRecord === null) {
+            this.io.recordError()
+            try {
+              await unlink(filePath)
+              dirtyShards.add(shardDir)
+            } catch {
+              // Best-effort cleanup of corrupt regular session file.
+            }
+            continue
+          }
+
+          this.indexAdd(nextByHash, nextHashesByAccount, expectedHash, validRecord)
+        }
+      }
+    } finally {
+      for (const shardDir of dirtyShards) {
+        await bestEffortFsyncDir(shardDir)
+      }
+    }
+
+    // Step 2: Crash-safe, idempotent migration from legacy `<sessionsDir>/sessions.json`.
+    const preExistingSharded = new Set<string>(nextByHash.keys())
+    let legacyStat: Awaited<ReturnType<typeof lstat>>
+    try {
+      legacyStat = await lstat(this.legacyFilePath)
+    } catch (err) {
+      if (getErrCode(err) === 'ENOENT') {
+        this.commitHydratedIndex(nextByHash, nextHashesByAccount)
+        return 0
+      }
+      this.io.recordError()
+      throw err
+    }
+
+    if (legacyStat.isSymbolicLink() || !legacyStat.isFile()) {
+      this.io.recordError()
+      this.commitHydratedIndex(nextByHash, nextHashesByAccount)
+      return 0
+    }
+
+    let rawLegacy: string
+    try {
+      rawLegacy = await readFile(this.legacyFilePath, 'utf8')
+    } catch (err) {
+      if (getErrCode(err) === 'ENOENT') {
+        this.commitHydratedIndex(nextByHash, nextHashesByAccount)
+        return 0
+      }
+      this.io.recordError()
+      throw err
+    }
+
+    let parsedLegacy: unknown
+    let legacyParseFailed = false
+    try {
+      parsedLegacy = JSON.parse(rawLegacy)
+    } catch {
+      legacyParseFailed = true
+    }
+
+    if (
+      legacyParseFailed ||
+      !isPlainObject(parsedLegacy) ||
+      !Array.isArray(parsedLegacy.sessions)
+    ) {
+      this.io.recordError()
+      let unlinkedCorrupt = false
+      try {
+        await unlink(this.legacyFilePath)
+        unlinkedCorrupt = true
+      } catch (err) {
+        if (getErrCode(err) !== 'ENOENT') {
+          this.io.recordError()
+        }
+      }
+      if (unlinkedCorrupt) {
+        await bestEffortFsyncDir(this.io.sessionsDir)
+      }
+      this.commitHydratedIndex(nextByHash, nextHashesByAccount)
+      return 0
+    }
+
+    // Preserve legacy last-wins duplicate semantics before filtering expired entries.
+    const migrationNowMs = this.io.clock.nowMs()
+    const legacyByHash = new Map<string, RealmSessionRecord>()
+    for (const rawEntry of parsedLegacy.sessions) {
+      const normalized = normalizeSessionRecord(rawEntry)
+      if (normalized === null) {
+        this.io.recordError()
+        continue
+      }
+      legacyByHash.set(hashSessionToken(normalized.token), normalized)
+    }
+
+    let migrated = 0
+    for (const [hash, rec] of legacyByHash.entries()) {
+      if (preExistingSharded.has(hash)) {
+        continue
+      }
+      if (isSessionExpiredAt(rec.expiresAt, migrationNowMs)) {
+        continue
+      }
+      const { shardDir, filePath } = this.sessionPathByHash(hash)
+      await this.assertNotSymlinkDirIfExists(this.io.sessionsDir, 'sessions directory')
+      await this.assertNotSymlinkDirIfExists(shardDir, 'session shard directory')
+      const payload: ShardedSessionRecordFile = {
+        schemaVersion: SESSION_RECORD_SCHEMA_VERSION,
+        ...rec,
+      }
+      await this.io.atomicWriteFile(filePath, `${JSON.stringify(payload, null, 2)}\n`)
+      this.indexAdd(nextByHash, nextHashesByAccount, hash, rec)
+      migrated++
+    }
+
+    // Retire legacy sessions.json strictly AFTER all live legacy sessions are durably persisted.
+    let unlinkedLegacy = false
+    try {
+      await unlink(this.legacyFilePath)
+      unlinkedLegacy = true
+    } catch (err) {
+      if (getErrCode(err) !== 'ENOENT') {
+        this.io.recordError()
+        throw err
+      }
+    }
+    if (unlinkedLegacy) {
+      await bestEffortFsyncDir(this.io.sessionsDir)
+    }
+
+    this.commitHydratedIndex(nextByHash, nextHashesByAccount)
+    return migrated
   }
 
   async get(token: string): Promise<RealmSessionRecord | null> {
-    const map = await this.readMap()
-    return map.get(token) ?? null
+    if (typeof token !== 'string' || token.length === 0) return null
+    await this.ensureHydrated()
+    const hash = hashSessionToken(token)
+    const rec = this.byHash.get(hash)
+    if (rec === undefined || !constantTimeStringEquals(rec.token, token)) {
+      return null
+    }
+    return rec
   }
 
   async set(record: RealmSessionRecord): Promise<void> {
-    await this.io.mutex.runExclusive('sessions:global', async () => {
-      const map = await this.readMap()
-      map.set(record.token, record)
-      await this.writeMap(map)
+    const normalized = normalizeSessionRecord(record)
+    if (normalized === null) {
+      throw new RealmDomainError('BAD_REQUEST', 'Invalid session record', 400)
+    }
+    await this.ensureHydrated()
+    const hash = hashSessionToken(normalized.token)
+    const { shardDir, filePath } = this.sessionPathByHash(hash)
+    await this.io.mutex.runExclusive(`session:${hash}`, async () => {
+      await this.assertNotSymlinkDirIfExists(this.io.sessionsDir, 'sessions directory')
+      await this.assertNotSymlinkDirIfExists(shardDir, 'session shard directory')
+      const payload: ShardedSessionRecordFile = {
+        schemaVersion: SESSION_RECORD_SCHEMA_VERSION,
+        ...normalized,
+      }
+      await this.io.atomicWriteFile(filePath, `${JSON.stringify(payload, null, 2)}\n`)
+      this.indexAdd(this.byHash, this.hashesByAccount, hash, normalized)
     })
   }
 
   async delete(token: string): Promise<boolean> {
-    return this.io.mutex.runExclusive('sessions:global', async () => {
-      const map = await this.readMap()
-      const deleted = map.delete(token)
-      if (deleted) await this.writeMap(map)
-      return deleted
+    if (typeof token !== 'string' || token.length === 0) return false
+    await this.ensureHydrated()
+    const hash = hashSessionToken(token)
+    const { shardDir, filePath } = this.sessionPathByHash(hash)
+    return this.io.mutex.runExclusive(`session:${hash}`, async () => {
+      const existing = this.byHash.get(hash)
+      if (existing === undefined || !constantTimeStringEquals(existing.token, token)) {
+        return false
+      }
+      await this.assertNotSymlinkDirIfExists(this.io.sessionsDir, 'sessions directory')
+      await this.assertNotSymlinkDirIfExists(shardDir, 'session shard directory')
+      let unlinked = false
+      try {
+        await unlink(filePath)
+        unlinked = true
+      } catch (err) {
+        if (getErrCode(err) !== 'ENOENT') {
+          this.io.recordError()
+          throw err
+        }
+      }
+      if (unlinked) {
+        await bestEffortFsyncDir(shardDir)
+      }
+      this.indexRemove(hash)
+      return true
     })
   }
 
   async deleteAllForAccount(accountName: string): Promise<number> {
-    const key = canonicalRealmKey(accountName)
-    return this.io.mutex.runExclusive('sessions:global', async () => {
-      const map = await this.readMap()
-      let count = 0
-      for (const [token, rec] of map.entries()) {
-        if (canonicalRealmKey(rec.accountName) === key) {
-          map.delete(token)
-          count++
-        }
+    await this.ensureHydrated()
+    const acctKey = canonicalRealmKey(accountName)
+    const candidateHashes = Array.from(this.hashesByAccount.get(acctKey) ?? [])
+    if (candidateHashes.length === 0) return 0
+
+    const touchedShards = new Set<string>()
+    let removed = 0
+    let firstError: unknown = undefined
+
+    try {
+      await runBoundedPool(candidateHashes, SESSION_BATCH_DELETE_CONCURRENCY, async (hash) => {
+        const { shardDir, filePath } = this.sessionPathByHash(hash)
+        await this.io.mutex.runExclusive(`session:${hash}`, async () => {
+          const cur = this.byHash.get(hash)
+          if (cur === undefined || canonicalRealmKey(cur.accountName) !== acctKey) {
+            return
+          }
+          try {
+            await this.assertNotSymlinkDirIfExists(this.io.sessionsDir, 'sessions directory')
+            await this.assertNotSymlinkDirIfExists(shardDir, 'session shard directory')
+          } catch (err) {
+            if (firstError === undefined) {
+              firstError = err
+            }
+            return
+          }
+          try {
+            await unlink(filePath)
+            touchedShards.add(shardDir)
+            this.indexRemove(hash)
+            removed++
+          } catch (err) {
+            if (getErrCode(err) === 'ENOENT') {
+              this.indexRemove(hash)
+              removed++
+            } else {
+              this.io.recordError()
+              if (firstError === undefined) {
+                firstError = err
+              }
+            }
+          }
+        })
+      })
+    } finally {
+      for (const shardDir of touchedShards) {
+        await bestEffortFsyncDir(shardDir)
       }
-      if (count > 0) await this.writeMap(map)
-      return count
-    })
+    }
+
+    if (firstError !== undefined) {
+      throw firstError
+    }
+    return removed
   }
 
   async listByAccount(accountName: string): Promise<readonly RealmSessionRecord[]> {
-    const key = canonicalRealmKey(accountName)
-    const map = await this.readMap()
+    await this.ensureHydrated()
+    const acctKey = canonicalRealmKey(accountName)
+    const hashes = this.hashesByAccount.get(acctKey)
+    if (hashes === undefined || hashes.size === 0) return []
     const out: RealmSessionRecord[] = []
-    for (const rec of map.values()) {
-      if (canonicalRealmKey(rec.accountName) === key) {
+    for (const hash of hashes) {
+      const rec = this.byHash.get(hash)
+      if (rec !== undefined && canonicalRealmKey(rec.accountName) === acctKey) {
         out.push(rec)
       }
     }
@@ -1647,17 +2280,297 @@ export class FileSessionStore implements SessionStore {
   }
 
   async pruneExpired(nowMs: number): Promise<number> {
-    return this.io.mutex.runExclusive('sessions:global', async () => {
-      const map = await this.readMap()
-      let removed = 0
-      for (const [token, rec] of map.entries()) {
-        if (nowMs >= rec.expiresAt) {
-          map.delete(token)
-          removed++
-        }
+    await this.ensureHydrated()
+    const candidateHashes: string[] = []
+    for (const [hash, rec] of this.byHash.entries()) {
+      if (isSessionExpiredAt(rec.expiresAt, nowMs)) {
+        candidateHashes.push(hash)
       }
-      if (removed > 0) await this.writeMap(map)
-      return removed
+    }
+    if (candidateHashes.length === 0) return 0
+
+    const touchedShards = new Set<string>()
+    let removed = 0
+
+    try {
+      await runBoundedPool(candidateHashes, SESSION_BATCH_DELETE_CONCURRENCY, async (hash) => {
+        const { shardDir, filePath } = this.sessionPathByHash(hash)
+        await this.io.mutex.runExclusive(`session:${hash}`, async () => {
+          const cur = this.byHash.get(hash)
+          if (cur === undefined || !isSessionExpiredAt(cur.expiresAt, nowMs)) {
+            return
+          }
+          try {
+            await this.assertNotSymlinkDirIfExists(this.io.sessionsDir, 'sessions directory')
+            await this.assertNotSymlinkDirIfExists(shardDir, 'session shard directory')
+          } catch {
+            // Already recorded via assertNotSymlinkDirIfExists; retain entry for future sweeps and never throw.
+            return
+          }
+          try {
+            await unlink(filePath)
+            touchedShards.add(shardDir)
+            this.indexRemove(hash)
+            removed++
+          } catch (err) {
+            if (getErrCode(err) === 'ENOENT') {
+              this.indexRemove(hash)
+              removed++
+            } else {
+              // Retain in-memory entry so future maintenance sweeps retry deletion, and never throw.
+              this.io.recordError()
+            }
+          }
+        })
+      })
+    } finally {
+      for (const shardDir of touchedShards) {
+        await bestEffortFsyncDir(shardDir)
+      }
+    }
+
+    return removed
+  }
+}
+
+// ─── FileSocialStore ─────────────────────────────────────────────────────────
+
+interface SocialRecordFile {
+  readonly schemaVersion: typeof STORAGE_SCHEMA_VERSION
+  readonly accountName: string
+  readonly friends: readonly string[]
+  readonly squelched: readonly string[]
+  readonly updatedAt: number
+}
+
+function validateSocialRecordPayload(obj: Record<string, unknown>): RealmSocialRecord {
+  if (
+    obj.schemaVersion !== STORAGE_SCHEMA_VERSION ||
+    typeof obj.accountName !== 'string' ||
+    obj.accountName.trim().length === 0 ||
+    !isNonEmptyStringArray(obj.friends) ||
+    !isNonEmptyStringArray(obj.squelched) ||
+    typeof obj.updatedAt !== 'number' ||
+    !Number.isFinite(obj.updatedAt)
+  ) {
+    throw new RealmDomainError('STORAGE_ERROR', 'Malformed social record', 500)
+  }
+  return {
+    accountName: obj.accountName,
+    friends: [...obj.friends],
+    squelched: [...obj.squelched],
+    updatedAt: obj.updatedAt,
+  }
+}
+
+export class FileSocialStore implements SocialStore {
+  private readonly io: StorageIoContext
+
+  constructor(io: StorageIoContext) {
+    this.io = io
+  }
+
+  private socialPath(accountName: string): { readonly safeKey: string; readonly filePath: string } {
+    const safeKey = encodeSafeStorageKey(canonicalRealmKey(accountName))
+    return { safeKey, filePath: resolveInsideDir(this.io.socialDir, `${safeKey}.json`) }
+  }
+
+  withSocialLock<T>(accountName: string, fn: () => Promise<T>): Promise<T> {
+    const safeKey = encodeSafeStorageKey(canonicalRealmKey(accountName))
+    return this.io.mutex.runExclusive(`social:${safeKey}`, fn)
+  }
+
+  private readSocialFile(filePath: string): Promise<RealmSocialRecord | null> {
+    return readHardenedJsonRecord(
+      this.io,
+      this.io.socialDir,
+      'social directory',
+      filePath,
+      'social record',
+      MAX_SOCIAL_FILE_BYTES,
+      validateSocialRecordPayload,
+    )
+  }
+
+  async get(accountName: string): Promise<RealmSocialRecord | null> {
+    const { filePath } = this.socialPath(accountName)
+    return this.readSocialFile(filePath)
+  }
+
+  async save(record: RealmSocialRecord): Promise<RealmSocialRecord> {
+    if (
+      !isPlainObject(record) ||
+      typeof record.accountName !== 'string' ||
+      record.accountName.trim().length === 0 ||
+      !isNonEmptyStringArray(record.friends) ||
+      !isNonEmptyStringArray(record.squelched) ||
+      typeof record.updatedAt !== 'number' ||
+      !Number.isFinite(record.updatedAt)
+    ) {
+      throw new RealmDomainError('BAD_REQUEST', 'Invalid social record', 400)
+    }
+    const { safeKey, filePath } = this.socialPath(record.accountName)
+    return this.io.mutex.runExclusive(`social:${safeKey}`, async () => {
+      await assertSafeWriteTarget(
+        this.io,
+        this.io.socialDir,
+        'social directory',
+        filePath,
+        'social record',
+      )
+      const normalized: RealmSocialRecord = {
+        accountName: record.accountName,
+        friends: [...record.friends],
+        squelched: [...record.squelched],
+        updatedAt: record.updatedAt,
+      }
+      const payload: SocialRecordFile = {
+        schemaVersion: STORAGE_SCHEMA_VERSION,
+        ...normalized,
+      }
+      const serialized = `${JSON.stringify(payload, null, 2)}\n`
+      if (Buffer.byteLength(serialized, 'utf8') > MAX_SOCIAL_FILE_BYTES) {
+        this.io.recordError()
+        throw new RealmDomainError(
+          'STORAGE_ERROR',
+          `Oversized social record (exceeds ${MAX_SOCIAL_FILE_BYTES} bytes)`,
+          500,
+        )
+      }
+      await this.io.atomicWriteFile(filePath, serialized)
+      return normalized
+    })
+  }
+
+  async listAll(): Promise<readonly RealmSocialRecord[]> {
+    try {
+      await assertNotSymlinkDirIfExists(this.io.socialDir, 'social directory')
+    } catch (err) {
+      this.io.recordError()
+      if (err instanceof RealmDomainError) throw err
+      throw new RealmDomainError('STORAGE_ERROR', 'Unable to inspect social directory', 500)
+    }
+
+    let entries: string[]
+    try {
+      entries = await readdir(this.io.socialDir)
+    } catch (err) {
+      const code = getErrCode(err)
+      if (code === 'ENOENT') return []
+      this.io.recordError()
+      if (isSymlinkOrNonRegularFsCode(code)) {
+        throw new RealmDomainError(
+          'STORAGE_ERROR',
+          'Unexpected non-directory or symlink for social directory',
+          500,
+        )
+      }
+      throw new RealmDomainError('STORAGE_ERROR', 'Unable to list social directory', 500)
+    }
+
+    const records: RealmSocialRecord[] = []
+    for (const name of entries) {
+      if (!name.endsWith('.json') || TEMP_FILE_RE.test(name)) continue
+      const full = resolveInsideDir(this.io.socialDir, name)
+      const rec = await this.readSocialFile(full)
+      if (rec !== null) {
+        records.push(rec)
+      }
+    }
+    records.sort((a, b) => {
+      const ak = a.accountName.toLowerCase()
+      const bk = b.accountName.toLowerCase()
+      return ak < bk ? -1 : ak > bk ? 1 : 0
+    })
+    return records
+  }
+}
+
+// ─── FileMotdStore ───────────────────────────────────────────────────────────
+
+interface MotdRecordFile {
+  readonly schemaVersion: typeof STORAGE_SCHEMA_VERSION
+  readonly text: string
+  readonly updatedAt: number
+  readonly updatedBy?: string | undefined
+}
+
+function validateMotdRecordPayload(obj: Record<string, unknown>): RealmMotdRecord {
+  if (
+    obj.schemaVersion !== STORAGE_SCHEMA_VERSION ||
+    typeof obj.text !== 'string' ||
+    typeof obj.updatedAt !== 'number' ||
+    !Number.isFinite(obj.updatedAt) ||
+    (obj.updatedBy !== undefined && typeof obj.updatedBy !== 'string')
+  ) {
+    throw new RealmDomainError('STORAGE_ERROR', 'Malformed MOTD record', 500)
+  }
+  return {
+    text: obj.text,
+    updatedAt: obj.updatedAt,
+    ...(obj.updatedBy !== undefined ? { updatedBy: obj.updatedBy } : {}),
+  }
+}
+
+export class FileMotdStore implements MotdStore {
+  private readonly io: StorageIoContext
+  private readonly filePath: string
+
+  constructor(io: StorageIoContext) {
+    this.io = io
+    this.filePath = resolveInsideDir(io.metaDir, 'motd.json')
+  }
+
+  async get(): Promise<RealmMotdRecord | null> {
+    return readHardenedJsonRecord(
+      this.io,
+      this.io.metaDir,
+      'meta directory',
+      this.filePath,
+      'MOTD record',
+      MAX_MOTD_FILE_BYTES,
+      validateMotdRecordPayload,
+    )
+  }
+
+  async set(record: RealmMotdRecord): Promise<RealmMotdRecord> {
+    if (
+      !isPlainObject(record) ||
+      typeof record.text !== 'string' ||
+      typeof record.updatedAt !== 'number' ||
+      !Number.isFinite(record.updatedAt) ||
+      (record.updatedBy !== undefined && typeof record.updatedBy !== 'string')
+    ) {
+      throw new RealmDomainError('BAD_REQUEST', 'Invalid MOTD record', 400)
+    }
+    return this.io.mutex.runExclusive('motd:global', async () => {
+      await assertSafeWriteTarget(
+        this.io,
+        this.io.metaDir,
+        'meta directory',
+        this.filePath,
+        'MOTD record',
+      )
+      const normalized: RealmMotdRecord = {
+        text: record.text,
+        updatedAt: record.updatedAt,
+        ...(record.updatedBy !== undefined ? { updatedBy: record.updatedBy } : {}),
+      }
+      const payload: MotdRecordFile = {
+        schemaVersion: STORAGE_SCHEMA_VERSION,
+        ...normalized,
+      }
+      const serialized = `${JSON.stringify(payload, null, 2)}\n`
+      if (Buffer.byteLength(serialized, 'utf8') > MAX_MOTD_FILE_BYTES) {
+        this.io.recordError()
+        throw new RealmDomainError(
+          'STORAGE_ERROR',
+          `Oversized MOTD record (exceeds ${MAX_MOTD_FILE_BYTES} bytes)`,
+          500,
+        )
+      }
+      await this.io.atomicWriteFile(this.filePath, serialized)
+      return normalized
     })
   }
 }
@@ -1668,13 +2581,24 @@ export interface FileRealmStorageOptions {
   readonly dataDir: string
   readonly maxBackupsPerChar?: number | undefined
   readonly tables?: ItemDataTables | undefined
+  readonly clock?: RealmClock | undefined
   readonly onRecoveryWarning?: ((entry: StaleLockRecoveryEntry) => void) | undefined
+}
+
+export interface FileRealmStorageInitOptions {
+  /**
+   * Whether to eagerly hydrate sharded session files (and migrate any legacy `sessions.json`)
+   * during `init()`. Defaults to `true`. Pass `false` when sessions are non-persistent
+   * (`persistSessions: false`) or during offline batch imports.
+   */
+  readonly hydrateSessions?: boolean | undefined
 }
 
 export interface FileRealmStorageInitResult {
   readonly bootId: string
   readonly cleanedTempFiles: number
   readonly recoveredLocks: readonly StaleLockRecoveryEntry[]
+  readonly migratedLegacySessions: number
 }
 
 export class FileRealmStorage implements RealmStorage {
@@ -1684,6 +2608,8 @@ export class FileRealmStorage implements RealmStorage {
   readonly locks: FileCharacterLockStore
   readonly ladder: FileLadderStore
   readonly sessions: FileSessionStore
+  readonly social: FileSocialStore
+  readonly motd: FileMotdStore
   readonly stats: RealmStorageStats
   private readonly io: StorageIoContext
   private storageErrorCount = 0
@@ -1698,6 +2624,7 @@ export class FileRealmStorage implements RealmStorage {
     const locksDir = join(rootDir, 'locks')
     const ladderDir = join(rootDir, 'ladder')
     const sessionsDir = join(rootDir, 'sessions')
+    const socialDir = join(rootDir, 'social')
     const auditDir = join(rootDir, 'audit')
 
     const recordError = (): void => {
@@ -1810,7 +2737,16 @@ export class FileRealmStorage implements RealmStorage {
 
     const cleanOrphanTempFiles = async (): Promise<number> => {
       let removed = 0
-      for (const d of [metaDir, accountsDir, charsDir, locksDir, ladderDir, sessionsDir, auditDir]) {
+      for (const d of [
+        metaDir,
+        accountsDir,
+        charsDir,
+        locksDir,
+        ladderDir,
+        sessionsDir,
+        socialDir,
+        auditDir,
+      ]) {
         removed += await cleanDirTemps(d)
       }
       const backupsStat = await lstat(backupsDir).catch(() => null)
@@ -1833,6 +2769,17 @@ export class FileRealmStorage implements RealmStorage {
           }
         }
       }
+      const sessionsStat = await lstat(sessionsDir).catch(() => null)
+      if (sessionsStat !== null && !sessionsStat.isSymbolicLink() && sessionsStat.isDirectory()) {
+        const sessionSubdirs = await readdir(sessionsDir).catch(() => [] as string[])
+        for (const sub of sessionSubdirs) {
+          if (!SESSION_SHARD_DIR_RE.test(sub)) continue
+          const fullSub = resolveInsideDir(sessionsDir, sub)
+          const st = await lstat(fullSub).catch(() => null)
+          if (st === null || st.isSymbolicLink() || !st.isDirectory()) continue
+          removed += await cleanDirTemps(fullSub)
+        }
+      }
       return removed
     }
 
@@ -1845,9 +2792,11 @@ export class FileRealmStorage implements RealmStorage {
       locksDir,
       ladderDir,
       sessionsDir,
+      socialDir,
       auditDir,
       mutex: new KeyedAsyncMutex(),
       tables: options.tables ?? getDefault113cItemDataTables(),
+      clock: options.clock ?? { nowMs: () => Date.now() },
       maxBackupsPerChar: options.maxBackupsPerChar ?? DEFAULT_MAX_BACKUPS_PER_CHAR,
       onRecoveryWarning: options.onRecoveryWarning,
       recordError,
@@ -1861,16 +2810,22 @@ export class FileRealmStorage implements RealmStorage {
     this.locks = new FileCharacterLockStore(this.io, this.characters)
     this.ladder = new FileLadderStore(this.io)
     this.sessions = new FileSessionStore(this.io)
+    this.social = new FileSocialStore(this.io)
+    this.motd = new FileMotdStore(this.io)
     this.stats = {
       getStorageErrorCount: () => this.storageErrorCount,
     }
   }
 
   /**
-   * Initializes directory structure, removes orphan `*.tmp.*` files, recovers any stale locks
-   * from previous server boots, and writes `meta/server-state.json`.
+   * Initializes directory structure, removes orphan `*.tmp.*` files (including inside session
+   * shard subdirectories), recovers any stale locks from previous server boots, optionally
+   * hydrates/migrates sharded session files, and writes `meta/server-state.json`.
    */
-  async init(bootId: string): Promise<FileRealmStorageInitResult> {
+  async init(
+    bootId: string,
+    options?: FileRealmStorageInitOptions,
+  ): Promise<FileRealmStorageInitResult> {
     for (const dir of [
       this.io.metaDir,
       this.io.accountsDir,
@@ -1879,12 +2834,15 @@ export class FileRealmStorage implements RealmStorage {
       this.io.locksDir,
       this.io.ladderDir,
       this.io.sessionsDir,
+      this.io.socialDir,
       this.io.auditDir,
     ]) {
       await mkdir(dir, { recursive: true })
     }
     const cleanedTempFiles = await this.io.cleanOrphanTempFiles()
     const recoveredLocks = await this.locks.recoverStaleLocks(bootId)
+    const migratedLegacySessions =
+      options?.hydrateSessions !== false ? await this.sessions.init() : 0
     const statePath = resolveInsideDir(this.io.metaDir, 'server-state.json')
     await this.io.atomicWriteFile(
       statePath,
@@ -1892,12 +2850,12 @@ export class FileRealmStorage implements RealmStorage {
         {
           schemaVersion: STORAGE_SCHEMA_VERSION,
           bootId,
-          startedAt: Date.now(),
+          startedAt: this.io.clock.nowMs(),
         },
         null,
         2,
       )}\n`,
     )
-    return { bootId, cleanedTempFiles, recoveredLocks }
+    return { bootId, cleanedTempFiles, recoveredLocks, migratedLegacySessions }
   }
 }

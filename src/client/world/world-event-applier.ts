@@ -6388,8 +6388,10 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
       } else if (isSelfEcho) {
         this._lastLocalCastSkillId = -1
         if (unit.castState && unit.castState.skillId === skillId && now < unit.castState.untilMs) {
-          unit.castState.targetX = targetX
-          unit.castState.targetY = targetY
+          if (!unit.castState.movementDestLocked) {
+            unit.castState.targetX = targetX
+            unit.castState.targetY = targetY
+          }
           if (unit.targetUnit !== undefined) {
             unit.castState.targetUnit = unit.targetUnit
           }
@@ -6397,7 +6399,9 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
             unit.castState.missileSkillLevel !== undefined
               ? Math.max(unit.castState.missileSkillLevel, level)
               : level
-          unit.faceToward(targetX, targetY, false)
+          if (!unit.castState.movementDestLocked) {
+            unit.faceToward(targetX, targetY, false)
+          }
         } else {
           this.applySkillCastToUnit(unit, skillId, targetX, targetY, level, false, nowMs)
         }
