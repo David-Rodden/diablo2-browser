@@ -35,6 +35,7 @@ import {
   canonicalRealmKey,
   encodeBytesBase64Url,
   encodeSafeStorageKey,
+  getRoomControlSpec,
   validateRealmD2sBytes,
   type AccountService,
   type CharacterLockInfo,
@@ -55,7 +56,12 @@ import {
 import { DEFAULT_SESSION_RESUME_GRACE_MS, type RealmWorldEventScope } from './config.ts'
 import type { RealmLogger } from './logger.ts'
 import type { SaveCoordinator, SaveExecutionResult } from './save-coordinator.ts'
-import type { WorkerCrashEvent, WorkerScheduler, WorkerSojSoldEvent } from './scheduler.ts'
+import type {
+  WorkerCrashEvent,
+  WorkerInGameWhisperEvent,
+  WorkerScheduler,
+  WorkerSojSoldEvent,
+} from './scheduler.ts'
 import type { WorkerRealmCallbackPayload, WorkerStatsSnapshot } from './worker-protocol.ts'
 import {
   resolveWorldEventBucket,
@@ -227,6 +233,7 @@ interface ActiveClientEntry {
   readonly workerId: number
   readonly charName: string
   readonly accountName: string
+  address: string
   charClass: number
   level: number
   areaId: number
@@ -317,6 +324,12 @@ function buildCharDescriptor(
   }
 }
 
+export const MAX_PENDING_INGAME_WHISPERS = 16
+
+export interface InGameWhisperEvent extends WorkerInGameWhisperEvent {
+  readonly ip: string
+}
+
 export interface GamePresenceChangeEvent {
   readonly accountName: string
   readonly charName: string
@@ -344,6 +357,8 @@ export interface GameManagerOptions {
   readonly sessionResumeGraceMs?: number | undefined
   readonly onPlayerEnteredGame?: ((ev: GamePresenceChangeEvent) => void) | undefined
   readonly onPlayerLeftGame?: ((ev: GamePresenceChangeEvent) => void) | undefined
+  readonly onInGameWhisper?: ((ev: InGameWhisperEvent) => Promise<void> | void) | undefined
+  readonly consumeInGameWhisperRateLimit?: ((accountName: string, ip: string) => boolean) | undefined
 }
 
 export class GameManager {
@@ -361,6 +376,8 @@ export class GameManager {
   private readonly sessionResumeGraceMs: number
   private readonly onPlayerEnteredGame?: ((ev: GamePresenceChangeEvent) => void) | undefined
   private readonly onPlayerLeftGame?: ((ev: GamePresenceChangeEvent) => void) | undefined
+  private readonly onInGameWhisper?: ((ev: InGameWhisperEvent) => Promise<void> | void) | undefined
+  private readonly consumeInGameWhisperRateLimit?: ((accountName: string, ip: string) => boolean) | undefined
 
   private scheduler: WorkerScheduler | null = null
   private worldEvents: WorldEventManager | null = null
@@ -369,7 +386,7 @@ export class GameManager {
   private readonly sandboxGameIds = new Set<number>()
   /** Monotonic confirmed sandbox set: once latched ON by the worker, error rollback never clears `sandboxGameIds`. */
   private readonly confirmedSandboxGameIds = new Set<number>()
-  /** Per-room serialized promise chain for `executeRoomControl` to prevent concurrent pre-latch races. */
+  /** Per-room serialized FIFO promise chain for `executeRoomControl` to eliminate concurrent sandbox/reset TOCTOU races. */
   private readonly roomControlQueueByGameId = new Map<number, Promise<void>>()
   /** Original `maxPlayers` captured at room creation for fallback snapshots. */
   private readonly initialMaxPlayersByGameId = new Map<number, number>()
@@ -388,6 +405,10 @@ export class GameManager {
   private readonly closingSavePromisesByGameId = new Map<number, Promise<SaveExecutionResult>[]>()
   private readonly inFlightCloseByGameId = new Map<number, Promise<AdminForceCloseRoomResult>>()
   private readonly inFlightCreateByGameId = new Map<number, InFlightCreateEntry>()
+  private readonly inGameWhisperTailByAccount = new Map<string, Promise<void>>()
+  private readonly inGameWhisperPendingCountByAccount = new Map<string, number>()
+  private readonly backpressureNotifiedByAccount = new Set<string>()
+  private readonly throttleNoticeInFlightByAccount = new Set<string>()
   private nextClientId = 1
   private nextGameData = 1
   private shuttingDown = false
@@ -409,6 +430,8 @@ export class GameManager {
     this.sessionResumeGraceMs = options.sessionResumeGraceMs ?? DEFAULT_SESSION_RESUME_GRACE_MS
     this.onPlayerEnteredGame = options.onPlayerEnteredGame
     this.onPlayerLeftGame = options.onPlayerLeftGame
+    this.onInGameWhisper = options.onInGameWhisper
+    this.consumeInGameWhisperRateLimit = options.consumeInGameWhisperRateLimit
   }
 
   bindScheduler(scheduler: WorkerScheduler): void {
@@ -1171,6 +1194,7 @@ export class GameManager {
       workerId: accepted.workerId,
       charName: accepted.ticket.charName,
       accountName: accepted.ticket.accountName,
+      address: accepted.address,
       charClass: accepted.charClass,
       level: 1,
       areaId: 1,
@@ -1487,6 +1511,7 @@ export class GameManager {
   markClientResumed(
     gameId: number,
     clientId: number,
+    address?: string,
   ): { readonly ok: true; readonly paused: boolean; readonly sandbox: boolean } | { readonly ok: false } {
     if (!this.canResumeClient(gameId, clientId)) {
       return { ok: false }
@@ -1497,6 +1522,9 @@ export class GameManager {
     }
     this.clearGraceState(entry)
     entry.socketClosed = false
+    if (address !== undefined && address.length > 0) {
+      entry.address = address
+    }
     this.logger.info('game-manager', 'Resumed game client session', {
       gameId,
       clientId,
@@ -2896,10 +2924,11 @@ export class GameManager {
 
   /**
    * Executes a modular room-control command (`set_sandbox` | `execute` | `cancel` | `reset_all`).
-   * Serializes execution per `gameId`, pre-latches `sandboxGameIds` BEFORE dispatching any
-   * sandbox-enabling RPC to eliminate any race window where an in-flight `save_char` or
-   * `update_ladder` could slip through to disk, and tracks monotonic `confirmedSandboxGameIds`
-   * so error-path rollback can NEVER clear Sandbox Mode once confirmed latched ON.
+   * Serializes execution per `gameId` to eliminate concurrent sandbox/reset TOCTOU races,
+   * pre-latches `sandboxGameIds` BEFORE dispatching any sandbox-enabling RPC to eliminate any
+   * race window where an in-flight `save_char` or `update_ladder` could slip through to disk,
+   * and tracks monotonic `confirmedSandboxGameIds` so error-path rollback can NEVER clear
+   * Sandbox Mode once confirmed latched ON.
    */
   async executeRoomControl(
     gameId: number,
@@ -2910,7 +2939,10 @@ export class GameManager {
     const current = new Promise<void>((res) => {
       release = res
     })
-    const tail = prev.then(() => current)
+    const tail = prev.then(
+      () => current,
+      () => current,
+    )
     this.roomControlQueueByGameId.set(gameId, tail)
     await prev
     try {
@@ -2937,9 +2969,41 @@ export class GameManager {
     }
     const wasConfirmedSandbox = this.confirmedSandboxGameIds.has(gameId)
     const wasAlreadySandbox = wasConfirmedSandbox || this.sandboxGameIds.has(gameId)
+
+    // Atomic non-sandbox RBAC precondition inside the serialized per-room critical section.
+    if (command.action !== 'set_sandbox' && command.requireNonSandbox === true) {
+      const trimmedId =
+        command.action === 'reset_all' ? 'ctrl_reset_all' : command.controlId.trim()
+      const isReset = command.action === 'reset_all' || trimmedId === 'ctrl_reset_all'
+      if (isReset) {
+        if (wasAlreadySandbox) {
+          throw new RoomControlError(
+            'INSUFFICIENT_PERMISSION',
+            'Sandbox control permission (rooms:control_sandbox) is required to reset a sandboxed room.',
+            403,
+            { requiredPermission: 'rooms:control_sandbox', controlId: 'ctrl_reset_all' },
+          )
+        }
+      } else if (
+        (command.action === 'execute' && command.enableSandbox === true) ||
+        getRoomControlSpec(trimmedId)?.requiresSandbox === true
+      ) {
+        throw new RoomControlError(
+          'INSUFFICIENT_PERMISSION',
+          `Sandbox control permission (rooms:control_sandbox) is required for '${trimmedId}'.`,
+          403,
+          { requiredPermission: 'rooms:control_sandbox', controlId: trimmedId },
+        )
+      }
+    }
+
+    const specForLatch =
+      command.action === 'execute' ? getRoomControlSpec(command.controlId.trim()) : undefined
     const mayEnableSandbox =
       (command.action === 'set_sandbox' && command.enabled) ||
-      (command.action === 'execute' && command.enableSandbox === true)
+      (command.action === 'execute' &&
+        command.enableSandbox === true &&
+        specForLatch?.requiresSandbox !== false)
     if (mayEnableSandbox) {
       this.sandboxGameIds.add(gameId)
     }
@@ -2958,12 +3022,14 @@ export class GameManager {
       )
       return res
     } catch (err) {
+      const isCleanRejection =
+        err instanceof RoomControlError ||
+        (err instanceof RealmDomainError && err.code === 'BAD_REQUEST')
       if (
         !wasAlreadySandbox &&
         !this.confirmedSandboxGameIds.has(gameId) &&
         mayEnableSandbox &&
-        (err instanceof RoomControlError ||
-          (err instanceof RealmDomainError && err.code === 'BAD_REQUEST'))
+        isCleanRejection
       ) {
         this.sandboxGameIds.delete(gameId)
       }
@@ -3399,8 +3465,8 @@ export class GameManager {
       this.pausedGameIds.delete(gameId)
     }
     if (sandbox) {
-      this.confirmedSandboxGameIds.add(gameId)
       this.sandboxGameIds.add(gameId)
+      this.confirmedSandboxGameIds.add(gameId)
     }
     if (prevPaused === paused && prevSandbox === sandbox) return
     const payload: RealmGameControlPayload = { paused, sandbox }
@@ -3625,6 +3691,250 @@ export class GameManager {
       }
     }
     return { triggeredRooms, alreadyWalkedRooms, deliveredWalkClients }
+  }
+
+  // ─── In-Game Whisper Routing & Targeted S2C 0x26 Delivery (Issue #2207) ────
+
+  private isClientDeliverable(entry: ActiveClientEntry): boolean {
+    return (
+      entry.entered &&
+      entry.attachedToWorker &&
+      !entry.disconnecting &&
+      (!entry.socketClosed || entry.inGrace) &&
+      !this.closingGameIds.has(entry.gameId)
+    )
+  }
+
+  /**
+   * Resolves a deliverable active in-game client for whisper delivery.
+   * When `strictAccount === true` (or `charName` is omitted), automatically skips closing or
+   * disconnecting rooms and picks any healthy active character on `accountName`.
+   */
+  findActiveInGameClient(query: {
+    readonly accountName: string
+    readonly charName?: string | undefined
+    readonly strictAccount?: boolean | undefined
+  }): {
+    readonly gameId: number
+    readonly clientId: number
+    readonly charName: string
+    readonly accountName: string
+  } | null {
+    const acctKey = canonicalRealmKey(query.accountName)
+    if (acctKey.length === 0) return null
+
+    if (query.charName !== undefined && query.strictAccount !== true) {
+      const entry = this.clientByChar.get(canonicalRealmKey(query.charName))
+      if (
+        entry !== undefined &&
+        this.isClientDeliverable(entry) &&
+        canonicalRealmKey(entry.accountName) === acctKey
+      ) {
+        return {
+          gameId: entry.gameId,
+          clientId: entry.clientId,
+          charName: entry.charName,
+          accountName: entry.accountName,
+        }
+      }
+      return null
+    }
+
+    if (query.charName !== undefined) {
+      const preferred = this.clientByChar.get(canonicalRealmKey(query.charName))
+      if (
+        preferred !== undefined &&
+        this.isClientDeliverable(preferred) &&
+        canonicalRealmKey(preferred.accountName) === acctKey
+      ) {
+        return {
+          gameId: preferred.gameId,
+          clientId: preferred.clientId,
+          charName: preferred.charName,
+          accountName: preferred.accountName,
+        }
+      }
+    }
+
+    for (const entry of this.clientsByKey.values()) {
+      if (canonicalRealmKey(entry.accountName) === acctKey && this.isClientDeliverable(entry)) {
+        return {
+          gameId: entry.gameId,
+          clientId: entry.clientId,
+          charName: entry.charName,
+          accountName: entry.accountName,
+        }
+      }
+    }
+    return null
+  }
+
+  /**
+   * Delivers a single targeted `S2C 0x26` chat packet to `(gameId, clientId)`.
+   * Catches any worker RPC rejection (worker crash, timeout) and returns `false`.
+   */
+  async sendChatToClient(
+    gameId: number,
+    clientId: number,
+    message: string,
+    opts: {
+      readonly chatType: number
+      readonly color: number
+      readonly senderName: string
+    },
+  ): Promise<boolean> {
+    if (this.scheduler === null || this.shuttingDown || this.closingGameIds.has(gameId)) {
+      return false
+    }
+    const entry = this.clientsByKey.get(makeClientKey(gameId, clientId))
+    if (entry === undefined || !this.isClientDeliverable(entry)) {
+      return false
+    }
+    try {
+      const sent = await this.scheduler.broadcastChat(gameId, clientId, message, opts)
+      return sent > 0
+    } catch (err) {
+      this.logger.warn('game-manager', 'Targeted S2C 0x26 delivery failed', {
+        gameId,
+        clientId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return false
+    }
+  }
+
+  /** Delivers an incoming green `S2C 0x26` (`chatType=0x02, color=0x02`) whisper to an active in-game account. */
+  async sendWhisperToAccount(
+    recipientAccount: string,
+    recipientCharName: string | undefined,
+    senderDisplayName: string,
+    message: string,
+    strictAccount?: boolean,
+  ): Promise<boolean> {
+    const target = this.findActiveInGameClient({
+      accountName: recipientAccount,
+      ...(recipientCharName !== undefined ? { charName: recipientCharName } : {}),
+      ...(strictAccount !== undefined ? { strictAccount } : {}),
+    })
+    if (target === null) return false
+    return await this.sendChatToClient(target.gameId, target.clientId, message, {
+      chatType: 0x02,
+      color: 0x02,
+      senderName: senderDisplayName,
+    })
+  }
+
+  /**
+   * Handles an intercepted `C2S 0x15` whisper IPC event from a game worker on the authoritative
+   * main thread:
+   * 1. Verifies authoritative `ActiveClientEntry` identity (never trusts worker strings).
+   * 2. Enforces unified per-account + per-IP rate limiting synchronously BEFORE queueing,
+   *    coalescing throttle notices to at most 1 in-flight RPC per burst.
+   * 3. Serializes routing on a bounded per-account FIFO queue (`MAX_PENDING_INGAME_WHISPERS = 16`)
+   *    with coalesced backpressure notices and full empty-key map cleanup.
+   */
+  handleWorkerInGameWhisper(event: WorkerInGameWhisperEvent): void {
+    const key = makeClientKey(event.gameId, event.clientId)
+    const entry = this.clientsByKey.get(key)
+    if (
+      entry === undefined ||
+      !entry.entered ||
+      entry.disconnecting ||
+      this.shuttingDown ||
+      this.closingGameIds.has(entry.gameId)
+    ) {
+      return
+    }
+    const acctKey = canonicalRealmKey(entry.accountName)
+
+    if (
+      this.consumeInGameWhisperRateLimit !== undefined &&
+      !this.consumeInGameWhisperRateLimit(entry.accountName, entry.address)
+    ) {
+      if (!this.throttleNoticeInFlightByAccount.has(acctKey)) {
+        this.throttleNoticeInFlightByAccount.add(acctKey)
+        void this.sendChatToClient(
+          entry.gameId,
+          entry.clientId,
+          'You are sending whispers too quickly; please wait.',
+          { chatType: 0x04, color: 0x01, senderName: '' },
+        ).finally(() => {
+          this.throttleNoticeInFlightByAccount.delete(acctKey)
+        })
+      }
+      return
+    }
+
+    const pending = this.inGameWhisperPendingCountByAccount.get(acctKey) ?? 0
+    if (pending >= MAX_PENDING_INGAME_WHISPERS) {
+      if (!this.backpressureNotifiedByAccount.has(acctKey)) {
+        this.backpressureNotifiedByAccount.add(acctKey)
+        void this.sendChatToClient(
+          entry.gameId,
+          entry.clientId,
+          'Too many pending whispers; please wait.',
+          { chatType: 0x04, color: 0x01, senderName: '' },
+        )
+      }
+      return
+    }
+
+    this.inGameWhisperPendingCountByAccount.set(acctKey, pending + 1)
+    const prev = this.inGameWhisperTailByAccount.get(acctKey)
+    const runTask = async (): Promise<void> => {
+      if (
+        this.shuttingDown ||
+        this.clientsByKey.get(key) !== entry ||
+        !entry.entered ||
+        entry.disconnecting ||
+        this.closingGameIds.has(entry.gameId)
+      ) {
+        return
+      }
+      if (event.usageError !== undefined) {
+        await this.sendChatToClient(entry.gameId, entry.clientId, event.usageError, {
+          chatType: 0x04,
+          color: 0x01,
+          senderName: '',
+        })
+        return
+      }
+      if (this.onInGameWhisper === undefined) return
+      try {
+        await this.onInGameWhisper({
+          ...event,
+          charName: entry.charName,
+          accountName: entry.accountName,
+          ip: entry.address,
+        })
+      } catch (err) {
+        this.logger.warn('game-manager', 'Error handling in-game whisper', {
+          gameId: entry.gameId,
+          clientId: entry.clientId,
+          accountName: entry.accountName,
+          charName: entry.charName,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+    }
+
+    const tail: Promise<void> = (
+      prev !== undefined ? prev.then(runTask, runTask) : runTask()
+    ).finally(() => {
+      const next = (this.inGameWhisperPendingCountByAccount.get(acctKey) ?? 0) - 1
+      if (next <= 0) {
+        this.inGameWhisperPendingCountByAccount.delete(acctKey)
+      } else {
+        this.inGameWhisperPendingCountByAccount.set(acctKey, next)
+      }
+      if (next < MAX_PENDING_INGAME_WHISPERS) {
+        this.backpressureNotifiedByAccount.delete(acctKey)
+      }
+      if (this.inGameWhisperTailByAccount.get(acctKey) === tail) {
+        this.inGameWhisperTailByAccount.delete(acctKey)
+      }
+    })
+    this.inGameWhisperTailByAccount.set(acctKey, tail)
   }
 
   /** Broadcasts an in-game `S2C 0x26` system chat message to one room or all rooms. */

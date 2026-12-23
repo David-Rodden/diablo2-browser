@@ -19,8 +19,9 @@ The self-hosted `realm-server/` daemon replaces the 4-process legacy stack (`bne
   - `WSS /ws/chat` — Lobby/in-game chat WebSocket; **first-frame JSON auth only** (`{"type":"auth","token":"..."}`), never query-string tokens.
   - `WSS /ws/game` — 28-byte LE binary outer envelope wrapping **unmodified 1.13c D2GS C2S/S2C bytes** (`0x01 HELLO`, `0x02 DATA`, `0x03 ACK`, `0x04 CLOSE`).
 - **Separate localhost-only Admin HTTP port (`127.0.0.1:9090` default):**
-  - Standalone zero-external-dependency UI at `/admin/` (7 tabs: Status, Rooms, Players, Saves, Broadcast, Accounts, Audit Log) and Bearer-authenticated `/admin/api/**`.
-  - Constant-time SHA-256 + `crypto.timingSafeEqual` auth, fail-closed on empty/whitespace token, append-only `fsync`-before-response JSONL audit log (`<dataDir>/audit/admin-audit.ndjson`, mode `0o600`, `O_NOFOLLOW`).
+  - Standalone zero-external-dependency bilingual (EN/ZH) UI at `/admin/` (7 tabs: Status, Rooms, Players, Saves, Broadcast, Accounts, Audit Log) and Bearer-authenticated `/admin/api/**` + `/admin/metrics`.
+  - Supports multi-admin hashed accounts (`scrypt-v1` default / `sha256-salted-v1`, via `admin.accountsFile` / `REALM_ADMIN_ACCOUNTS_FILE` / `--admin-accounts-file`) with fine-grained RBAC (`viewer`, `moderator`, `superadmin` + per-account `allowPermissions`/`denyPermissions`), plus backward-compatible legacy single-token (`REALM_ADMIN_TOKEN` -> `superadmin` principal `legacy-admin`).
+  - Constant-time `crypto.timingSafeEqual` auth, dual per-IP + per-principal brute-force rate limiting (`429`), fail-closed startup when no valid credentials are configured, unforgeable audit `actor` + `role`, and append-only `fsync`-before-response JSONL audit log (`<dataDir>/audit/admin-audit.ndjson`, mode `0o600`, `O_NOFOLLOW`, auditing all mutating requests AND all `403` denials).
 - **Multi-worker shard pool:** Real OS `node:worker_threads` sharing a single read-only `SharedArrayBuffer` for the full 5-Act 1.13c DRLG bundle (`21,685,227` bytes).
 - **Stock 1.13c fidelity defaults:**
   - Zero anti-cheat / Warden, zero `marsgod` patches.
@@ -59,16 +60,18 @@ The self-hosted `realm-server/` daemon replaces the 4-process legacy stack (`bne
 - **`/ws/chat`:** Text JSON only (binary rejected with `1003`). First frame must be `{"type":"auth","token":"<sessionToken>"}` within `chatAuthTimeoutMs` (`5,000 ms`) or close `4001`. Query-string tokens (`token`, `sessiontoken`, `access_token`, `auth`, `authorization`, `bearer`, case-insensitive) rejected immediately with `4001`. Post-auth types: `join_channel`, `say`, `whisper`, `command`, `ping` (`pong`). Max frame `8 KiB`; outbound buffer cap `1 MiB` (close `1008` + terminate).
 - **`/ws/game`:** Binary only (text rejected with `1003`), 28-byte LE outer envelope (`magic=0xD2`, `version=0x01`, `frameType`, `flags`, `u32 seq`, `u32 ackSeq`, `16B sessionId`, payload `<= 64 KiB`). Query-string tokens rejected with `4001`. Initial `0x01 HELLO` JSON: `{ sessionToken, gameSessionId, gameId, gameToken, charName, version: 0x0D }` within `gameHelloTimeoutMs` (`5,000 ms`); server replies `HELLO` S2C `{ ok: true, gameId }` before emitting raw 1.13c `[0xAF, 0x01]` as `DATA seq=1`. Expects C2S `0x68` logon within `c2sLogonTimeoutMs` (`10,000 ms`). Non-monotonic `seq`, `sessionId` mismatch, or post-handshake `HELLO` closes with `4002`. Outbound buffer cap `1 MiB` (`1008` + terminate). Worker crash closes bound sockets with RFC 6455 `1011`. WS upgrades during shutdown return `503 Service Unavailable`.
 
-#### Localhost Admin Endpoints (`127.0.0.1:9090`, Bearer Auth on `/admin/api/**`)
+#### Localhost Admin Endpoints (`127.0.0.1:9090`, Bearer Auth + RBAC on `/admin/api/**` & `/admin/metrics`)
 
-- **UI (unauthenticated HTML shell; prompts for Bearer token):** `GET /`, `GET /admin` → `302 /admin/`; `GET /admin/`, `GET /admin/index.html`.
-- **Rooms:** `GET /admin/api/rooms`, `GET /admin/api/rooms/:gameId`.
-- **Players:** `GET /admin/api/players`, `POST /admin/api/players/:charName/kick` (`{ reason? }`).
-- **Saves:** `GET /admin/api/saves?q=&offset=&limit=`, `GET /admin/api/saves/:charName`, `GET /admin/api/saves/:charName/export`, `POST /admin/api/saves/:charName/import` (`application/json` `{ d2sBase64, kickFirst?, reason? }` or `application/octet-stream` `?kickFirst=&reason=`; both capped at `maxSaveImportBytes = 32 KiB`), `GET /admin/api/saves/:charName/backups`, `POST /admin/api/saves/:charName/rollback` (`{ versionId|backupId, kickFirst?, reason? }`).
-- **Broadcasts:** `POST /admin/api/broadcast` (`{ scope: "global"|"room"|"channel", message (<=255 UTF-8 B), gameId?, channel?, color?: 0..15 (default 4), chatType?: 0..255 (default 4), senderName?: 1..15 ASCII (default "Server") }`, delivers real-DLL `S2C 0x26` in-game + lobby chat).
-- **Accounts:** `GET /admin/api/accounts?q=&offset=&limit=`, `GET /admin/api/accounts/:username`, `POST /admin/api/accounts/:username/ban` (`{ reason? }` — revokes sessions, closes chat, kicks all in-game chars), `POST /admin/api/accounts/:username/unban`, `POST /admin/api/accounts/:username/reset-password` (`{ newPassword }` — clears `caseInsensitiveLegacy`, revokes sessions, closes chat, cancels pending joins; call `/kick` separately if immediate in-game eviction is needed).
-- **Telemetry & Audit:** `GET /admin/api/status`, `GET /admin/api/audit?limit=1..1000` (default `100`, newest-first).
-- **Actor header:** Send `X-Admin-Actor: <operator>` (sanitized to `[A-Za-z0-9._@-]{1,64}`, default `"admin"`).
+- **UI (unauthenticated HTML shell; prompts for Bearer credential `<ADMIN_ID>:<ADMIN_SECRET>` or legacy `<ADMIN_TOKEN>`):** `GET /`, `GET /admin` → `302 /admin/`; `GET /admin/`, `GET /admin/index.html`.
+- **Identity:** `GET /admin/api/me` (any authenticated enabled admin; returns `{ ok, id, role, permissions, legacySingleToken, displayName? }`).
+- **Rooms:** `GET /admin/api/rooms` (`rooms:read`), `GET /admin/api/rooms/:gameId` (`rooms:read`), `POST /admin/api/rooms/:gameId/close` (`rooms:close`), `GET /admin/api/rooms/:gameId/controls` (`rooms:read`), `POST /admin/api/rooms/:gameId/controls/sandbox` (`rooms:control_sandbox`), `POST /admin/api/rooms/:gameId/controls/{execute,cancel,reset}` (`rooms:control`, or `rooms:control_sandbox` when enabling/cancelling/resetting sandbox state or sandbox controls).
+- **Players:** `GET /admin/api/players` (`players:read`), `POST /admin/api/players/:charName/kick` (`players:kick`, `{ reason? }`).
+- **Saves:** `GET /admin/api/saves?q=&offset=&limit=` (`saves:read`), `GET /admin/api/saves/:charName` (`saves:read`), `GET /admin/api/saves/:charName/export` (`saves:read`), `POST /admin/api/saves/:charName/import` (`saves:write`, `application/json` `{ d2sBase64, kickFirst?, reason? }` or `application/octet-stream` `?kickFirst=&reason=`; both capped at `maxSaveImportBytes = 32 KiB`), `GET /admin/api/saves/:charName/backups` (`saves:read`), `POST /admin/api/saves/:charName/rollback` (`saves:write`, `{ versionId|backupId, kickFirst?, reason? }`).
+- **Broadcasts & Lobby MOTD:** `POST /admin/api/broadcast` (`broadcast:send`, `{ scope: "global"|"room"|"channel", message (<=255 UTF-8 B), gameId?, channel?, color?: 0..15 (default 4), chatType?: 0..255 (default 4), senderName?: 1..15 ASCII (default "Server") }`, delivers real-DLL `S2C 0x26` in-game + lobby chat); `GET /admin/api/motd` (`motd:read`); `PUT /admin/api/motd` (`motd:write`).
+- **World Events & Drain:** `GET /admin/api/world-events` (`world_events:read`), `POST /admin/api/world-events/soj` (`world_events:write`), `POST /admin/api/world-events/trigger-dclone` (`world_events:write`), `POST /admin/api/drain` (`server:drain`).
+- **Accounts:** `GET /admin/api/accounts?q=&offset=&limit=` (`accounts:read`), `GET /admin/api/accounts/:username` (`accounts:read`), `POST /admin/api/accounts/:username/ban` (`players:ban`, `{ reason? }` — revokes sessions, closes chat, kicks all in-game chars), `POST /admin/api/accounts/:username/unban` (`players:ban`), `POST /admin/api/accounts/:username/reset-password` (`players:password_reset`, `{ newPassword }` — clears `caseInsensitiveLegacy`, revokes sessions, closes chat, cancels pending joins; call `/kick` separately if immediate in-game eviction is needed).
+- **Telemetry, Metrics & Audit:** `GET /admin/api/status` (`overview:read`), `GET/HEAD /admin/metrics` (`metrics:read`), `GET /admin/api/audit?limit=1..1000` (`audit:read`, default `100`, newest-first).
+- **Unforgeable audit `actor`:** `actor` (and MOTD `updatedBy`) is bound strictly to the authenticated principal ID (`<ADMIN_ID>` for multi-admin accounts, `"legacy-admin"` for legacy `REALM_ADMIN_TOKEN`, `"unauthenticated"` for failed mutating `401`, `"system"` for server-internal drain closures). Client-supplied `X-Admin-Actor` headers are ignored. Every `403 INSUFFICIENT_PERMISSION` denial (including `GET`/`HEAD`) is durably audited.
 
 ### 1.2 Runtime Invocation Note (Node.js 24)
 
@@ -121,7 +124,7 @@ The self-hosted `realm-server/` daemon replaces the 4-process legacy stack (`bne
 
 Resolution order (highest precedence last):
 **`1. JSON config file (--config / REALM_SERVER_CONFIG) < 2. Environment variables < 3. CLI flags`**
-(TLS also follows strict `file < env < CLI` precedence; combining `--dev-no-tls=true` with `--tls-cert`/`--tls-key` throws a `RangeError`. Supplying any of `--admin-host`, `--admin-port`, `--admin-token`, their `REALM_ADMIN_*` env vars, or an explicit `true` for `--allow-non-localhost-admin` / `REALM_ADMIN_ALLOW_NON_LOCALHOST` activates the admin server and fails closed if token is empty or contains whitespace/control chars; passing `--allow-non-localhost-admin=false` or `REALM_ADMIN_ALLOW_NON_LOCALHOST=false` does **not** by itself activate the admin server.)
+(TLS also follows strict `file < env < CLI` precedence; combining `--dev-no-tls=true` with `--tls-cert`/`--tls-key` throws a `RangeError`. Supplying any of `--admin-host`, `--admin-port`, `--admin-token`, `--admin-accounts-file`, their `REALM_ADMIN_*` env vars, or an explicit `true` for `--allow-non-localhost-admin` / `REALM_ADMIN_ALLOW_NON_LOCALHOST` activates the admin server and fails closed unless a valid `token` or at least one enabled multi-admin account is provided; passing `--allow-non-localhost-admin=false` or `REALM_ADMIN_ALLOW_NON_LOCALHOST=false` does **not** by itself activate the admin server.)
 
 #### CLI Flags & Environment Variables (`realm-server/index.ts`)
 
@@ -147,7 +150,8 @@ Resolution order (highest precedence last):
 | `--enable-bnet-events` | bool | `REALM_SERVER_ENABLE_BNET_EVENTS` | `enableBattleNetEvents` | `false` (stock 1.13c) |
 | `--admin-host` | value | `REALM_ADMIN_HOST` | `admin.host` | `"127.0.0.1"` (loopback only by default) |
 | `--admin-port` | value | `REALM_ADMIN_PORT` | `admin.port` | `9090` |
-| `--admin-token` *(avoid in prod CLI — visible in `ps`)* | value | `REALM_ADMIN_TOKEN` *(preferred)* | `admin.token` | *(required when admin enabled; fail-closed)* |
+| `--admin-accounts-file` | value | `REALM_ADMIN_ACCOUNTS_FILE` *(recommended)* | `admin.accountsFile` | *(recommended multi-admin JSON file; overrides inline `admin.accounts`)* |
+| `--admin-token` *(avoid in prod CLI — visible in `ps`)* | value | `REALM_ADMIN_TOKEN` *(legacy/hybrid)* | `admin.token` | *(optional when `accounts` / `accountsFile` has >=1 enabled account; else required fail-closed)* |
 | `--allow-non-localhost-admin` | bool | `REALM_ADMIN_ALLOW_NON_LOCALHOST` | `admin.allowNonLocalhostAdmin` | `false` |
 
 *(Boolean flags accept `--flag`, `--flag=true|false|1|0|yes|no`, or `--flag true|false`.)*
@@ -187,11 +191,13 @@ Resolution order (highest precedence last):
 | `limits.rateLimit.login` | `{ maxRequests: 15, windowMs: 60000, burst: 10 }` | Per-IP token bucket (`429` + `Retry-After`). |
 | `limits.rateLimit.api` | `{ maxRequests: 120, windowMs: 60000, burst: 40 }` | Per-IP token bucket (`429` + `Retry-After`). |
 | `admin.enabled` | `true` if `admin` block present | Set `false` to disable embedded admin listener. |
-| `admin.actorHeader` | `"x-admin-actor"` | Header name recorded as `actor` in audit JSONL. |
+| `admin.accounts` / `admin.accountsFile` | `[]` / *(unset)* | Multi-admin hashed account entries (mutually exclusive; max 256 accounts; `accountsFile` <= 256 KiB, symlinks/FIFOs rejected, warns on `(mode & 0o027) !== 0`). |
+| `admin.actorHeader` | `"x-admin-actor"` | **Deprecated no-op** for audit `actor` binding (retained for backward config compatibility; audit `actor` is always bound to authenticated `principal.id`). |
 | `admin.auditLogPath` | `"<dataDir>/audit/admin-audit.ndjson"` | Append-only JSONL audit file path. |
 | `admin.maxJsonBodyBytes` | `65536` (64 KiB) | `256..1,048,576`. |
 | `admin.maxSaveImportBytes` | `32768` (32 KiB) | `1,024..262,144` (caps raw HTTP body for both JSON+base64 and binary). |
-| `admin.maxFailedAuthPerMinute` | `30` | `0..10,000` (`0` disables); returns `429` + `Retry-After`. |
+| `admin.maxFailedAuthPerMinute` | `30` | Per-IP failed-auth cap (`0..10,000`, `0` disables); returns `429` + `Retry-After` (never cleared on auth success). |
+| `admin.maxFailedAuthPerPrincipalPerMinute` | `= maxFailedAuthPerMinute` | Per-principal failed-auth cap (`0..10,000`, `0` disables); cleared upon valid auth for that principal. |
 
 > **CRITICAL — `limits.maxConnectionsPerIp` Behind a Local Reverse Proxy:**
 > In `realm-server/server.ts`, `ConnectionTracker.tryAcquire(socket.remoteAddress)` runs at the TCP `connection` event **before** HTTP headers exist (it does **not** parse `X-Forwarded-For`). When terminating TLS at Nginx on `127.0.0.1`, every proxied HTTP and WebSocket socket shares `socket.remoteAddress = 127.0.0.1`. Raise `limits.maxConnectionsPerIp` to match `limits.maxGlobalConnections` (e.g. `2000`) and enforce per-client-IP connection limits in Nginx with `limit_conn`. Per-IP HTTP rate limits (`register`, `login`, `api`) **do** read `X-Forwarded-For` from the rightmost `trustedProxyHops` entry when `trustProxy: true`.
@@ -258,7 +264,36 @@ Resolution order (highest precedence last):
 }
 ```
 
-*(Note: omit `"token"` from `config.json` and supply `REALM_ADMIN_TOKEN` via `/etc/d2-realm/realm.env` so the secret stays isolated in a root/service-only file. Adjust `maxGamesPerWorker` and `maxWorkers` to match host sizing in [§6.2](#62-capacity--sizing-guidance).)*
+*(Note: omit `"token"` from `config.json` and supply `REALM_ADMIN_ACCOUNTS_FILE=/etc/d2-realm/admins.json` and/or legacy `REALM_ADMIN_TOKEN` via `/etc/d2-realm/realm.env` so secrets stay isolated in root/service-only files. Adjust `maxGamesPerWorker` and `maxWorkers` to match host sizing in [§6.2](#62-capacity--sizing-guidance).)*
+
+### 3.2.1 Multi-Admin RBAC Setup & Zero-Downtime Legacy Token Migration
+
+For multi-operator environments, provision `/etc/d2-realm/admins.json` (`chown root:d2realm`, `chmod 0640`) using `tools/admin-hash-secret.ts` (accepts secrets strictly via `--stdin` or `REALM_ADMIN_SECRET_INPUT`, never raw CLI flags):
+
+```bash
+# Hash a moderator account (scrypt-v1 default) and a least-privilege Prometheus scraper (metrics:read only)
+MOD_SECRET="$(openssl rand -base64 32)"
+printf '%s' "$MOD_SECRET" | "$RUNNER" tools/admin-hash-secret.ts --id=ops-mod --role=moderator --stdin
+unset MOD_SECRET
+
+PROM_SECRET="$(openssl rand -base64 32)"
+printf '%s' "$PROM_SECRET" | "$RUNNER" tools/admin-hash-secret.ts \
+  --id=prom-scraper --role=viewer --scheme=sha256-salted-v1 \
+  --deny=overview:read,audit:read,rooms:read,players:read,accounts:read,saves:read,motd:read,world_events:read \
+  --stdin
+unset PROM_SECRET
+```
+
+| Role | Default Permissions |
+| --- | --- |
+| `viewer` | `overview:read`, `metrics:read`, `audit:read`, `rooms:read`, `players:read`, `accounts:read`, `saves:read`, `motd:read`, `world_events:read` |
+| `moderator` | All `viewer` permissions + `players:kick`, `players:ban`, `broadcast:send`, `motd:write`, `rooms:close`, `rooms:control` (non-sandbox only) |
+| `superadmin` | All 20 permissions (adds `rooms:control_sandbox`, `players:password_reset`, `saves:write`, `world_events:write`, `server:drain`) |
+
+**Zero-downtime migration from legacy `REALM_ADMIN_TOKEN`:**
+1. **Step 1 (Hybrid Mode):** Place `{"version":1,"accounts":[...]}` in `/etc/d2-realm/admins.json` (`chown root:d2realm`, `chmod 0640`), add `REALM_ADMIN_ACCOUNTS_FILE=/etc/d2-realm/admins.json` alongside existing `REALM_ADMIN_TOKEN=<SECRET>` in `/etc/d2-realm/realm.env`, and restart `d2-realm.service`. Both credentials authenticate cleanly; audit logs attribute legacy token requests to `actor: "legacy-admin"` and multi-admin requests to `actor: "<ADMIN_ID>"` (client `X-Admin-Actor` is ignored).
+2. **Step 2 (Cutover Clients & Prometheus):** Transition operators to `Authorization: Bearer <ADMIN_ID>:<ADMIN_SECRET>` (verify identity & permissions via `GET /admin/api/me`), and update `/etc/prometheus/secrets/d2-realm-admin.token` to `<PROM_ID>:<PROM_SECRET>` for the `metrics:read`-only account.
+3. **Step 3 (Retire Legacy Token):** Remove `REALM_ADMIN_TOKEN` from `/etc/d2-realm/realm.env` and restart `d2-realm.service`.
 
 **Mode B (Alternative): Direct TLS termination (no reverse proxy):** replace `host`, `tls`, `trustProxy`, and `maxConnectionsPerIp` (`caPath` is optional — omit the key completely rather than setting `""` if no custom CA chain file is needed):
 
@@ -669,14 +704,16 @@ Run every check against `http://127.0.0.1:8443` (or `https://<REALM_DOMAIN>` ove
    # Delete temporary smoke credentials file immediately after use:
    rm -f /tmp/cutover-smoke-bot.json
    ```
-7. **Admin broadcast & audit log durability:**
+7. **Admin identity, broadcast & audit log durability:**
    ```bash
+   # Verify authenticated identity & RBAC permissions (works with <ADMIN_ID>:<ADMIN_SECRET> or legacy $ADMIN_TOK)
+   curl -sf -H "Authorization: Bearer ${ADMIN_TOK}" http://127.0.0.1:9090/admin/api/me
    curl -sf -X POST http://127.0.0.1:9090/admin/api/broadcast \
      -H "Authorization: Bearer ${ADMIN_TOK}" \
-     -H 'X-Admin-Actor: <operator>' \
      -H 'Content-Type: application/json' \
      -d '{"scope":"global","message":"Cutover smoke check"}'
    curl -sf -H "Authorization: Bearer ${ADMIN_TOK}" "http://127.0.0.1:9090/admin/api/audit?limit=5"
+   # Note: audit entry actor is bound strictly to authenticated principal ID ("legacy-admin" or <ADMIN_ID>)
    sudo stat -c '%a %U:%G %n' /srv/d2-realm/data/audit/admin-audit.ndjson
    # Expect: 600 d2realm:d2realm
    ```

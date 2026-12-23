@@ -27,8 +27,11 @@ import {
   type ServerEvent, type UnitType,
 } from '../../netproto/index.ts'
 import {
+  CHAT_INPUT_MAX_CHARS,
+  extractBncsReplyTarget113c,
   formatBncsChatEvent113c,
   formatInGameBncsChatEvent113c,
+  rewriteLobbyChatCommand113c,
   unwrapStormWin1252GbkString,
   type BncsChatEventFormatInput,
 } from '../../common/chat/chat-113c.ts'
@@ -457,6 +460,9 @@ export class OnlineSession {
 
   private readonly outboundCommandsLog: ClientCommand[] = []
   private readonly outboundBncsChatLog: string[] = []
+  /** Session-scoped reply targets persisted across `world.reset()` (lobby <-> game transitions). */
+  private lastIncomingWhisperTargetValue: string | null = null
+  private lastOutgoingWhisperTargetValue: string | null = null
   /** 1.13c D2Client 0x6fac43e0 SendPacket identical-packet dedupe (50/200 ms, one shared slot). */
   private readonly c2sDedupe = new C2sIdenticalPacketDedupe113c()
   private readonly stateListeners = new Set<(snapshot: OnlineSessionLobbySnapshot) => void>()
@@ -748,6 +754,11 @@ export class OnlineSession {
         this.audioRuntime.playUi(soundId)
       },
     })
+    this.hudModel.onBncsChatCommand = (command) => {
+      if (this.flow) {
+        this.sendBncsChatCommand(command)
+      }
+    }
     this.hudManager.worldPanels.onCloseNpcSpeech = () => {
       if (this.hudManager.tradeHallMode) return
       this.audioRuntime.onNpcDialogClose()
@@ -1243,6 +1254,8 @@ export class OnlineSession {
     this.disconnectReasonValue = null
     this.activeDisconnectErrorValue = null
     this.mcpLoggedInChar = null
+    this.lastIncomingWhisperTargetValue = null
+    this.lastOutgoingWhisperTargetValue = null
     this.usernameValue = params.username
     this.loginHostValue = (params.host ?? this.defaultHost).trim() || this.defaultHost
     this.setPhase('connecting')
@@ -1366,8 +1379,54 @@ export class OnlineSession {
     return await this.refreshCharacters()
   }
 
+  private restoreWhisperTargetsToWorld(): void {
+    if (this.lastIncomingWhisperTargetValue) {
+      this.world.recordIncomingWhisperTarget(this.lastIncomingWhisperTargetValue)
+    }
+    if (this.lastOutgoingWhisperTargetValue) {
+      this.world.recordOutgoingWhisperTarget(this.lastOutgoingWhisperTargetValue)
+    }
+  }
+
+  private getEffectiveLastWhisperTarget(): string | null {
+    return (
+      this.world.lastIncomingWhisperTarget ??
+      this.lastIncomingWhisperTargetValue ??
+      this.world.lastOutgoingWhisperTarget ??
+      this.lastOutgoingWhisperTargetValue
+    )
+  }
+
+  /**
+   * Enter Battle.net chat (`SID_ENTERCHAT 0x0A` / `/ws/chat` auth) on arriving in the lobby.
+   * Classic BNCS flows (`notifyJoin` present) also send `SID_JOINCHANNEL (0x0C, "Diablo II", 0x05)`
+   * per `Bnclient.dll 0x6ff2c62e..0x6ff2c678`; `RealmOnlineFlow` auto-joins its default channel on auth.
+   */
+  private async enterLobbyChat(flow: D2OnlineFlow): Promise<void> {
+    if (typeof flow.enterChat !== 'function') return
+    try {
+      await flow.enterChat()
+      if (
+        this.flow === flow &&
+        typeof flow.notifyJoin === 'function' &&
+        typeof flow.joinChannel === 'function'
+      ) {
+        await flow.joinChannel('Diablo II', 0x05)
+      }
+    } catch (err) {
+      if (this.sessionLostFor(flow)) {
+        throw this.sessionLostFor(flow)!
+      }
+      // Best-effort: do not block lobby entry if a mock or custom flow omits enterChat.
+      void err
+    }
+  }
+
   async selectCharacter(name: string): Promise<void> {
-    await this.lobbyOp('selectCharacter', 'mcp', (flow) => flow.selectCharacter(name))
+    await this.lobbyOp('selectCharacter', 'mcp', async (flow) => {
+      await flow.selectCharacter(name)
+      await this.enterLobbyChat(flow)
+    })
     this.selectedCharValue = name
     this.mcpLoggedInChar = name
     const charMeta = this.charactersValue.find((c) => c.name === name)
@@ -1401,33 +1460,60 @@ export class OnlineSession {
     }
   }
 
+  /**
+   * Leave Battle.net lobby chat (`SID_LEAVECHAT 0x10`, `Bnclient.dll 0x6ff2c4a0`) when returning
+   * from the lobby to character selection.
+   */
+  leaveLobbyChat(): void {
+    const flow = this.flow
+    if (flow && typeof flow.leaveChat === 'function') {
+      void flow.leaveChat().catch(() => {})
+    }
+  }
+
   async sendLobbyChat(text: string): Promise<void> {
-    const trimmed = text.trim()
-    if (!trimmed) return
-    if (trimmed.startsWith('/')) {
-      this.outboundBncsChatLog.push(trimmed)
+    const rewritten = rewriteLobbyChatCommand113c(
+      text,
+      this.getEffectiveLastWhisperTarget(),
+      this.world.lang,
+    )
+    if (rewritten.kind === 'noop') return
+    if (rewritten.kind === 'local_error') {
+      const entry = this.world.addSystemChatMessage(rewritten.text, rewritten.color)
+      this.hudModel.syncFromWorld()
+      const bncsEntry: ChatLogEntry = { ...entry, source: 'bncs' }
+      for (const listener of this.chatListeners) {
+        listener(bncsEntry)
+      }
+      return
+    }
+    const outgoing = rewritten.text
+    if (rewritten.whisperTarget) {
+      this.lastOutgoingWhisperTargetValue = rewritten.whisperTarget
+      this.world.recordOutgoingWhisperTarget(rewritten.whisperTarget)
+    }
+    if (outgoing.startsWith('/')) {
+      this.outboundBncsChatLog.push(outgoing)
       if (this.outboundBncsChatLog.length > 512) {
         this.outboundBncsChatLog.shift()
       }
     }
-    await this.lobbyOp('sendLobbyChat', 'bncs', (flow) => flow.sendChat(trimmed))
+    await this.lobbyOp('sendLobbyChat', 'bncs', (flow) => flow.sendChat(outgoing))
     // Slash commands (e.g. /ann, /w, /whoami, /friends) are BNCS server commands (`SID_CHATCOMMAND 0x0E`)
     // whose responses arrive asynchronously via `SID_CHATEVENT (0x0F)`; do not echo them as local room speech.
-    if (trimmed.startsWith('/')) return
-    const prevChatCount = this.world.chatLog.length
+    if (outgoing.startsWith('/')) return
+    const prevLastChatId = this.world.chatLog.at(-1)?.id ?? 0
     this.world.apply({
       type: 'Chat',
       kind: 'say',
       from: this.selectedCharValue || this.usernameValue || 'Player',
-      text: trimmed,
+      text: outgoing,
     })
-    if (this.world.chatLog.length > prevChatCount) {
-      const entry = this.world.chatLog[this.world.chatLog.length - 1]
-      if (entry) {
-        const bncsEntry: ChatLogEntry = { ...entry, source: 'bncs' }
-        for (const listener of this.chatListeners) {
-          listener(bncsEntry)
-        }
+    const entry = this.world.chatLog.at(-1)
+    if (entry && (entry.id ?? 0) > prevLastChatId) {
+      const bncsEntry: ChatLogEntry = { ...entry, source: 'bncs' }
+      for (const listener of this.chatListeners) {
+        listener(bncsEntry)
       }
     }
   }
@@ -1437,15 +1523,33 @@ export class OnlineSession {
    * from in-game chat (`D2Client.dll` `0x6fb20c27` -> `D2Multi.dll` `0x6f9db090` -> `Bnclient.dll` `0x6ff2c400`).
    */
   sendBncsChatCommand(command: string): boolean {
-    const trimmed = command.trim()
+    const trimmed = command.trim().slice(0, CHAT_INPUT_MAX_CHARS)
     if (!trimmed) return false
+    const whisperMatch = /^\/(?:whisper|msg|w|m)\s+(\S+)\s+[\s\S]+$/i.exec(trimmed)
+    if (whisperMatch?.[1]) {
+      const target = extractBncsReplyTarget113c(whisperMatch[1])
+      if (target) {
+        this.lastOutgoingWhisperTargetValue = target
+        this.world.recordOutgoingWhisperTarget(target)
+      }
+    }
     this.outboundBncsChatLog.push(trimmed)
     if (this.outboundBncsChatLog.length > 512) {
       this.outboundBncsChatLog.shift()
     }
     if (this.flow) {
-      void this.flow.sendChat(trimmed).catch(() => {
-        // Ignore transient BNCS send errors when in-game
+      void this.flow.sendChat(trimmed).catch((err: unknown) => {
+        const reason = err instanceof Error ? err.message : String(err)
+        const errText =
+          this.world.lang === 'CHI'
+            ? `戰網命令發送失敗：${reason}`
+            : `Battle.net command failed: ${reason}`
+        const entry = this.world.addSystemChatMessage(errText, 1)
+        this.hudModel.syncFromWorld()
+        const bncsEntry: ChatLogEntry = { ...entry, source: 'bncs' }
+        for (const listener of this.chatListeners) {
+          listener(bncsEntry)
+        }
       })
     }
     return true
@@ -1453,38 +1557,61 @@ export class OnlineSession {
 
   /**
    * Ingest an incoming Battle.net `SID_CHATEVENT (0x0F)` packet (e.g. `EID_BROADCAST 0x06` from `/ann`,
-   * `EID_INFO 0x12`, `EID_ERROR 0x13`, `EID_WHISPER 0x04`, `EID_WHISPERSENT 0x0A`, `EID_TALK 0x05`)
-   * into `ClientWorld`, `HudModel`, and `onChatMessage` listeners (`D2Client.dll` `0x6fb1fce0`).
+   * `EID_INFO 0x12`, `EID_ERROR 0x13`, `EID_WHISPER 0x04`, `EID_WHISPERSENT 0x0A`, `EID_TALK 0x05`,
+   * `EID_CHANNEL 0x07`) into `ClientWorld`, `HudModel`, and `onChatMessage` listeners (`D2Client.dll` `0x6fb1fce0`).
    */
   handleBncsChatEvent(ev: BncsChatEventFormatInput, nowMs = performance.now()): ChatLogEntry | null {
+    const isIncomingWhisper = ev.kind === 'whisper' || ev.eventId === 0x04
+    const isOutgoingWhisper = ev.kind === 'whisperSent' || ev.eventId === 0x0a
     // In a game the event goes through D2Client.dll 0x6FB1FCE0 (jump table 0x6FB1FFD8): one finished
     // line in colour 2 or 3, or nothing. The lobby formatting below belongs to the D2Multi chat box.
     if (this.phaseValue === 'ingame' && ev.eventId !== undefined) {
+      // Never allow squelched/ignored senders to display or hijack /r on the in-game system-line path.
+      if (
+        isIncomingWhisper &&
+        ev.username &&
+        (this.world.isPlayerSquelched(ev.username) || this.world.isPlayerIgnored(ev.username))
+      ) {
+        return null
+      }
       const line = formatInGameBncsChatEvent113c(
         ev.eventId,
         ev.username ?? '',
         unwrapStormWin1252GbkString(ev.text ?? ''),
         this.world.lang,
       )
-      if (!line) return null
-      const prevCount = this.world.chatLog.length
+      const recordInGameTarget = (): void => {
+        const replyTarget = extractBncsReplyTarget113c(ev.username ?? '')
+        if (!replyTarget) return
+        if (isIncomingWhisper) {
+          this.lastIncomingWhisperTargetValue = replyTarget
+          this.world.recordIncomingWhisperTarget(replyTarget)
+        } else if (isOutgoingWhisper) {
+          this.lastOutgoingWhisperTargetValue = replyTarget
+          this.world.recordOutgoingWhisperTarget(replyTarget)
+        }
+      }
+      if (!line) {
+        recordInGameTarget()
+        return null
+      }
+      const prevLastChatId = this.world.chatLog.at(-1)?.id ?? 0
       this.world.apply({ type: 'Chat', kind: 'system', eventType: 0x04, text: line.text, color: line.color }, nowMs)
       this.hudModel.syncFromWorld()
-      if (this.world.chatLog.length > prevCount) {
-        const entry = this.world.chatLog[this.world.chatLog.length - 1]
-        if (entry) {
-          const bncsEntry: ChatLogEntry = { ...entry, source: 'bncs' }
-          for (const listener of this.chatListeners) {
-            listener(bncsEntry)
-          }
-          return bncsEntry
+      const entry = this.world.chatLog.at(-1)
+      if (entry && (entry.id ?? 0) > prevLastChatId) {
+        recordInGameTarget()
+        const bncsEntry: ChatLogEntry = { ...entry, source: 'bncs' }
+        for (const listener of this.chatListeners) {
+          listener(bncsEntry)
         }
+        return bncsEntry
       }
       return null
     }
     const formatted = formatBncsChatEvent113c(ev, this.world.lang)
     if (!formatted) return null
-    const prevCount = this.world.chatLog.length
+    const prevLastChatId = this.world.chatLog.at(-1)?.id ?? 0
     if (formatted.kind === 'whisper') {
       this.world.apply(
         {
@@ -1522,15 +1649,29 @@ export class OnlineSession {
       )
     }
     this.hudModel.syncFromWorld()
-    if (this.world.chatLog.length > prevCount) {
-      const entry = this.world.chatLog[this.world.chatLog.length - 1]
-      if (entry) {
-        const bncsEntry: ChatLogEntry = { ...entry, source: 'bncs' }
-        for (const listener of this.chatListeners) {
-          listener(bncsEntry)
+    const entry = this.world.chatLog.at(-1)
+    if (entry && (entry.id ?? 0) > prevLastChatId) {
+      // Only update /r reply targets once world.apply accepts the whisper (never for squelched/ignored senders).
+      if (isIncomingWhisper) {
+        const replyTarget = extractBncsReplyTarget113c(ev.username ?? formatted.sender)
+        if (replyTarget) {
+          this.lastIncomingWhisperTargetValue = replyTarget
         }
-        return bncsEntry
+      } else if (isOutgoingWhisper) {
+        const replyTarget = extractBncsReplyTarget113c(ev.username ?? formatted.sender)
+        if (replyTarget) {
+          this.lastOutgoingWhisperTargetValue = replyTarget
+        }
       }
+      const bncsEntry: ChatLogEntry = {
+        ...entry,
+        source: 'bncs',
+        ...(formatted.channelName ? { channelName: formatted.channelName } : {}),
+      }
+      for (const listener of this.chatListeners) {
+        listener(bncsEntry)
+      }
+      return bncsEntry
     }
     return null
   }
@@ -1652,6 +1793,10 @@ export class OnlineSession {
       this.resetForGameInit()
       try {
         let adapter: GameServerAdapter
+        const enteredPassword =
+          request.mode === 'create'
+            ? (effectiveSpec!.password ?? '').trim()
+            : (request.password ?? '').trim()
         if (request.mode === 'create') {
           await flow.createGame(effectiveSpec!)
           adapter = await flow.joinGame(effectiveSpec!.name, effectiveSpec!.password ?? '')
@@ -1661,6 +1806,12 @@ export class OnlineSession {
 
         this.activeGameNameValue = targetGameName
         this.acquireOrRefreshActiveCharLease(targetGameName)
+        if (typeof flow.leaveChat === 'function') {
+          void flow.leaveChat().catch(() => {})
+        }
+        if (typeof flow.notifyJoin === 'function') {
+          void flow.notifyJoin(targetGameName, enteredPassword).catch(() => {})
+        }
         this.attachGameServer(adapter)
         return adapter
       } catch (err) {
@@ -1801,7 +1952,14 @@ export class OnlineSession {
   private resetForGameInit(): void {
     const savedName = this.world.self.name
     const savedClass = this.world.self.charClass
+    if (this.world.lastIncomingWhisperTarget) {
+      this.lastIncomingWhisperTargetValue = this.world.lastIncomingWhisperTarget
+    }
+    if (this.world.lastOutgoingWhisperTarget) {
+      this.lastOutgoingWhisperTargetValue = this.world.lastOutgoingWhisperTarget
+    }
     this.world.reset()
+    this.restoreWhisperTargetsToWorld()
     this.worldPausedValue = false
     this.worldPauseStartMs = null
     this.worldPausedAccumMs = 0
@@ -2075,6 +2233,9 @@ export class OnlineSession {
     // `leaveToLobby` reports a BNCS/MCP loss deferred during the game; that already ended the session.
     if (flow && this.sessionLostFor(flow)) return
     this.setPhase(flow ? 'lobby' : 'idle')
+    if (flow && this.flow === flow) {
+      void this.enterLobbyChat(flow).catch(() => {})
+    }
     if (afterGameClosedError !== null) throw afterGameClosedError
   }
 
@@ -2087,8 +2248,15 @@ export class OnlineSession {
     const savedName = this.world.self.name
     const savedClass = this.world.self.charClass
     const savedDifficulty = this.world.difficulty
+    if (this.world.lastIncomingWhisperTarget) {
+      this.lastIncomingWhisperTargetValue = this.world.lastIncomingWhisperTarget
+    }
+    if (this.world.lastOutgoingWhisperTarget) {
+      this.lastOutgoingWhisperTargetValue = this.world.lastOutgoingWhisperTarget
+    }
     this.minimap?.closeSinglePlayerMapSession113c()
     this.world.reset()
+    this.restoreWhisperTargetsToWorld()
     this.clientActLoaded = false
     this.pendingPreAssignHandshake = null
     this.world.self.name = savedName

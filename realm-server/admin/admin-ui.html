@@ -144,6 +144,10 @@
       border-color: rgba(212, 175, 100, 0.42);
     }
 
+    .nav-btn.nav-btn-restricted {
+      opacity: 0.58;
+    }
+
     .nav-badge {
       font-family: var(--font-mono);
       font-size: 11px;
@@ -182,6 +186,67 @@
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+
+    #actor-display {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+
+    .principal-badges {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+
+    .rbac-banner {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 13px;
+      margin-bottom: 14px;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      border: 1px solid rgba(90, 158, 230, 0.42);
+      background: var(--sky-dim);
+      color: #b7d7f9;
+    }
+
+    .rbac-empty-card {
+      border-color: rgba(226, 162, 59, 0.45);
+      border-top: 2px solid var(--amber);
+      background: var(--bg-surface);
+    }
+
+    .inline-alert.rbac-notice {
+      margin-top: 0;
+      margin-bottom: 10px;
+      border-color: rgba(226, 162, 59, 0.42);
+      background: var(--amber-dim);
+      color: #f3d28c;
+    }
+
+    .input:disabled, .select:disabled, .textarea:disabled, .mock-range:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .mock-switch.disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .mock-chip-x:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+    }
+
+    .toggle-label.rbac-disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
     }
 
     /* Main Workspace (isolated scroll context) */
@@ -1158,10 +1223,14 @@
       </nav>
 
       <div class="sidebar-footer">
-        <div data-i18n="sidebar.operator">Localhost Operator</div>
+        <div data-i18n="sidebar.operator">Authenticated Admin</div>
         <div class="actor-chip">
-          <span id="actor-display">admin</span>
+          <span id="actor-display">—</span>
           <span class="dim">v1.13c</span>
+        </div>
+        <div class="principal-badges">
+          <span class="badge badge-muted hidden" id="role-badge"></span>
+          <span class="badge badge-warn hidden" id="legacy-token-badge" data-i18n="role.legacyBadge">LEGACY</span>
         </div>
         <button class="btn btn-sm" id="btn-auth-open" type="button" data-i18n="auth.setToken">Set Token</button>
         <button class="btn btn-sm btn-danger hidden" id="btn-sign-out" type="button" data-i18n="auth.signOut">Sign Out</button>
@@ -1186,8 +1255,12 @@
       </header>
 
       <main class="content">
+        <div class="rbac-banner hidden" id="rbac-readonly-banner" role="status"></div>
+        <div class="card rbac-empty-card hidden" id="rbac-no-tabs-notice" role="status"></div>
+
         <!-- 1. STATUS TAB -->
         <section class="tab-panel active" id="tab-status">
+          <div class="inline-alert rbac-notice hidden" id="status-rbac-notice"></div>
           <div class="kpi-grid" id="status-kpis"></div>
 
           <div class="card" id="drain-control-card">
@@ -1198,6 +1271,8 @@
               </div>
               <span class="muted" data-i18n="drain.subtitle">Blocks new game creation (503 SERVER_DRAINING) while active rooms finish</span>
             </div>
+
+            <div class="inline-alert rbac-notice hidden" id="drain-rbac-notice"></div>
 
             <div class="drain-banner hidden" id="drain-active-banner">
               <div class="drain-banner-main">
@@ -1282,6 +1357,7 @@
 
         <!-- 2. ROOMS TAB -->
         <section class="tab-panel" id="tab-rooms">
+          <div class="inline-alert rbac-notice hidden" id="rooms-rbac-notice"></div>
           <div class="card">
             <div class="card-header">
               <h2 class="card-title" data-i18n="rooms.activeTitle">Active Game Rooms</h2>
@@ -1437,6 +1513,7 @@
 
         <!-- 3. PLAYERS TAB -->
         <section class="tab-panel" id="tab-players">
+          <div class="inline-alert rbac-notice hidden" id="players-rbac-notice"></div>
           <div class="card">
             <div class="card-header">
               <h2 class="card-title" data-i18n="players.title">Online In-Game Players</h2>
@@ -1444,6 +1521,7 @@
                 <input class="input" id="players-kick-reason" type="text" maxlength="200" placeholder="Default kick reason..." data-i18n-placeholder="players.kickReasonPlaceholder" value="Kicked by administrator" style="width: 220px;" />
               </div>
             </div>
+            <div class="inline-alert rbac-notice hidden" id="players-kick-rbac-notice"></div>
             <div class="table-wrap">
               <table>
                 <thead>
@@ -1469,6 +1547,7 @@
 
         <!-- 4. SAVES TAB -->
         <section class="tab-panel" id="tab-saves">
+          <div class="inline-alert rbac-notice hidden" id="saves-rbac-notice"></div>
           <div class="card">
             <div class="card-header">
               <h2 class="card-title" data-i18n="saves.lookupTitle">Character Save Lookup (.d2s)</h2>
@@ -1516,6 +1595,7 @@
               <div class="card-header">
                 <h2 class="card-title" data-i18n="saves.importTitle">Import Replacement .d2s (Max 32 KiB)</h2>
               </div>
+              <div class="inline-alert rbac-notice hidden" id="saves-import-rbac-notice"></div>
               <form id="save-import-form">
                 <div class="field" style="margin-bottom: 10px;">
                   <label for="save-import-file" data-i18n="saves.selectFile">Select .d2s Save File</label>
@@ -1552,6 +1632,7 @@
                   <span data-i18n="saves.kickFirstShort">kickFirst</span>
                 </label>
               </div>
+              <div class="inline-alert rbac-notice hidden" id="saves-rollback-rbac-notice"></div>
               <div class="table-wrap" style="max-height: 240px; overflow-y: auto;">
                 <table>
                   <thead>
@@ -1577,6 +1658,7 @@
             <div class="card-header">
               <h2 class="card-title" data-i18n="bc.title">Send Realm Broadcast (S2C 0x26 / ChatEvent)</h2>
             </div>
+            <div class="inline-alert rbac-notice hidden" id="bc-rbac-notice"></div>
             <form id="broadcast-form">
               <div class="form-grid">
                 <div class="field">
@@ -1661,6 +1743,7 @@
 
         <!-- 6. ACCOUNTS TAB -->
         <section class="tab-panel" id="tab-accounts">
+          <div class="inline-alert rbac-notice hidden" id="accounts-rbac-notice"></div>
           <div class="card">
             <div class="card-header">
               <h2 class="card-title" data-i18n="acct.title">Realm Accounts</h2>
@@ -1710,6 +1793,7 @@
                 <div class="card-header">
                   <h3 class="card-title" data-i18n="acct.moderationTitle">Moderation (Ban / Unban)</h3>
                 </div>
+                <div class="inline-alert rbac-notice hidden" id="acct-ban-rbac-notice"></div>
                 <div class="form-row">
                   <input class="input" id="acct-ban-reason" type="text" maxlength="200" placeholder="Ban reason (optional)" data-i18n-placeholder="acct.banReasonPlaceholder" style="flex: 1 1 160px;" />
                   <button class="btn btn-sm btn-danger" id="btn-acct-ban" type="button" data-i18n="acct.banBtn">Ban &amp; Disconnect</button>
@@ -1721,6 +1805,7 @@
                 <div class="card-header">
                   <h3 class="card-title" data-i18n="acct.resetPwTitle">Reset Password (scrypt-v1)</h3>
                 </div>
+                <div class="inline-alert rbac-notice hidden" id="acct-pw-rbac-notice"></div>
                 <form class="form-row" id="acct-reset-pw-form">
                   <input class="input" id="acct-new-password" type="password" minlength="3" maxlength="128" autocomplete="new-password" placeholder="New case-sensitive password" data-i18n-placeholder="acct.newPwPlaceholder" style="flex: 1 1 160px;" />
                   <button class="btn btn-sm btn-primary" type="submit" data-i18n="acct.resetPwBtn">Reset Password</button>
@@ -1748,6 +1833,7 @@
 
         <!-- 7. AUDIT LOG TAB -->
         <section class="tab-panel" id="tab-audit">
+          <div class="inline-alert rbac-notice hidden" id="audit-rbac-notice"></div>
           <div class="card">
             <div class="card-header">
               <h2 class="card-title" data-i18n="audit.title">Append-Only Admin Audit Log</h2>
@@ -1797,15 +1883,15 @@
         <h2 class="modal-title" id="auth-modal-title" data-i18n="auth.modalTitle">Admin Authentication</h2>
         <button class="btn btn-sm" id="auth-lang-toggle-btn" type="button" title="Switch language" aria-label="Switch language">EN / 中</button>
       </div>
-      <p class="modal-desc" data-i18n="auth.modalDesc">Enter the Realm Admin Bearer token. It is stored strictly in this tab's sessionStorage and sent only in the Authorization header.</p>
+      <p class="modal-desc" data-i18n="auth.modalDesc">Sign in with an Admin ID + Secret, a pre-composed id:secret credential, or a legacy Bearer token. Stored strictly in this tab's sessionStorage and sent only in the Authorization header.</p>
       <form id="auth-form">
         <div class="field" style="margin-bottom: 10px;">
-          <label for="auth-token-input" data-i18n="auth.tokenLabel">Bearer Token</label>
-          <input class="input mono" id="auth-token-input" type="password" autocomplete="off" required placeholder="Paste admin token..." data-i18n-placeholder="auth.tokenPlaceholder" />
+          <label for="auth-id-input" data-i18n="auth.idLabel">Admin ID (Optional)</label>
+          <input class="input mono" id="auth-id-input" type="text" maxlength="64" autocomplete="username" pattern="[A-Za-z0-9._@-]*" placeholder="alice (leave blank for full id:secret or legacy token)" data-i18n-placeholder="auth.idPlaceholder" />
         </div>
         <div class="field">
-          <label for="auth-actor-input" data-i18n="auth.actorLabel">Operator Actor (Audit Log)</label>
-          <input class="input mono" id="auth-actor-input" type="text" maxlength="64" pattern="[A-Za-z0-9._@-]*" placeholder="admin" />
+          <label for="auth-token-input" data-i18n="auth.tokenLabel">Secret / Bearer Token</label>
+          <input class="input mono" id="auth-token-input" type="password" autocomplete="current-password" required placeholder="Enter admin secret or full token..." data-i18n-placeholder="auth.tokenPlaceholder" />
         </div>
         <div id="auth-error" class="inline-alert error hidden"></div>
         <div class="modal-actions">
@@ -1863,9 +1949,34 @@
       'use strict';
 
       var TOKEN_KEY = 'd2realm_admin_token';
-      var ACTOR_KEY = 'd2realm_admin_actor';
       var LANG_STORAGE_KEY = 'd2realm_admin_lang';
       var MOCK_ROOM_ID = 'mock-1';
+
+      var TAB_ORDER = ['status', 'rooms', 'players', 'saves', 'broadcast', 'accounts', 'audit'];
+
+      var TAB_ACCESS_PERM = {
+        status: 'overview:read',
+        rooms: 'rooms:read',
+        players: 'players:read',
+        saves: 'saves:read',
+        broadcast: 'broadcast:send',
+        accounts: 'accounts:read',
+        audit: 'audit:read'
+      };
+
+      var MUTATING_PERMS = [
+        'rooms:close',
+        'rooms:control',
+        'rooms:control_sandbox',
+        'players:kick',
+        'players:ban',
+        'players:password_reset',
+        'saves:write',
+        'broadcast:send',
+        'motd:write',
+        'world_events:write',
+        'server:drain'
+      ];
 
       var TAB_META_KEYS = {
         status: ['tab.status.title', 'tab.status.sub'],
@@ -1895,21 +2006,34 @@
           'nav.broadcast': 'Broadcast',
           'nav.accounts': 'Accounts',
           'nav.audit': 'Audit Log',
-          'sidebar.operator': 'Localhost Operator',
+          'sidebar.operator': 'Authenticated Admin',
           'auth.setToken': 'Set Token',
           'auth.changeToken': 'Change Token',
           'auth.signOut': 'Sign Out',
           'auth.modalTitle': 'Admin Authentication',
-          'auth.modalDesc': 'Enter the Realm Admin Bearer token. It is stored strictly in this tab\'s sessionStorage and sent only in the Authorization header.',
-          'auth.tokenLabel': 'Bearer Token',
-          'auth.tokenPlaceholder': 'Paste admin token...',
-          'auth.actorLabel': 'Operator Actor (Audit Log)',
+          'auth.modalDesc': 'Sign in with an Admin ID + Secret, a pre-composed id:secret credential, or a legacy Bearer token. Stored strictly in this tab\'s sessionStorage and sent only in the Authorization header.',
+          'auth.idLabel': 'Admin ID (Optional)',
+          'auth.idPlaceholder': 'alice (leave blank for full id:secret or legacy token)',
+          'auth.tokenLabel': 'Secret / Bearer Token',
+          'auth.tokenPlaceholder': 'Enter admin secret or full token...',
+          'auth.tokenDescMulti': 'Supports multi-admin (Admin ID + Secret) and legacy single-token authentication.',
           'auth.unlockBtn': 'Unlock Console',
           'auth.errInvalid': 'Invalid or rejected Bearer token (401).',
           'auth.errRequired': 'Authentication required',
           'auth.errFailed': 'Authentication failed',
           'auth.toastSuccess': 'Authenticated with Realm Admin API.',
           'auth.toastSignedOut': 'Cleared Bearer token from sessionStorage.',
+          'role.viewer': 'VIEWER',
+          'role.moderator': 'MODERATOR',
+          'role.superadmin': 'SUPERADMIN',
+          'role.legacyBadge': 'LEGACY',
+          'rbac.readonlyBanner': 'Read-only session ({role}): mutating controls are disabled for your account.',
+          'rbac.noPermTooltip': 'Requires permission "{perm}" (current role: {role})',
+          'rbac.requiresPerm': 'Restricted: role "{role}" lacks "{perm}" permission.',
+          'rbac.errForbidden': 'Permission denied: role "{role}" lacks "{perm}" (403)',
+          'rbac.errForbiddenGeneric': 'Permission denied (403).',
+          'rbac.tabDenied': 'Access denied for this tab: role "{role}" lacks "{perm}" permission.',
+          'rbac.noTabsNotice': 'Signed in as "{id}" ({role}), but this account has no console tab permissions (for example, /admin/metrics scrape-only credentials).',
           'topbar.autoRefresh': 'Auto-refresh (5s)',
           'topbar.refresh': 'Refresh',
           'topbar.updated': 'Updated {time}Z',
@@ -2547,21 +2671,34 @@
           'nav.broadcast': '广播',
           'nav.accounts': '账号',
           'nav.audit': '审计日志',
-          'sidebar.operator': '本地管理员',
+          'sidebar.operator': '当前管理员',
           'auth.setToken': '设置令牌',
           'auth.changeToken': '更换令牌',
           'auth.signOut': '退出登录',
           'auth.modalTitle': '管理员认证',
-          'auth.modalDesc': '请输入战网管理 Bearer 令牌。令牌仅保存在当前标签页的 sessionStorage 中，且仅通过 Authorization 请求头发送。',
-          'auth.tokenLabel': 'Bearer 令牌',
-          'auth.tokenPlaceholder': '粘贴管理员令牌...',
-          'auth.actorLabel': '操作人标识（审计日志）',
+          'auth.modalDesc': '请使用管理员 ID + 密钥、完整的 id:secret 凭据或旧版单令牌登录。凭据仅保存在当前标签页的 sessionStorage 中，且仅通过 Authorization 请求头发送。',
+          'auth.idLabel': '管理员 ID（可选）',
+          'auth.idPlaceholder': 'alice（粘贴完整 id:secret 或旧版单令牌时可留空）',
+          'auth.tokenLabel': '密钥 / Bearer 令牌',
+          'auth.tokenPlaceholder': '输入管理员密钥或完整令牌...',
+          'auth.tokenDescMulti': '支持多管理员账号（管理员 ID + 密钥）与旧版单令牌认证。',
           'auth.unlockBtn': '解锁控制台',
           'auth.errInvalid': 'Bearer 令牌无效或被拒绝（401）。',
           'auth.errRequired': '需要管理员认证',
           'auth.errFailed': '认证失败',
           'auth.toastSuccess': '已通过战网管理 API 认证。',
           'auth.toastSignedOut': '已清除 sessionStorage 中的 Bearer 令牌。',
+          'role.viewer': '只读观察员',
+          'role.moderator': '版主',
+          'role.superadmin': '超级管理员',
+          'role.legacyBadge': '兼容令牌',
+          'rbac.readonlyBanner': '只读会话（{role}）：当前账号已禁用所有变更类管理操作。',
+          'rbac.noPermTooltip': '需要「{perm}」权限（当前角色：{role}）',
+          'rbac.requiresPerm': '权限受限：角色「{role}」缺少「{perm}」权限。',
+          'rbac.errForbidden': '权限不足：角色「{role}」缺少「{perm}」权限（403）',
+          'rbac.errForbiddenGeneric': '权限不足（403）。',
+          'rbac.tabDenied': '无权访问此标签页：角色「{role}」缺少「{perm}」权限。',
+          'rbac.noTabsNotice': '已以「{id}」（{role}）身份登录，但该账号没有控制台标签页访问权限（例如仅限抓取 /admin/metrics 的凭据）。',
           'topbar.autoRefresh': '自动刷新 (5秒)',
           'topbar.refresh': '刷新',
           'topbar.updated': '更新于 {time}Z',
@@ -3202,6 +3339,8 @@
       var state = {
         lang: getInitialLang(),
         activeTab: 'status',
+        me: null,
+        permSet: null,
         connMode: '',
         connKey: 'conn.locked',
         connRaw: '',
@@ -3279,20 +3418,278 @@
         } catch (_) {}
       }
 
-      function getActor() {
-        try {
-          var raw = sessionStorage.getItem(ACTOR_KEY) || 'admin';
-          var cleaned = raw.replace(/[^A-Za-z0-9._@-]/g, '').slice(0, 64);
-          return cleaned || 'admin';
-        } catch (_) {
-          return 'admin';
+      function formatRole(role) {
+        var r = String(role || '').toLowerCase();
+        var key = 'role.' + r;
+        return Object.prototype.hasOwnProperty.call(I18N.en, key) ? t(key) : String(role || '');
+      }
+
+      function roleBadgeVariant(role) {
+        var r = String(role || '').toLowerCase();
+        if (r === 'superadmin') return 'gold';
+        if (r === 'moderator') return 'sky';
+        return 'muted';
+      }
+
+      function hasPerm(perm) {
+        return Boolean(state.permSet && state.permSet.has(perm));
+      }
+
+      function isReadOnlyPrincipal() {
+        if (!state.me || !state.permSet) return false;
+        for (var i = 0; i < MUTATING_PERMS.length; i++) {
+          if (state.permSet.has(MUTATING_PERMS[i])) return false;
+        }
+        return true;
+      }
+
+      function getAccessibleTabs() {
+        var list = [];
+        for (var i = 0; i < TAB_ORDER.length; i++) {
+          var tab = TAB_ORDER[i];
+          if (hasPerm(TAB_ACCESS_PERM[tab])) list.push(tab);
+        }
+        return list;
+      }
+
+      function noPermTooltipText(perm) {
+        var roleLabel = state.me ? formatRole(state.me.role) : '—';
+        return t('rbac.noPermTooltip', { perm: perm, role: roleLabel });
+      }
+
+      function clearRbacDisabled(node, keepDisabled) {
+        if (!node) return;
+        node.disabled = Boolean(keepDisabled);
+        node.removeAttribute('aria-disabled');
+        if (node.getAttribute('data-rbac-titled') === '1') {
+          node.removeAttribute('title');
+          node.removeAttribute('data-rbac-titled');
+        }
+        var parentLbl = node.parentElement;
+        if (parentLbl && parentLbl.classList.contains('toggle-label')) {
+          parentLbl.classList.remove('rbac-disabled');
+          if (parentLbl.getAttribute('data-rbac-titled') === '1') {
+            parentLbl.removeAttribute('title');
+            parentLbl.removeAttribute('data-rbac-titled');
+          }
         }
       }
 
-      function setActor(actor) {
-        var cleaned = String(actor || '').replace(/[^A-Za-z0-9._@-]/g, '').slice(0, 64) || 'admin';
-        try { sessionStorage.setItem(ACTOR_KEY, cleaned); } catch (_) {}
-        $('actor-display').textContent = cleaned;
+      function applyRbacDisabled(node, perm, opts) {
+        if (!node) return false;
+        var allowed = hasPerm(perm);
+        var extraDisabled = Boolean(opts && opts.extraDisabled);
+        var extraTitle = (opts && opts.extraTitle !== undefined) ? opts.extraTitle : null;
+        var shouldDisable = !allowed || extraDisabled;
+        node.disabled = shouldDisable;
+        var tip = !allowed ? noPermTooltipText(perm) : '';
+        if (!allowed) {
+          node.setAttribute('aria-disabled', 'true');
+          node.title = tip;
+          node.setAttribute('data-rbac-titled', '1');
+        } else {
+          node.removeAttribute('aria-disabled');
+          if (extraTitle !== null) {
+            if (extraTitle) node.title = extraTitle;
+            else node.removeAttribute('title');
+          } else if (node.getAttribute('data-rbac-titled') === '1') {
+            node.removeAttribute('title');
+          }
+          node.removeAttribute('data-rbac-titled');
+        }
+        var parentLbl = node.parentElement;
+        if (parentLbl && parentLbl.classList.contains('toggle-label')) {
+          parentLbl.classList.toggle('rbac-disabled', !allowed);
+          if (!allowed) {
+            parentLbl.title = tip;
+            parentLbl.setAttribute('data-rbac-titled', '1');
+          } else if (parentLbl.getAttribute('data-rbac-titled') === '1') {
+            parentLbl.removeAttribute('title');
+            parentLbl.removeAttribute('data-rbac-titled');
+          }
+        }
+        return allowed;
+      }
+
+      function renderRbacNotice(elId, show, perm, msgKey) {
+        var box = $(elId);
+        if (!box) return;
+        if (!show || !state.me) {
+          box.classList.add('hidden');
+          box.textContent = '';
+          return;
+        }
+        box.textContent = t(msgKey || 'rbac.requiresPerm', {
+          perm: perm,
+          role: formatRole(state.me.role)
+        });
+        box.classList.remove('hidden');
+      }
+
+      function renderPrincipalIdentity() {
+        var actorEl = $('actor-display');
+        var roleEl = $('role-badge');
+        var legacyEl = $('legacy-token-badge');
+        if (!state.me) {
+          actorEl.textContent = '—';
+          actorEl.removeAttribute('title');
+          roleEl.className = 'badge badge-muted hidden';
+          roleEl.textContent = '';
+          legacyEl.classList.add('hidden');
+          return;
+        }
+        actorEl.textContent = state.me.id || '—';
+        if (state.me.displayName) {
+          actorEl.title = state.me.displayName;
+        } else {
+          actorEl.removeAttribute('title');
+        }
+        roleEl.className = 'badge badge-' + roleBadgeVariant(state.me.role);
+        roleEl.textContent = formatRole(state.me.role);
+        legacyEl.textContent = t('role.legacyBadge');
+        legacyEl.classList.toggle('hidden', !state.me.legacySingleToken);
+      }
+
+      function applyRbacUi() {
+        var authed = Boolean(state.me);
+        var accessible = authed ? getAccessibleTabs() : null;
+        var noTabs = Boolean(authed && accessible.length === 0);
+
+        var noTabsEl = $('rbac-no-tabs-notice');
+        if (noTabs) {
+          noTabsEl.textContent = t('rbac.noTabsNotice', {
+            id: state.me.id || '—',
+            role: formatRole(state.me.role)
+          });
+          noTabsEl.classList.remove('hidden');
+        } else {
+          noTabsEl.classList.add('hidden');
+          noTabsEl.textContent = '';
+        }
+
+        var roBanner = $('rbac-readonly-banner');
+        if (authed && !noTabs && isReadOnlyPrincipal()) {
+          roBanner.textContent = t('rbac.readonlyBanner', { role: formatRole(state.me.role) });
+          roBanner.classList.remove('hidden');
+        } else {
+          roBanner.classList.add('hidden');
+          roBanner.textContent = '';
+        }
+
+        var navBtns = $('sidebar-nav').querySelectorAll('.nav-btn');
+        for (var i = 0; i < navBtns.length; i++) {
+          var nb = navBtns[i];
+          var tab = nb.getAttribute('data-tab');
+          var tabPerm = TAB_ACCESS_PERM[tab];
+          var tabAllowed = !authed || !tabPerm || hasPerm(tabPerm);
+          nb.classList.toggle('nav-btn-restricted', Boolean(authed && !tabAllowed));
+          if (authed && !tabAllowed) {
+            nb.title = noPermTooltipText(tabPerm);
+            nb.setAttribute('data-rbac-titled', '1');
+          } else if (nb.getAttribute('data-rbac-titled') === '1') {
+            nb.removeAttribute('title');
+            nb.removeAttribute('data-rbac-titled');
+          }
+          nb.classList.toggle('active', !noTabs && tab === state.activeTab);
+        }
+
+        var panels = document.querySelectorAll('.tab-panel');
+        for (var p = 0; p < panels.length; p++) {
+          panels[p].classList.toggle('active', !noTabs && panels[p].id === 'tab-' + state.activeTab);
+        }
+
+        renderRbacNotice('status-rbac-notice', Boolean(authed && !hasPerm('overview:read')), 'overview:read', 'rbac.tabDenied');
+        renderRbacNotice('rooms-rbac-notice', Boolean(authed && !hasPerm('rooms:read')), 'rooms:read', 'rbac.tabDenied');
+        renderRbacNotice('players-rbac-notice', Boolean(authed && !hasPerm('players:read')), 'players:read', 'rbac.tabDenied');
+        renderRbacNotice('saves-rbac-notice', Boolean(authed && !hasPerm('saves:read')), 'saves:read', 'rbac.tabDenied');
+        renderRbacNotice('accounts-rbac-notice', Boolean(authed && !hasPerm('accounts:read')), 'accounts:read', 'rbac.tabDenied');
+        renderRbacNotice('audit-rbac-notice', Boolean(authed && !hasPerm('audit:read')), 'audit:read', 'rbac.tabDenied');
+
+        renderDrainCard();
+
+        renderRbacNotice('players-kick-rbac-notice', Boolean(authed && hasPerm('players:read') && !hasPerm('players:kick')), 'players:kick');
+        applyRbacDisabled($('players-kick-reason'), 'players:kick');
+
+        applyRbacDisabled($('save-char-input'), 'saves:read');
+        applyRbacDisabled($('save-lookup-form').querySelector('button[type="submit"]'), 'saves:read');
+        applyRbacDisabled($('btn-saves-list-reload'), 'saves:read');
+        applyRbacDisabled($('btn-save-export'), 'saves:read');
+
+        renderRbacNotice('saves-import-rbac-notice', Boolean(authed && !hasPerm('saves:write')), 'saves:write');
+        applyRbacDisabled($('save-import-file'), 'saves:write');
+        applyRbacDisabled($('save-import-format'), 'saves:write');
+        applyRbacDisabled($('save-import-reason'), 'saves:write');
+        applyRbacDisabled($('save-import-kick'), 'saves:write');
+        applyRbacDisabled($('save-import-form').querySelector('button[type="submit"]'), 'saves:write');
+
+        renderRbacNotice('saves-rollback-rbac-notice', Boolean(authed && !hasPerm('saves:write')), 'saves:write');
+        applyRbacDisabled($('save-rollback-kick'), 'saves:write');
+
+        renderRbacNotice('bc-rbac-notice', Boolean(authed && !hasPerm('broadcast:send')), 'broadcast:send');
+        applyRbacDisabled($('bc-scope'), 'broadcast:send');
+        applyRbacDisabled($('bc-gameid'), 'broadcast:send');
+        applyRbacDisabled($('bc-channel'), 'broadcast:send');
+        applyRbacDisabled($('bc-color'), 'broadcast:send');
+        applyRbacDisabled($('bc-chattype'), 'broadcast:send');
+        applyRbacDisabled($('bc-sender'), 'broadcast:send');
+        applyRbacDisabled($('bc-message'), 'broadcast:send');
+        applyRbacDisabled($('broadcast-form').querySelector('button[type="submit"]'), 'broadcast:send');
+
+        applyRbacDisabled($('accounts-search-input'), 'accounts:read');
+        applyRbacDisabled($('accounts-search-form').querySelector('button[type="submit"]'), 'accounts:read');
+        applyRbacDisabled($('btn-acct-prev'), 'accounts:read', { extraDisabled: state.acctOffset <= 0 });
+        applyRbacDisabled($('btn-acct-next'), 'accounts:read', { extraDisabled: state.acctOffset + state.acctLimit >= state.acctTotal });
+
+        renderRbacNotice('acct-ban-rbac-notice', Boolean(authed && !hasPerm('players:ban')), 'players:ban');
+        applyRbacDisabled($('acct-ban-reason'), 'players:ban');
+        applyRbacDisabled($('btn-acct-ban'), 'players:ban');
+        applyRbacDisabled($('btn-acct-unban'), 'players:ban');
+
+        renderRbacNotice('acct-pw-rbac-notice', Boolean(authed && !hasPerm('players:password_reset')), 'players:password_reset');
+        applyRbacDisabled($('acct-new-password'), 'players:password_reset');
+        applyRbacDisabled($('acct-reset-pw-form').querySelector('button[type="submit"]'), 'players:password_reset');
+
+        applyRbacDisabled($('audit-filter-input'), 'audit:read');
+        applyRbacDisabled($('audit-status-filter'), 'audit:read');
+        applyRbacDisabled($('audit-limit-select'), 'audit:read');
+      }
+
+      function buildForbiddenError(data) {
+        var errObj = (data && data.error && typeof data.error === 'object') ? data.error : {};
+        var reqPerm = (data && data.requiredPermission) || errObj.requiredPermission || '';
+        var roleVal = (data && data.role) || errObj.role || (state.me ? state.me.role : '');
+        var code = (data && data.code) || errObj.code || 'INSUFFICIENT_PERMISSION';
+        var msg;
+        if (reqPerm) {
+          msg = t('rbac.errForbidden', { role: formatRole(roleVal || 'unknown'), perm: reqPerm });
+        } else {
+          msg = (data && data.message) || errObj.message || t('rbac.errForbiddenGeneric');
+        }
+        var err = new Error(msg);
+        err.status = 403;
+        err.code = code;
+        err.requiredPermission = reqPerm;
+        err.role = roleVal;
+        err.isForbidden403 = true;
+        return err;
+      }
+
+      function loadMe() {
+        return apiFetch('/admin/api/me').then(function (data) {
+          var perms = Array.isArray(data.permissions) ? data.permissions : [];
+          state.me = {
+            id: String(data.id || ''),
+            role: String(data.role || 'viewer'),
+            permissions: perms.slice(),
+            legacySingleToken: Boolean(data.legacySingleToken),
+            displayName: data.displayName ? String(data.displayName) : ''
+          };
+          state.permSet = new Set(perms);
+          setConnState('online', 'conn.connected');
+          renderPrincipalIdentity();
+          applyRbacUi();
+          return state.me;
+        });
       }
 
       function toast(message, kind) {
@@ -3444,8 +3841,8 @@
       }
 
       function openAuthModal(errKeyOrRaw, isRaw) {
+        $('auth-id-input').value = '';
         $('auth-token-input').value = '';
-        $('auth-actor-input').value = getActor();
         if (errKeyOrRaw) {
           state.lastAuthError = isRaw ? { raw: String(errKeyOrRaw) } : { key: errKeyOrRaw };
         } else {
@@ -3453,7 +3850,7 @@
         }
         renderAuthError();
         $('auth-modal').classList.add('open');
-        setTimeout(function () { $('auth-token-input').focus(); }, 20);
+        setTimeout(function () { $('auth-id-input').focus(); }, 20);
       }
 
       function closeAuthModal() {
@@ -3471,19 +3868,24 @@
         }
         var init = Object.assign({}, opts || {});
         var headers = Object.assign({}, init.headers || {}, {
-          'Authorization': 'Bearer ' + token,
-          'X-Admin-Actor': getActor()
+          'Authorization': 'Bearer ' + token
         });
         init.headers = headers;
         return fetch(path, init).then(function (res) {
           if (res.status === 401) {
             setToken('');
+            clearRenderedConsoleState();
             setConnState('error', 'conn.unauthorized');
             openAuthModal('auth.errInvalid');
             return res.json().catch(function () { return {}; }).then(function (b) {
               var e401 = new Error(b.message || t('conn.unauthorized'));
               e401.isAuth401 = true;
               throw e401;
+            });
+          }
+          if (res.status === 403) {
+            return res.json().catch(function () { return {}; }).then(function (b) {
+              throw buildForbiddenError(b);
             });
           }
           if (init.rawResponse) {
@@ -3598,6 +4000,8 @@
         $('page-title').textContent = t(meta[0]);
         $('page-subtitle').textContent = t(meta[1]);
         renderConnState();
+        renderPrincipalIdentity();
+        applyRbacUi();
         renderLastUpdated();
         renderAuthError();
         updateByteCounter();
@@ -3957,12 +4361,17 @@
         }
 
         var busy = Boolean(state.drainRequestInFlight);
+        renderRbacNotice('drain-rbac-notice', Boolean(state.me && !hasPerm('server:drain')), 'server:drain');
         $('btn-drain-enable').classList.toggle('hidden', d.enabled);
         $('btn-drain-update').classList.toggle('hidden', !d.enabled);
         $('btn-drain-disable').classList.toggle('hidden', !d.enabled);
-        $('btn-drain-enable').disabled = busy;
-        $('btn-drain-update').disabled = busy;
-        $('btn-drain-disable').disabled = busy;
+        applyRbacDisabled($('drain-reason-input'), 'server:drain', { extraDisabled: busy });
+        applyRbacDisabled($('drain-timeout-select'), 'server:drain', { extraDisabled: busy });
+        applyRbacDisabled($('drain-custom-timeout-input'), 'server:drain', { extraDisabled: busy });
+        applyRbacDisabled($('drain-broadcast-toggle'), 'server:drain', { extraDisabled: busy });
+        applyRbacDisabled($('btn-drain-enable'), 'server:drain', { extraDisabled: busy });
+        applyRbacDisabled($('btn-drain-update'), 'server:drain', { extraDisabled: busy });
+        applyRbacDisabled($('btn-drain-disable'), 'server:drain', { extraDisabled: busy });
 
         syncDrainCountdownTimer();
       }
@@ -4022,6 +4431,7 @@
       }
 
       function handleDrainEnableOrUpdate(isUpdate) {
+        if (!hasPerm('server:drain')) return;
         var payload = buildDrainEnablePayload();
         if (!payload) return;
         var s = state.lastStatus || {};
@@ -4049,6 +4459,7 @@
       }
 
       function handleDrainDisable() {
+        if (!hasPerm('server:drain')) return;
         confirmDialog(
           t('drain.disableConfirmTitle'),
           t('drain.disableConfirmMsg'),
@@ -4066,6 +4477,7 @@
       }
 
       function loadStatus() {
+        if (state.me && !hasPerm('overview:read')) return Promise.resolve();
         return apiFetch('/admin/api/status').then(function (data) {
           var s = data.status;
           state.lastStatus = s;
@@ -4089,6 +4501,7 @@
         mockBody.replaceChildren();
         mockBody.removeAttribute('data-rendered-room');
         mockBody.removeAttribute('data-rendered-tab');
+        mockBody.removeAttribute('data-rendered-reset-perm');
         $('mock-log-list').replaceChildren();
         $('mock-log-count').textContent = '0';
         var mockTargetSel = $('mock-target-select');
@@ -4158,10 +4571,12 @@
             tr.appendChild(el('td', 'mono', 'W' + r.workerId));
             tr.appendChild(el('td', 'mono', (Number(r.tickAvgMs) || 0).toFixed(2) + ' / ' + (Number(r.tickP99Ms) || 0).toFixed(2) + ' ms'));
             var actTd = el('td');
-            var fcBtn = el('button', 'btn btn-sm btn-danger', t('rooms.forceCloseBtn'));
+            var fcBtn = el('button', 'btn btn-sm btn-danger btn-room-force-close', t('rooms.forceCloseBtn'));
             fcBtn.type = 'button';
+            applyRbacDisabled(fcBtn, 'rooms:close');
             fcBtn.addEventListener('click', function (ev) {
               ev.stopPropagation();
+              if (!hasPerm('rooms:close')) return;
               openForceCloseModal(r);
             });
             actTd.appendChild(fcBtn);
@@ -4208,12 +4623,17 @@
         warnEl.textContent = t(target.sandbox ? 'rooms.forceCloseWarnSandbox' : 'rooms.forceCloseWarnNormal');
         updateFcByteCounter();
         renderFcError();
-        $('btn-fc-ok').disabled = Boolean(state.forceCloseInFlight);
+        if (target.isMock) {
+          clearRbacDisabled($('btn-fc-ok'), Boolean(state.forceCloseInFlight));
+        } else {
+          applyRbacDisabled($('btn-fc-ok'), 'rooms:close', { extraDisabled: Boolean(state.forceCloseInFlight) });
+        }
       }
 
       function openForceCloseModal(room) {
         if (!room) return;
         var isMock = Boolean(room.isMock || room.gameId === MOCK_ROOM_ID);
+        if (!isMock && !hasPerm('rooms:close')) return;
         var isSandbox = Boolean(room.sandbox || (isMock && getRoomMockState(room.gameId).sandbox));
         state.forceCloseTarget = {
           gameId: room.gameId,
@@ -4244,6 +4664,7 @@
         ev.preventDefault();
         var target = state.forceCloseTarget;
         if (!target || state.forceCloseInFlight) return;
+        if (!target.isMock && !hasPerm('rooms:close')) return;
 
         var reason = $('fc-reason-input').value.trim();
         var sendBc = Boolean($('fc-broadcast-toggle').checked);
@@ -4335,7 +4756,7 @@
             return;
           }
           state.forceCloseInFlight = false;
-          $('btn-fc-ok').disabled = false;
+          renderForceCloseModal();
           if (err) {
             state.forceCloseError = { raw: err.message };
             renderFcError();
@@ -4345,6 +4766,7 @@
       }
 
       function loadRooms() {
+        if (state.me && !hasPerm('rooms:read')) return Promise.resolve();
         return apiFetch('/admin/api/rooms').then(function (data) {
           var rooms = data.rooms || [];
           state.lastRooms = rooms;
@@ -4366,6 +4788,7 @@
       function renderRoomDetail() {
         var r = state.lastRoomDetail;
         if (!r) return;
+        var isReal = Boolean(!r.isMock && r.gameId !== MOCK_ROOM_ID);
         $('room-detail-card').classList.remove('hidden');
         $('room-detail-title').textContent = t('rooms.detailTitle', { id: r.gameId, name: r.name });
         $('room-detail-mock-badge').classList.toggle('hidden', !r.isMock);
@@ -4378,6 +4801,17 @@
         var sbBadge = $('room-detail-sandbox-badge');
         sbBadge.textContent = t('mock.badgeSandbox');
         sbBadge.classList.toggle('hidden', !r.sandbox);
+        if (isReal) {
+          applyRbacDisabled($('btn-room-force-close'), 'rooms:close');
+          applyRbacDisabled($('btn-room-detail-refresh'), 'rooms:read');
+          applyRbacDisabled($('room-quick-broadcast-input'), 'broadcast:send');
+          applyRbacDisabled($('btn-room-quick-broadcast'), 'broadcast:send');
+        } else {
+          clearRbacDisabled($('btn-room-force-close'), false);
+          clearRbacDisabled($('btn-room-detail-refresh'), false);
+          clearRbacDisabled($('room-quick-broadcast-input'), false);
+          clearRbacDisabled($('btn-room-quick-broadcast'), false);
+        }
         renderKv($('room-detail-kv'), [
           [t('th.difficulty'), formatDiff(r.difficulty)],
           [t('th.mode'), formatModeBadges(r)],
@@ -4410,10 +4844,14 @@
             var actTd = el('td');
             var btn = el('button', 'btn btn-sm btn-danger', t('common.kick'));
             btn.type = 'button';
+            if (isReal) {
+              applyRbacDisabled(btn, 'players:kick');
+            }
             btn.addEventListener('click', function () {
               if (r.isMock || state.selectedRoomId === MOCK_ROOM_ID) {
                 mockKickPlayerAction(p.charName, t('rooms.kickFromRoomReason'));
               } else {
+                if (!hasPerm('players:kick')) return;
                 kickPlayerAction(p.charName, t('rooms.kickFromRoomReason'));
               }
             });
@@ -4434,6 +4872,7 @@
           renderMockPanel(false);
           return Promise.resolve();
         }
+        if (state.me && !hasPerm('rooms:read')) return Promise.resolve();
         return apiFetch('/admin/api/rooms/' + encodeURIComponent(String(gameId))).then(function (data) {
           if (state.selectedRoomId !== gameId) return;
           state.lastRoomDetail = data.room;
@@ -4456,6 +4895,8 @@
       function renderPlayers() {
         var players = state.lastPlayers || [];
         $('nav-badge-players').textContent = String(players.length);
+        renderRbacNotice('players-kick-rbac-notice', Boolean(state.me && hasPerm('players:read') && !hasPerm('players:kick')), 'players:kick');
+        applyRbacDisabled($('players-kick-reason'), 'players:kick');
         var tbody = $('players-tbody');
         if (!players.length) {
           renderEmptyRow(tbody, 9, t('players.empty'));
@@ -4477,13 +4918,17 @@
             var row = el('div', 'form-row');
             var inspectBtn = el('button', 'btn btn-sm', t('common.save'));
             inspectBtn.type = 'button';
+            applyRbacDisabled(inspectBtn, 'saves:read');
             inspectBtn.addEventListener('click', function () {
+              if (!hasPerm('saves:read')) return;
               state.selectedSaveChar = p.charName;
               switchTab('saves');
             });
             var kickBtn = el('button', 'btn btn-sm btn-danger', t('common.kick'));
             kickBtn.type = 'button';
+            applyRbacDisabled(kickBtn, 'players:kick');
             kickBtn.addEventListener('click', function () {
+              if (!hasPerm('players:kick')) return;
               var reason = $('players-kick-reason').value.trim() || t('players.defaultKickReason');
               kickPlayerAction(p.charName, reason);
             });
@@ -4498,6 +4943,7 @@
       }
 
       function loadPlayers() {
+        if (state.me && !hasPerm('players:read')) return Promise.resolve();
         return apiFetch('/admin/api/players').then(function (data) {
           state.lastPlayers = data.players || [];
           renderPlayers();
@@ -4505,6 +4951,7 @@
       }
 
       function kickPlayerAction(charName, reason) {
+        if (!hasPerm('players:kick')) return;
         confirmDialog(
           t('players.kickTitle'),
           t('players.kickMsg', { name: charName, reason: reason }),
@@ -4578,6 +5025,7 @@
       }
 
       function loadSavesList() {
+        if (state.me && !hasPerm('saves:read')) return Promise.resolve();
         return apiFetch('/admin/api/saves?limit=100').then(function (data) {
           state.lastSavesList = data.saves || [];
           state.lastSavesTotal = data.total || state.lastSavesList.length;
@@ -4595,6 +5043,15 @@
         $('save-detail-card').classList.remove('hidden');
         $('save-ops-grid').classList.remove('hidden');
         $('save-detail-title').textContent = t('saves.detailTitle', { name: ch.charName, account: ch.accountName });
+        applyRbacDisabled($('btn-save-export'), 'saves:read');
+        renderRbacNotice('saves-import-rbac-notice', Boolean(state.me && !hasPerm('saves:write')), 'saves:write');
+        applyRbacDisabled($('save-import-file'), 'saves:write');
+        applyRbacDisabled($('save-import-format'), 'saves:write');
+        applyRbacDisabled($('save-import-reason'), 'saves:write');
+        applyRbacDisabled($('save-import-kick'), 'saves:write');
+        applyRbacDisabled($('save-import-form').querySelector('button[type="submit"]'), 'saves:write');
+        renderRbacNotice('saves-rollback-rbac-notice', Boolean(state.me && !hasPerm('saves:write')), 'saves:write');
+        applyRbacDisabled($('save-rollback-kick'), 'saves:write');
 
         var lockHost = $('save-lock-badge');
         var lockText = info.locked
@@ -4649,7 +5106,9 @@
             var aTd = el('td');
             var btn = el('button', 'btn btn-sm btn-danger', t('common.rollback'));
             btn.type = 'button';
+            applyRbacDisabled(btn, 'saves:write');
             btn.addEventListener('click', function () {
+              if (!hasPerm('saves:write')) return;
               var kickFirst = $('save-rollback-kick').checked;
               confirmDialog(
                 t('saves.rollbackConfirmTitle'),
@@ -4681,6 +5140,7 @@
       }
 
       function inspectSave(charName, keepFeedback) {
+        if (state.me && !hasPerm('saves:read')) return Promise.resolve();
         var clean = String(charName || '').trim();
         if (!clean) return Promise.resolve();
         $('save-char-input').value = clean;
@@ -4751,8 +5211,8 @@
         var accounts = state.lastAccounts || [];
         $('nav-badge-accounts').textContent = String(state.acctTotal);
         $('accounts-total-label').textContent = t('acct.totalLabel', { shown: accounts.length, total: state.acctTotal, offset: state.acctOffset });
-        $('btn-acct-prev').disabled = state.acctOffset <= 0;
-        $('btn-acct-next').disabled = state.acctOffset + state.acctLimit >= state.acctTotal;
+        applyRbacDisabled($('btn-acct-prev'), 'accounts:read', { extraDisabled: state.acctOffset <= 0 });
+        applyRbacDisabled($('btn-acct-next'), 'accounts:read', { extraDisabled: state.acctOffset + state.acctLimit >= state.acctTotal });
 
         var tbody = $('accounts-tbody');
         if (!accounts.length) {
@@ -4787,6 +5247,7 @@
       }
 
       function loadAccounts() {
+        if (state.me && !hasPerm('accounts:read')) return Promise.resolve();
         var qs = '?q=' + encodeURIComponent(state.acctQuery) +
           '&offset=' + encodeURIComponent(String(state.acctOffset)) +
           '&limit=' + encodeURIComponent(String(state.acctLimit));
@@ -4812,6 +5273,13 @@
           banReasonInput.value = a.banReason || '';
         }
         $('btn-acct-unban').classList.toggle('hidden', !a.banned);
+        renderRbacNotice('acct-ban-rbac-notice', Boolean(state.me && !hasPerm('players:ban')), 'players:ban');
+        applyRbacDisabled($('acct-ban-reason'), 'players:ban');
+        applyRbacDisabled($('btn-acct-ban'), 'players:ban');
+        applyRbacDisabled($('btn-acct-unban'), 'players:ban');
+        renderRbacNotice('acct-pw-rbac-notice', Boolean(state.me && !hasPerm('players:password_reset')), 'players:password_reset');
+        applyRbacDisabled($('acct-new-password'), 'players:password_reset');
+        applyRbacDisabled($('acct-reset-pw-form').querySelector('button[type="submit"]'), 'players:password_reset');
 
         renderKv($('acct-detail-kv'), [
           [t('th.username'), a.username],
@@ -4847,7 +5315,9 @@
             var aTd = el('td');
             var btn = el('button', 'btn btn-sm', t('saves.inspectBtn'));
             btn.type = 'button';
+            applyRbacDisabled(btn, 'saves:read');
             btn.addEventListener('click', function () {
+              if (!hasPerm('saves:read')) return;
               state.selectedSaveChar = c.charName;
               switchTab('saves');
             });
@@ -4860,6 +5330,7 @@
       }
 
       function inspectAccount(username) {
+        if (state.me && !hasPerm('accounts:read')) return Promise.resolve();
         return apiFetch('/admin/api/accounts/' + encodeURIComponent(username)).then(function (data) {
           state.lastAccountDetail = data;
           state.selectedAccount = data.account.username;
@@ -4880,6 +5351,7 @@
           if (!needle) return true;
           return (
             String(e.actor || '').toLowerCase().indexOf(needle) >= 0 ||
+            String(e.role || '').toLowerCase().indexOf(needle) >= 0 ||
             String(e.path || '').toLowerCase().indexOf(needle) >= 0 ||
             String(e.summary || '').toLowerCase().indexOf(needle) >= 0
           );
@@ -4893,7 +5365,13 @@
           var e = rows[i];
           var tr = el('tr');
           tr.appendChild(el('td', 'mono muted', formatTime(e.ts)));
-          tr.appendChild(el('td', 'mono', e.actor));
+          var actorTd = el('td', 'mono');
+          actorTd.appendChild(document.createTextNode(String(e.actor || '')));
+          if (e.role) {
+            actorTd.appendChild(document.createTextNode(' '));
+            actorTd.appendChild(badge(formatRole(e.role), roleBadgeVariant(e.role)));
+          }
+          tr.appendChild(actorTd);
           var reqTd = el('td', 'mono');
           reqTd.appendChild(badge(e.method, 'gold'));
           reqTd.appendChild(document.createTextNode(' ' + e.path));
@@ -4909,6 +5387,7 @@
       }
 
       function loadAudit() {
+        if (state.me && !hasPerm('audit:read')) return Promise.resolve();
         var limit = $('audit-limit-select').value || '100';
         return apiFetch('/admin/api/audit?limit=' + encodeURIComponent(limit)).then(function (data) {
           state.auditEntries = data.entries || [];
@@ -5195,14 +5674,17 @@
         'fun_turbo', 'fun_inf_mana', 'fun_player_aura', 'fun_slowmo', 'fun_fireworks',
         'fun_secret_portal', 'fun_emote_announce'
       ];
-      var LIVE_REQUIRES_SANDBOX = {
+      var CONTROL_REQUIRES_SANDBOX = {
+        /* Presets (5) */
         preset_weekend: true,
         preset_cow_fiesta: true,
         preset_loot_pinata: true,
         preset_hell_gauntlet: true,
         preset_dclone: true,
+        /* Room Controls (2) */
         ctrl_god_mode: true,
         ctrl_kill_all: true,
+        /* Boosts (13) */
         boost_players_n: true,
         boost_drop_rate: true,
         boost_mf: true,
@@ -5216,6 +5698,7 @@
         boost_mon_spd: true,
         boost_mon_res: true,
         boost_alvl: true,
+        /* Fun: Loot Events (8) */
         fun_gold_rain: true,
         fun_all_unique: true,
         fun_all_set: true,
@@ -5224,6 +5707,7 @@
         fun_charms_jewels: true,
         fun_potion_flood: true,
         fun_loot_pinata: true,
+        /* Fun: Monster Events (8) */
         fun_all_cows: true,
         fun_polymorph: true,
         fun_all_diablos: true,
@@ -5232,12 +5716,81 @@
         fun_aura_chaos: true,
         fun_all_unique_mon: true,
         fun_one_hp: true,
+        /* Fun: Player & World Events (5) */
         fun_turbo: true,
         fun_inf_mana: true,
         fun_player_aura: true,
         fun_slowmo: true,
         fun_secret_portal: true
       };
+
+      function extractServerRequiresSandboxMap(snap) {
+        var map = {};
+        if (!snap || typeof snap !== 'object') return map;
+        if (snap.requiresSandboxById && typeof snap.requiresSandboxById === 'object') {
+          var keys = Object.keys(snap.requiresSandboxById);
+          for (var i = 0; i < keys.length; i++) {
+            map[keys[i]] = Boolean(snap.requiresSandboxById[keys[i]]);
+          }
+        }
+        var list = Array.isArray(snap.catalog) ? snap.catalog : (Array.isArray(snap.controls) ? snap.controls : null);
+        if (list) {
+          for (var j = 0; j < list.length; j++) {
+            var item = list[j];
+            if (item && typeof item.id === 'string' && typeof item.requiresSandbox === 'boolean') {
+              map[item.id] = item.requiresSandbox;
+            }
+          }
+        }
+        return map;
+      }
+
+      function controlRequiresSandbox(id, rs) {
+        if (rs && rs.requiresSandboxById && Object.prototype.hasOwnProperty.call(rs.requiresSandboxById, id)) {
+          return Boolean(rs.requiresSandboxById[id]);
+        }
+        return Boolean(CONTROL_REQUIRES_SANDBOX[id]);
+      }
+
+      function roomResetRequiresSandbox(rs) {
+        if (!rs) return false;
+        if (rs.sandbox) return true;
+        var activeIds = Object.keys(rs.active || {});
+        for (var i = 0; i < activeIds.length; i++) {
+          if (controlRequiresSandbox(activeIds[i], rs)) return true;
+        }
+        return false;
+      }
+
+      function requiredPermissionForLiveControl(id, rs) {
+        if (id === 'ctrl_reset_all') {
+          return roomResetRequiresSandbox(rs) ? 'rooms:control_sandbox' : 'rooms:control';
+        }
+        return controlRequiresSandbox(id, rs) ? 'rooms:control_sandbox' : 'rooms:control';
+      }
+
+      function syncSwitchWrapperState(swLabel, inputEl) {
+        if (!swLabel || !inputEl) return;
+        swLabel.classList.toggle('disabled', Boolean(inputEl.disabled));
+        if (inputEl.title) {
+          swLabel.title = inputEl.title;
+          swLabel.setAttribute('data-rbac-titled', '1');
+        } else if (swLabel.getAttribute('data-rbac-titled') === '1') {
+          swLabel.removeAttribute('title');
+          swLabel.removeAttribute('data-rbac-titled');
+        }
+        var outerLbl = swLabel.parentElement;
+        if (outerLbl && outerLbl.classList.contains('toggle-label')) {
+          outerLbl.classList.toggle('rbac-disabled', Boolean(inputEl.disabled));
+          if (inputEl.title) {
+            outerLbl.title = inputEl.title;
+            outerLbl.setAttribute('data-rbac-titled', '1');
+          } else if (outerLbl.getAttribute('data-rbac-titled') === '1') {
+            outerLbl.removeAttribute('title');
+            outerLbl.removeAttribute('data-rbac-titled');
+          }
+        }
+      }
 
       function isRealRoomSelected() {
         return state.selectedRoomId !== null &&
@@ -5275,6 +5828,7 @@
         if (Array.isArray(snap.supportedControlIds) && snap.supportedControlIds.length > 0) {
           rs.supportedControlIds = snap.supportedControlIds.slice();
         }
+        rs.requiresSandboxById = extractServerRequiresSandboxMap(snap);
         var supported = getSupportedLiveControlIds(rs);
         var activeMap = snap.active || {};
         var i, sid, serverMod, def;
@@ -5475,6 +6029,7 @@
           maxPlayers: 8,
           initialMaxPlayers: 8,
           supportedControlIds: null,
+          requiresSandboxById: null,
           durationSec: 900,
           target: 'all',
           autoBroadcast: true,
@@ -5734,8 +6289,8 @@
           tierBadge.textContent = t('mock.tier.' + tier);
         }
         var swWrap = card.querySelector('.mock-switch');
-        if (swWrap) swWrap.className = 'mock-switch tier-' + tier;
         var sw = card.querySelector('input[data-mock-toggle]');
+        if (swWrap) swWrap.className = 'mock-switch tier-' + tier + (sw && sw.disabled ? ' disabled' : '');
         if (sw) sw.checked = Boolean(rs.active[id]);
         var rng = card.querySelector('input[data-mock-range]');
         if (rng && document.activeElement !== rng) {
@@ -5920,6 +6475,9 @@
             var xBtn = el('button', 'mock-chip-x', '×');
             xBtn.type = 'button';
             xBtn.setAttribute('aria-label', t('mock.cancelChipAria', { name: title }));
+            if (isRealRoomSelected() && isLiveControlForCurrentRoom(id)) {
+              applyRbacDisabled(xBtn, requiredPermissionForLiveControl(id, rs));
+            }
             xBtn.addEventListener('click', function () { cancelMockModifier(id); });
             chip.appendChild(xBtn);
             frag.appendChild(chip);
@@ -5974,6 +6532,7 @@
         var def = MOCK_DEF_MAP[id];
         if (!rs.active[id]) return;
         if (isLiveControlForCurrentRoom(id)) {
+          if (!hasPerm(requiredPermissionForLiveControl(id, rs))) return;
           executeLiveControlApi(
             roomId,
             'cancel',
@@ -6012,6 +6571,7 @@
         var roomId = state.selectedRoomId;
         var rs = getRoomMockState(roomId);
         if (isRealRoomSelected()) {
+          if (!hasPerm(requiredPermissionForLiveControl('ctrl_reset_all', rs))) return;
           confirmDialog(
             t('mock.liveResetConfirmTitle'),
             t('mock.liveResetConfirmMsg', { id: roomId }),
@@ -6106,7 +6666,8 @@
         var roomId = state.selectedRoomId;
         var rs = getRoomMockState(roomId);
         if (isLiveControlForCurrentRoom(def.id)) {
-          var needsSandboxAuto = Boolean(LIVE_REQUIRES_SANDBOX[def.id]) && !rs.sandbox;
+          if (!hasPerm(requiredPermissionForLiveControl(def.id, rs))) return;
+          var needsSandboxAuto = controlRequiresSandbox(def.id, rs) && !rs.sandbox;
           var needsConfirm = requiresConfirm(def, rs);
           var runLivePreset = function (enableSandboxFlag, confirmedFlag) {
             if (state.selectedRoomId !== roomId) return;
@@ -6164,6 +6725,10 @@
       function commitToggle(def, rs, checked) {
         var roomId = state.selectedRoomId;
         if (isLiveControlForCurrentRoom(def.id)) {
+          if (!hasPerm(requiredPermissionForLiveControl(def.id, rs))) {
+            patchMockCardDom(def.id, rs);
+            return;
+          }
           if (!checked) {
             executeLiveControlApi(
               roomId,
@@ -6179,7 +6744,7 @@
             );
             return;
           }
-          var needsSandboxAuto = Boolean(LIVE_REQUIRES_SANDBOX[def.id]) && !rs.sandbox;
+          var needsSandboxAuto = controlRequiresSandbox(def.id, rs) && !rs.sandbox;
           var needsConfirm = requiresConfirm(def, rs);
           var runLiveToggle = function (enableSandboxFlag, confirmedFlag) {
             if (state.selectedRoomId !== roomId) return;
@@ -6248,6 +6813,11 @@
       function commitValueControl(def, rs, newVal, rollbackFn) {
         var roomId = state.selectedRoomId;
         if (isLiveControlForCurrentRoom(def.id)) {
+          if (!hasPerm(requiredPermissionForLiveControl(def.id, rs))) {
+            if (typeof rollbackFn === 'function') rollbackFn();
+            patchMockCardDom(def.id, rs);
+            return;
+          }
           var effectiveDefault = (def.id === 'ctrl_max_players' && typeof rs.initialMaxPlayers === 'number')
             ? rs.initialMaxPlayers
             : def.defaultVal;
@@ -6273,7 +6843,7 @@
             else delete rs.values[def.id];
             if (typeof rollbackFn === 'function') rollbackFn();
           };
-          var needsSandboxAuto = Boolean(LIVE_REQUIRES_SANDBOX[def.id]) && !rs.sandbox;
+          var needsSandboxAuto = controlRequiresSandbox(def.id, rs) && !rs.sandbox;
           var needsConfirm = requiresConfirm(def, rs);
           var runLiveValue = function (enableSandboxFlag, confirmedFlag) {
             if (state.selectedRoomId !== roomId) return;
@@ -6363,8 +6933,9 @@
         }
         var roomId = state.selectedRoomId;
         if (isLiveControlForCurrentRoom(def.id)) {
+          if (!hasPerm(requiredPermissionForLiveControl(def.id, rs))) return;
           var curOptsLive = def.defaultOpts ? Object.assign({}, o) : {};
-          var needsSandboxAuto = Boolean(LIVE_REQUIRES_SANDBOX[def.id]) && !rs.sandbox;
+          var needsSandboxAuto = controlRequiresSandbox(def.id, rs) && !rs.sandbox;
           var needsConfirm = requiresConfirm(def, rs);
           var runLiveButton = function (enableSandboxFlag, confirmedFlag) {
             if (state.selectedRoomId !== roomId) return;
@@ -6444,6 +7015,8 @@
       function buildMockItemCard(def, rs) {
         var tier = getEffectiveTier(def, rs);
         var isActive = Boolean(rs.active[def.id]);
+        var liveControlled = isRealRoomSelected() && isLiveControlForCurrentRoom(def.id);
+        var liveReqPerm = liveControlled ? requiredPermissionForLiveControl(def.id, rs) : null;
         var card = el('div', 'mock-item tier-' + tier + (isActive ? ' active' : ''));
         card.setAttribute('data-mock-id', def.id);
 
@@ -6477,6 +7050,10 @@
           });
           swLabel.appendChild(chk);
           swLabel.appendChild(el('span', 'mock-switch-track'));
+          if (liveControlled) {
+            applyRbacDisabled(chk, liveReqPerm);
+            syncSwitchWrapperState(swLabel, chk);
+          }
           rightHead.appendChild(swLabel);
         }
         head.appendChild(rightHead);
@@ -6499,6 +7076,7 @@
           inp.addEventListener('blur', function () {
             patchMockCardDom(def.id, rs);
           });
+          if (liveControlled) applyRbacDisabled(inp, liveReqPerm);
           controls.appendChild(inp);
         }
 
@@ -6525,6 +7103,7 @@
           rng.addEventListener('blur', function () {
             patchMockCardDom(def.id, rs);
           });
+          if (liveControlled) applyRbacDisabled(rng, liveReqPerm);
           rngRow.appendChild(rng);
           rngRow.appendChild(valOut);
           controls.appendChild(rngRow);
@@ -6547,6 +7126,7 @@
           sel.addEventListener('blur', function () {
             patchMockCardDom(def.id, rs);
           });
+          if (liveControlled) applyRbacDisabled(sel, liveReqPerm);
           controls.appendChild(sel);
         }
 
@@ -6566,6 +7146,10 @@
             var next = osel.value;
             var roomId = state.selectedRoomId;
             var isLiveActive = def.kind === 'toggle' && Boolean(rs.active[def.id]) && isLiveControlForCurrentRoom(def.id);
+            if (isLiveControlForCurrentRoom(def.id) && !hasPerm(requiredPermissionForLiveControl(def.id, rs))) {
+              osel.value = String(prev);
+              return;
+            }
             var applyOptChange = function (confirmedFlag) {
               var freshOpts = getMockOpts(rs, def);
               freshOpts[def.selectOpt.key] = next;
@@ -6630,6 +7214,7 @@
           osel.addEventListener('blur', function () {
             patchMockCardDom(def.id, rs);
           });
+          if (liveControlled) applyRbacDisabled(osel, liveReqPerm);
           controls.appendChild(osel);
         }
 
@@ -6646,6 +7231,10 @@
               cb.addEventListener('change', function () {
                 var curOpts = getMockOpts(rs, def);
                 var prevChecked = Boolean(curOpts[pair[0]]);
+                if (isLiveControlForCurrentRoom(def.id) && !hasPerm(requiredPermissionForLiveControl(def.id, rs))) {
+                  cb.checked = prevChecked;
+                  return;
+                }
                 curOpts[pair[0]] = cb.checked;
                 if (def.id === 'boost_alvl') {
                   commitValueControl(def, rs, Number(getMockVal(rs, def)) || 0, function () {
@@ -6691,6 +7280,7 @@
               });
               lbl.appendChild(cb);
               lbl.appendChild(el('span', '', t(pair[1])));
+              if (liveControlled) applyRbacDisabled(cb, liveReqPerm);
               chkRow.appendChild(lbl);
             })(def.checks[ci]);
           }
@@ -6700,11 +7290,13 @@
         if (def.kind === 'preset') {
           var pBtn = el('button', 'btn btn-sm ' + tierBtnClass(tier), t('common.apply'));
           pBtn.type = 'button';
+          if (liveControlled) applyRbacDisabled(pBtn, liveReqPerm);
           pBtn.addEventListener('click', function () { applyMockPreset(def); });
           controls.appendChild(pBtn);
         } else if (def.kind === 'button') {
           var bBtn = el('button', 'btn btn-sm ' + tierBtnClass(tier), t(def.btnKey || 'common.trigger'));
           bBtn.type = 'button';
+          if (liveControlled) applyRbacDisabled(bBtn, liveReqPerm);
           bBtn.addEventListener('click', function () { triggerMockButton(def, rs); });
           controls.appendChild(bBtn);
         }
@@ -6751,6 +7343,7 @@
         host.replaceChildren(frag);
         host.setAttribute('data-rendered-room', String(state.selectedRoomId));
         host.setAttribute('data-rendered-tab', state.mockSubTab);
+        host.setAttribute('data-rendered-reset-perm', requiredPermissionForLiveControl('ctrl_reset_all', rs));
 
         if (focusId) {
           var restored = $(focusId);
@@ -6790,8 +7383,16 @@
         bannerBadge.textContent = isLiveRoom ? t('mock.liveBadge') : 'MOCK';
         $('mock-banner-text').textContent = t(isLiveRoom ? 'mock.liveBanner' : 'mock.banner');
         var sbToggle = $('mock-sandbox-toggle');
+        var sbSwitch = sbToggle.parentElement;
         sbToggle.checked = Boolean(rs.sandbox);
-        sbToggle.disabled = Boolean(isLiveRoom && rs.sandbox);
+        if (isLiveRoom) {
+          applyRbacDisabled(sbToggle, 'rooms:control_sandbox', { extraDisabled: Boolean(rs.sandbox) });
+          applyRbacDisabled($('btn-mock-reset-all'), requiredPermissionForLiveControl('ctrl_reset_all', rs));
+        } else {
+          clearRbacDisabled(sbToggle, false);
+          clearRbacDisabled($('btn-mock-reset-all'), false);
+        }
+        syncSwitchWrapperState(sbSwitch, sbToggle);
         $('mock-sandbox-label').textContent = isLiveRoom
           ? t(rs.sandbox ? 'mock.liveSandboxLocked' : 'mock.liveSandbox')
           : t('mock.sandbox');
@@ -6802,7 +7403,8 @@
         renderMockSubtabs();
         var host = $('mock-body');
         var sameView = host.getAttribute('data-rendered-room') === String(r.gameId) &&
-          host.getAttribute('data-rendered-tab') === state.mockSubTab;
+          host.getAttribute('data-rendered-tab') === state.mockSubTab &&
+          host.getAttribute('data-rendered-reset-perm') === requiredPermissionForLiveControl('ctrl_reset_all', rs);
         var hasFocus = document.activeElement && host.contains(document.activeElement);
         if (forceBody || !sameView || !hasFocus) {
           renderMockBody();
@@ -6812,31 +7414,26 @@
       }
 
       /* ── NAVIGATION & REFRESH ──────────────────────────────────────────── */
-      function switchTab(tab) {
+      function switchTab(tab, skipRefresh) {
         if (!TAB_META_KEYS[tab]) return;
+        if (state.me && getAccessibleTabs().length === 0) return;
         state.activeTab = tab;
-        var btns = $('sidebar-nav').querySelectorAll('.nav-btn');
-        for (var i = 0; i < btns.length; i++) {
-          btns[i].classList.toggle('active', btns[i].getAttribute('data-tab') === tab);
-        }
-        var panels = document.querySelectorAll('.tab-panel');
-        for (var j = 0; j < panels.length; j++) {
-          panels[j].classList.toggle('active', panels[j].id === 'tab-' + tab);
-        }
         var meta = TAB_META_KEYS[tab];
         $('page-title').textContent = t(meta[0]);
         $('page-subtitle').textContent = t(meta[1]);
-        if (getToken()) refreshCurrentTab();
+        applyRbacUi();
+        if (!skipRefresh && getToken() && state.me) refreshCurrentTab();
       }
 
       function refreshCurrentTab() {
+        if (!state.me || getAccessibleTabs().length === 0) return Promise.resolve();
         var p;
         switch (state.activeTab) {
           case 'status': p = loadStatus(); break;
           case 'rooms': p = loadRooms(); break;
           case 'players': p = loadPlayers(); break;
           case 'saves': p = loadSavesList(); break;
-          case 'broadcast': p = loadRooms(); break;
+          case 'broadcast': p = hasPerm('rooms:read') ? loadRooms() : Promise.resolve(); break;
           case 'accounts': p = loadAccounts(); break;
           case 'audit': p = loadAudit(); break;
           default: p = loadStatus();
@@ -6851,16 +7448,46 @@
       }
 
       function bootstrapAfterAuth() {
-        return loadStatus().then(function () {
-          setLastUpdatedNow();
-          var tasks = [
-            loadAccounts().catch(function () {}),
-            loadAudit().catch(function () {})
-          ];
-          if (state.activeTab !== 'status' && state.activeTab !== 'accounts' && state.activeTab !== 'audit') {
+        return loadMe().then(function () {
+          var accessible = getAccessibleTabs();
+          if (!accessible.length) {
+            applyRbacUi();
+            setLastUpdatedNow();
+            return;
+          }
+          if (!hasPerm(TAB_ACCESS_PERM[state.activeTab])) {
+            switchTab(accessible[0], true);
+          } else {
+            applyRbacUi();
+          }
+          var tasks = [];
+          var fetchedStatus = false;
+          var fetchedAccounts = false;
+          var fetchedAudit = false;
+          if (hasPerm('overview:read')) {
+            fetchedStatus = true;
+            tasks.push(loadStatus().catch(function (err) {
+              if (err && (err.isAuth401 || err.isAuthRequired)) throw err;
+            }));
+          }
+          if (hasPerm('accounts:read')) {
+            fetchedAccounts = true;
+            tasks.push(loadAccounts().catch(function () {}));
+          }
+          if (hasPerm('audit:read')) {
+            fetchedAudit = true;
+            tasks.push(loadAudit().catch(function () {}));
+          }
+          var activeAlreadyFetched =
+            (state.activeTab === 'status' && fetchedStatus) ||
+            (state.activeTab === 'accounts' && fetchedAccounts) ||
+            (state.activeTab === 'audit' && fetchedAudit);
+          if (!activeAlreadyFetched) {
             tasks.push(refreshCurrentTab());
           }
-          return Promise.all(tasks);
+          return Promise.all(tasks).then(function () {
+            setLastUpdatedNow();
+          });
         });
       }
 
@@ -6868,6 +7495,8 @@
         closeConfirm(false);
         closeForceCloseModal();
         stopDrainTimers();
+        state.me = null;
+        state.permSet = null;
         state.selectedRoomId = null;
         state.selectedSaveChar = null;
         state.selectedAccount = null;
@@ -6896,7 +7525,8 @@
         state.drainExpiryRefreshedKey = '';
         state.drainRequestInFlight = false;
         syncMockTimer();
-        renderDrainCard();
+        renderPrincipalIdentity();
+        applyRbacUi();
 
         $('nav-badge-workers').textContent = '0';
         $('nav-badge-rooms').textContent = '0';
@@ -6913,12 +7543,17 @@
         renderEmptyRow($('workers-tbody'), 9, t('status.authPrompt'));
         renderEmptyRow($('rooms-tbody'), 10, t('rooms.empty'));
         $('room-detail-card').classList.add('hidden');
+        $('room-detail-kv').replaceChildren();
+        $('room-players-tbody').replaceChildren();
+        $('room-quick-broadcast-input').value = '';
+        $('bc-rooms-datalist').replaceChildren();
         $('room-mock-card').classList.add('hidden');
         $('mock-active-chips').replaceChildren();
         var mockBody = $('mock-body');
         mockBody.replaceChildren();
         mockBody.removeAttribute('data-rendered-room');
         mockBody.removeAttribute('data-rendered-tab');
+        mockBody.removeAttribute('data-rendered-reset-perm');
         $('mock-log-list').replaceChildren();
         $('mock-log-count').textContent = '0';
         var mockTargetSel = $('mock-target-select');
@@ -6927,14 +7562,22 @@
         mockTargetSel.removeAttribute('data-opts-stale');
         renderEmptyRow($('players-tbody'), 9, t('players.empty'));
         renderEmptyRow($('saves-list-tbody'), 7, t('saves.emptyInitial'));
+        $('save-char-input').value = '';
         $('save-detail-card').classList.add('hidden');
         $('save-ops-grid').classList.add('hidden');
+        $('save-meta-kv').replaceChildren();
+        $('save-stats-kv').replaceChildren();
+        $('save-backups-tbody').replaceChildren();
         setSaveFeedback('', '');
         renderBroadcastHistory();
         $('bc-result').classList.add('hidden');
         renderEmptyRow($('accounts-tbody'), 6, t('acct.emptyInitial'));
+        $('accounts-search-input').value = '';
         $('accounts-total-label').textContent = '';
         $('account-detail-card').classList.add('hidden');
+        $('acct-detail-kv').replaceChildren();
+        $('acct-chars-tbody').replaceChildren();
+        $('acct-ban-reason').value = '';
         $('acct-new-password').value = '';
         renderEmptyRow($('audit-tbody'), 6, t('audit.emptyInitial'));
       }
@@ -6960,7 +7603,13 @@
         switchTab(btn.getAttribute('data-tab'));
       });
 
-      $('btn-refresh').addEventListener('click', function () { refreshCurrentTab(); });
+      $('btn-refresh').addEventListener('click', function () {
+        if (!getToken()) {
+          openAuthModal();
+          return;
+        }
+        refreshCurrentTab();
+      });
       $('auto-refresh-toggle').addEventListener('change', function () {
         if (state.autoRefreshTimer) {
           clearInterval(state.autoRefreshTimer);
@@ -6968,7 +7617,7 @@
         }
         if (this.checked) {
           state.autoRefreshTimer = setInterval(function () {
-            if (getToken()) refreshCurrentTab();
+            if (getToken() && state.me) refreshCurrentTab();
           }, 5000);
         }
       });
@@ -6985,10 +7634,13 @@
 
       $('auth-form').addEventListener('submit', function (ev) {
         ev.preventDefault();
-        var tok = $('auth-token-input').value.trim();
-        if (!tok) return;
-        setActor($('auth-actor-input').value);
+        var rawId = $('auth-id-input').value.trim();
+        var rawTok = $('auth-token-input').value.trim();
+        if (!rawTok) return;
+        var tok = (rawId && rawTok.indexOf(rawId + ':') !== 0) ? (rawId + ':' + rawTok) : rawTok;
+        clearRenderedConsoleState();
         setToken(tok);
+        setConnState('warn', 'conn.connecting');
         state.lastAuthError = null;
         renderAuthError();
         bootstrapAfterAuth().then(function () {
@@ -6996,6 +7648,7 @@
           toast(t('auth.toastSuccess'), 'ok');
         }).catch(function (err) {
           setToken('');
+          clearRenderedConsoleState();
           setConnState('error', 'conn.unauthorized');
           if (err && err.isAuth401) {
             openAuthModal('auth.errInvalid');
@@ -7016,7 +7669,10 @@
       $('btn-drain-disable').addEventListener('click', handleDrainDisable);
 
       $('btn-room-force-close').addEventListener('click', function () {
-        if (state.lastRoomDetail) openForceCloseModal(state.lastRoomDetail);
+        if (!state.lastRoomDetail) return;
+        var isMock = Boolean(state.lastRoomDetail.isMock || state.lastRoomDetail.gameId === MOCK_ROOM_ID);
+        if (!isMock && !hasPerm('rooms:close')) return;
+        openForceCloseModal(state.lastRoomDetail);
       });
       $('btn-fc-cancel').addEventListener('click', closeForceCloseModal);
       $('force-close-form').addEventListener('submit', submitForceClose);
@@ -7051,6 +7707,7 @@
 
       $('btn-room-quick-broadcast').addEventListener('click', function () {
         if (state.selectedRoomId === null) return;
+        if (state.selectedRoomId !== MOCK_ROOM_ID && !hasPerm('broadcast:send')) return;
         var msg = $('room-quick-broadcast-input').value.trim();
         if (!msg) return;
         if (state.selectedRoomId === MOCK_ROOM_ID) {
@@ -7088,6 +7745,10 @@
         var roomId = state.selectedRoomId;
         var rs = getRoomMockState(roomId);
         if (isRealRoomSelected()) {
+          if (!hasPerm('rooms:control_sandbox')) {
+            this.checked = Boolean(rs.sandbox);
+            return;
+          }
           if (!this.checked) {
             this.checked = Boolean(rs.sandbox);
             return;
@@ -7170,7 +7831,7 @@
       });
 
       $('btn-save-export').addEventListener('click', function () {
-        if (!state.selectedSaveChar) return;
+        if (!state.selectedSaveChar || !hasPerm('saves:read')) return;
         var name = state.selectedSaveChar;
         apiFetch('/admin/api/saves/' + encodeURIComponent(name) + '/export', { rawResponse: true })
           .then(function (res) { return res.blob(); })
@@ -7190,7 +7851,7 @@
 
       $('save-import-form').addEventListener('submit', function (ev) {
         ev.preventDefault();
-        if (!state.selectedSaveChar) return;
+        if (!state.selectedSaveChar || !hasPerm('saves:write')) return;
         var fileInput = $('save-import-file');
         var file = fileInput.files && fileInput.files[0];
         if (!file) {
@@ -7249,6 +7910,7 @@
 
       $('broadcast-form').addEventListener('submit', function (ev) {
         ev.preventDefault();
+        if (!hasPerm('broadcast:send')) return;
         var scope = $('bc-scope').value;
         var message = $('bc-message').value;
         var color = Number.parseInt($('bc-color').value, 10);
@@ -7315,7 +7977,7 @@
       });
 
       $('btn-acct-ban').addEventListener('click', function () {
-        if (!state.selectedAccount) return;
+        if (!state.selectedAccount || !hasPerm('players:ban')) return;
         var user = state.selectedAccount;
         var reason = $('acct-ban-reason').value.trim();
         confirmDialog(
@@ -7336,7 +7998,7 @@
       });
 
       $('btn-acct-unban').addEventListener('click', function () {
-        if (!state.selectedAccount) return;
+        if (!state.selectedAccount || !hasPerm('players:ban')) return;
         var user = state.selectedAccount;
         apiFetch('/admin/api/accounts/' + encodeURIComponent(user) + '/unban', {
           method: 'POST',
@@ -7350,7 +8012,7 @@
 
       $('acct-reset-pw-form').addEventListener('submit', function (ev) {
         ev.preventDefault();
-        if (!state.selectedAccount) return;
+        if (!state.selectedAccount || !hasPerm('players:password_reset')) return;
         var user = state.selectedAccount;
         var pwInput = $('acct-new-password');
         var newPassword = pwInput.value;
@@ -7383,7 +8045,7 @@
       });
 
       /* ── INIT ──────────────────────────────────────────────────────────── */
-      $('actor-display').textContent = getActor();
+      renderPrincipalIdentity();
       syncBroadcastFields();
       syncDrainTimeoutField();
       updateFcByteCounter();

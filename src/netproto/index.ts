@@ -181,6 +181,10 @@ export {
   decodeBncsS2cPacket,
   encodeBncsChatCommand,
   encodeBncsCreateAccount2,
+  encodeBncsEnterChat,
+  encodeBncsJoinChannel,
+  encodeBncsLeaveChat,
+  encodeBncsNotifyJoin,
   encodeBncsNull,
 } from './bncs/packets.ts'
 export { BNCS_KEEPALIVE_INTERVAL_MS } from './bncs/session.ts'

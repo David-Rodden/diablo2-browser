@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import {
   DEFAULT_NODE_MPQ_DIR,
@@ -27,11 +27,14 @@ import {
   type PlayRecordingManifest,
 } from '../../../tools/oracle/play-recording-manifest.ts'
 import {
+  ALL_PLAYER_CHAR_CLASS_IDS_113C,
   DEFAULT_COVERAGE_DOC_PATH,
   DEPRECATED_MONAI_IDS_113C,
   DEPRECATED_NON_NPC_MONSTER_CLASS_IDS_113C,
   DEPRECATED_NON_NPC_MONSTER_GROUPS_113C,
   DEPRECATED_NPC_MONSTER_CLASS_IDS_113C,
+  DIFFICULTY_DEPTH_DEFERRED_FLOORS_113C,
+  DIFFICULTY_DEPTH_FLOORS_113C,
   DLL_COVERAGE_FLOOR_EXECUTED,
   DLL_COVERAGE_FLOOR_PCT,
   EXCLUDED_C2S_OPCODES_113C,
@@ -39,21 +42,26 @@ import {
   EXCLUDED_S2C_F3_OPCODES_113C,
   EXCLUDED_S2C_F3_OPCODE_GROUPS_113C,
   FUNCTIONAL_C2S_OPCODES_113C,
+  GLOBAL_NORMAL_PLAYABLE_LEVEL_COUNT_113C,
   K7_METRICS_END_MARKER,
   K7_METRICS_START_MARKER,
+  LONG_RECORDING_MIN_FRAMES_113C,
   MULTIPLAYER_ONLY_C2S_OPCODES_113C,
   MULTIPLAYER_ONLY_S2C_OPCODES_113C,
   QUEST_CHAIN_DEFINITIONS,
   REACHABLE_EXPANSION_MONAI_IDS,
   REACHABLE_EXPANSION_SUMMON_CLASS_IDS,
   REACHABLE_S2C_OPCODES_113C,
+  REQUIRED_MULTIPLAYER_GOLDEN_RECORDING_NAMES_113C,
   applyK7MetricsSectionToMarkdown,
   assertDllCoverageFloor,
   checkCoverageDocSync,
+  checkDifficultyDepthGate,
   checkK7BaselineInvariants,
   computeBotCatalogProgress,
   computeDifficultyPlayersCoverage,
   computeParityMetrics,
+  evaluateDifficultyDepthGate,
   evaluateMilestoneOnTrace,
   extractCatalogQuestChains,
   extractTraceEvidence,
@@ -72,8 +80,11 @@ import {
   readScenarioUnreachedSpReachableCount,
   renderCoverageMarkdownSection,
   runReportParityMetricsCli,
+  type DifficultyDepthDeferredFloor,
+  type DifficultyDepthFloorConfig,
   type DllFunctionCoverageTier,
   type ParityMetricsReport,
+  type PlayerCharClassId113c,
 } from '../../../tools/oracle/report-parity-metrics.ts'
 
 const extracted = extractAct1CatalogData()
@@ -212,25 +223,52 @@ function buildS2C03Hex(act: number, areaId: number, mapSeed = 12345, objectSeed 
 interface SyntheticFrame {
   readonly frame: number
   readonly playerAreaId?: number
+  readonly playerClassIds?: readonly number[]
+  readonly playerRows?: readonly (readonly number[])[]
   readonly monsterClassIds?: readonly number[]
   readonly inputs?: readonly (readonly [number, string])[]
   readonly s2cPre?: readonly string[]
   readonly s2c?: readonly string[]
   readonly s2cPost?: readonly string[]
+  readonly s2cPreByClient?: Readonly<Record<string, readonly string[]>>
+  readonly s2cByClient?: Readonly<Record<string, readonly string[]>>
+  readonly s2cPostByClient?: Readonly<Record<string, readonly string[]>>
 }
 
-function buildTraceNdjson(frames: readonly SyntheticFrame[]): string {
-  const lines: string[] = [
-    JSON.stringify({
-      schema: 'd2oracle/1',
-      source: 'oracle',
-      initSeed: 12345,
-      s2c: true,
-    }),
-  ]
+interface SyntheticTraceOptions {
+  readonly clients?: number
+}
+
+function buildTraceNdjson(
+  frames: readonly SyntheticFrame[],
+  options?: SyntheticTraceOptions,
+): string {
+  const header: Record<string, unknown> = {
+    schema: 'd2oracle/1',
+    source: 'oracle',
+    initSeed: 12345,
+    s2c: true,
+  }
+  if (options?.clients !== undefined) {
+    header.clients = options.clients
+  }
+  const lines: string[] = [JSON.stringify(header)]
   for (const fr of frames) {
     const t0 =
-      fr.playerAreaId !== undefined ? [[1, 1, 5, 5000, 4500, 111, 222, fr.playerAreaId]] : []
+      fr.playerRows !== undefined
+        ? fr.playerRows
+        : fr.playerAreaId !== undefined
+          ? (fr.playerClassIds ?? [1]).map((cls, idx) => [
+              1 + idx,
+              cls,
+              5,
+              5000 + idx,
+              4500,
+              111 + idx,
+              222,
+              fr.playerAreaId!,
+            ])
+          : []
     const t1 = (fr.monsterClassIds ?? []).map((cls, idx) => [
       10 + idx,
       cls,
@@ -252,6 +290,9 @@ function buildTraceNdjson(frames: readonly SyntheticFrame[]): string {
       ...(fr.s2cPre !== undefined && fr.s2cPre.length > 0 ? { s2cPre: fr.s2cPre } : {}),
       s2c: fr.s2c ?? [],
       ...(fr.s2cPost !== undefined && fr.s2cPost.length > 0 ? { s2cPost: fr.s2cPost } : {}),
+      ...(fr.s2cPreByClient !== undefined ? { s2cPreByClient: fr.s2cPreByClient } : {}),
+      ...(fr.s2cByClient !== undefined ? { s2cByClient: fr.s2cByClient } : {}),
+      ...(fr.s2cPostByClient !== undefined ? { s2cPostByClient: fr.s2cPostByClient } : {}),
     }
     if (fr.inputs !== undefined && fr.inputs.length > 0) {
       row.in = fr.inputs
@@ -261,8 +302,13 @@ function buildTraceNdjson(frames: readonly SyntheticFrame[]): string {
   return `${lines.join('\n')}\n`
 }
 
-function writeGzippedTrace(dir: string, name: string, frames: readonly SyntheticFrame[]): void {
-  const ndjson = buildTraceNdjson(frames)
+function writeGzippedTrace(
+  dir: string,
+  name: string,
+  frames: readonly SyntheticFrame[],
+  options?: SyntheticTraceOptions,
+): void {
+  const ndjson = buildTraceNdjson(frames, options)
   writeFileSync(join(dir, `${name}.dll-trace.ndjson.gz`), gzipSync(Buffer.from(ndjson, 'utf8')))
 }
 
@@ -2433,5 +2479,1152 @@ describe('[#2067] Multi-Act Normal Metrics (27 Quests / 84 Milestones & Multi-Ca
     expect(md).toContain('kb/network/d2game-unreachable-and-oow-protocol-opcodes-113c.md')
     expect(md).toContain('tests/fixtures/oracle/play/probes/playerpos-town-walk.dll-trace.ndjson.gz')
     expect(md).toContain('0x10, 0x5C')
+  })
+})
+
+// ============================================================================
+// 7. [#2218] Per-Difficulty Depth Coverage, Anti-Corpse MP & Anti-Regression Gate
+// ============================================================================
+
+describe('[#2218] Per-Difficulty Depth Coverage, Anti-Corpse Multi-Client Detection & Depth Gate', () => {
+  const sampleD2sBase64 = readFileSync(
+    'tests/fixtures/oracle/saves/sorceress-l40-elemental.d2s',
+  ).toString('base64')
+
+  function writeBundleAndTrace(
+    dir: string,
+    name: string,
+    opts: {
+      readonly difficulty: 0 | 1 | 2
+      readonly playersX?: number
+      readonly clientCount?: number
+      readonly headerClients?: number
+      readonly frames: readonly SyntheticFrame[]
+    },
+  ): void {
+    writeGzippedTrace(
+      dir,
+      name,
+      opts.frames,
+      opts.headerClients !== undefined ? { clients: opts.headerClients } : undefined,
+    )
+    const scenario: Record<string, unknown> = {
+      difficulty: opts.difficulty,
+      playersX: opts.playersX ?? 1,
+    }
+    if (opts.clientCount !== undefined && opts.clientCount >= 2) {
+      scenario.clients = Array.from({ length: opts.clientCount }, (_, idx) => ({
+        clientId: idx + 1,
+        charName: `TestChar${String(idx + 1)}`,
+      }))
+    }
+    writeFileSync(
+      join(dir, `${name}.d2play.json`),
+      JSON.stringify({ d2sBase64: sampleD2sBase64, scenario }),
+      'utf8',
+    )
+  }
+
+  function* yieldSyntheticLongTraceLines(
+    f3FrameCount: number,
+    preLockstepFrames: readonly number[] = [1, 2],
+  ): Generator<string, void, undefined> {
+    yield JSON.stringify({ schema: 'd2oracle/1', source: 'oracle', initSeed: 12345, s2c: true })
+    for (const f of preLockstepFrames) {
+      yield JSON.stringify({
+        frame: f,
+        t0: [[1, 4, 5, 5000, 4500, 1, 2, 108]],
+        t1: [],
+        s2c: [],
+      })
+    }
+    for (let i = 0; i < f3FrameCount; i++) {
+      yield `{"frame":${String(3 + i)},"t0":[[1,1,5,5000,4500,1,2,1]],"t1":[],"s2c":[]}`
+    }
+  }
+
+  it('strictly excludes Hell Ubers L133..L136 from per-difficulty L1..L132 counts while tracking missingNormalPlayableLevelIds', () => {
+    const manualDir = makeTempDir('k9-depth-lvl-manual-')
+    const botDir = makeTempDir('k9-depth-lvl-bot-')
+    writePlayRecordingManifestAtomic(manualDir, { recordings: [] })
+
+    writeBundleAndTrace(botDir, 'lvl-normal', {
+      difficulty: 0,
+      frames: [
+        { frame: 3, playerAreaId: 1 },
+        { frame: 4, playerAreaId: 2 },
+        { frame: 5, playerAreaId: 39 }, // Cow Level IS in L1..L132
+      ],
+    })
+    writeBundleAndTrace(botDir, 'lvl-nm', {
+      difficulty: 1,
+      frames: [
+        { frame: 3, playerAreaId: 1 },
+        { frame: 4, playerAreaId: 108 },
+        { frame: 5, playerAreaId: 132 }, // Worldstone Chamber boundary (132)
+      ],
+    })
+    writeBundleAndTrace(botDir, 'lvl-hell-ubers', {
+      difficulty: 2,
+      frames: [
+        { frame: 3, playerAreaId: 1 },
+        { frame: 4, playerAreaId: 132 },
+        { frame: 5, playerAreaId: 133 },
+        { frame: 6, playerAreaId: 134 },
+        { frame: 7, playerAreaId: 135 },
+        { frame: 8, playerAreaId: 136 },
+      ],
+    })
+
+    writePlayRecordingManifestAtomic(botDir, {
+      recordings: [
+        {
+          name: 'lvl-normal',
+          frames: 6,
+          inputs: 1,
+          dllFramesCompared: 3,
+          dllMatchingFrames: 3,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          outcome: 'zero-divergence',
+          group: 'K9-DIFF',
+        },
+        {
+          name: 'lvl-nm',
+          frames: 6,
+          inputs: 1,
+          dllFramesCompared: 3,
+          dllMatchingFrames: 3,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          outcome: 'zero-divergence',
+          group: 'K9-DIFF',
+        },
+        {
+          name: 'lvl-hell-ubers',
+          frames: 9,
+          inputs: 1,
+          dllFramesCompared: 6,
+          dllMatchingFrames: 6,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          outcome: 'zero-divergence',
+          group: 'K9-DIFF',
+        },
+      ],
+    })
+
+    const report = computeParityMetrics({
+      manualDir,
+      botDir,
+      extractedData: extracted,
+      catalog,
+      dllCoverageOverride: makePassingDllCoverage(),
+    })
+    const [d0, d1, d2] = report.tier2.combined.difficultyPlayers.byDifficulty
+
+    expect(d0.observedLevelIds).toEqual([1, 2, 39])
+    expect(d0.observedNormalPlayableLevelIds).toEqual([1, 2, 39])
+    expect(d0.observedNormalPlayableLevelCount).toBe(3)
+    expect(d0.missingNormalPlayableLevelIds).toHaveLength(
+      GLOBAL_NORMAL_PLAYABLE_LEVEL_COUNT_113C - 3,
+    )
+    expect(d0.missingNormalPlayableLevelIds).not.toContain(1)
+    expect(d0.missingNormalPlayableLevelIds).not.toContain(39)
+
+    expect(d1.observedNormalPlayableLevelIds).toEqual([1, 108, 132])
+    expect(d1.observedNormalPlayableLevelCount).toBe(3)
+    expect(d1.missingNormalPlayableLevelIds).toHaveLength(
+      GLOBAL_NORMAL_PLAYABLE_LEVEL_COUNT_113C - 3,
+    )
+    expect(d1.missingNormalPlayableLevelIds).not.toContain(132)
+
+    expect(d2.observedLevelIds).toEqual([1, 132, 133, 134, 135, 136])
+    expect(d2.observedLevelCount).toBe(6)
+    expect(d2.observedNormalPlayableLevelIds).toEqual([1, 132])
+    expect(d2.observedNormalPlayableLevelCount).toBe(2)
+    expect(d2.missingNormalPlayableLevelIds).toHaveLength(
+      GLOBAL_NORMAL_PLAYABLE_LEVEL_COUNT_113C - 2,
+    )
+    expect(d2.missingNormalPlayableLevelIds[0]).toBe(2)
+    expect(d2.missingNormalPlayableLevelIds[d2.missingNormalPlayableLevelIds.length - 1]).toBe(131)
+    for (const uber of [133, 134, 135, 136]) {
+      expect(d2.observedNormalPlayableLevelIds).not.toContain(uber)
+      expect(d2.missingNormalPlayableLevelIds).not.toContain(uber)
+    }
+
+    // Uber-only trace must produce 0 normal-playable levels and all 132 missing levels.
+    const uberOnlyEv = extractTraceEvidence(
+      buildTraceNdjson([
+        { frame: 3, playerAreaId: 133 },
+        { frame: 4, playerAreaId: 134 },
+        { frame: 5, playerAreaId: 135 },
+        { frame: 6, playerAreaId: 136 },
+      ]),
+      'uber-only',
+      { difficulty: 2, playersX: 1 },
+    )
+    const uberOnlyDp = computeDifficultyPlayersCoverage(
+      [uberOnlyEv],
+      extracted.townNpcClassIdSet,
+      extracted.globalEnabledNonNpcMonsterIdSet,
+    )
+    expect(uberOnlyDp.byDifficulty[2].observedLevelCount).toBe(4)
+    expect(uberOnlyDp.byDifficulty[2].observedNormalPlayableLevelIds).toEqual([])
+    expect(uberOnlyDp.byDifficulty[2].observedNormalPlayableLevelCount).toBe(0)
+    expect(uberOnlyDp.byDifficulty[2].missingNormalPlayableLevelIds).toHaveLength(132)
+  })
+
+  it('tracks per-difficulty charClass 0..6 strictly from F3+ t0[1] (ignoring F0..F2, invalid IDs, and spoofed filenames) including multi-client traces', () => {
+    const manualDir = makeTempDir('k9-depth-cls-manual-')
+    const botDir = makeTempDir('k9-depth-cls-bot-')
+    writePlayRecordingManifestAtomic(manualDir, { recordings: [] })
+
+    // Filename claims ama/nec/pal/bar/dru/ass; F0..F2 carry classes 0, 4, 5 (MUST be ignored);
+    // F3+ carries only class 1 (repeated across frames) plus out-of-range classIds (-1, 7).
+    writeBundleAndTrace(botDir, 'spoof-ama-nec-pal-bar-dru-ass-rec1', {
+      difficulty: 1,
+      frames: [
+        { frame: 0, playerAreaId: 1, playerClassIds: [0] },
+        { frame: 1, playerAreaId: 1, playerClassIds: [4] },
+        { frame: 2, playerAreaId: 1, playerClassIds: [5] },
+        {
+          frame: 3,
+          playerRows: [
+            [1, 1, 5, 5000, 4500, 1, 2, 1],
+            [2, -1, 5, 5001, 4500, 1, 2, 1],
+            [3, 7, 5, 5002, 4500, 1, 2, 1],
+          ],
+        },
+        { frame: 4, playerAreaId: 2, playerClassIds: [1] },
+      ],
+    })
+    // Second NM Sorceress recording -> class 1 reaches 2 recordings.
+    writeBundleAndTrace(botDir, 'nm-sor-rec2', {
+      difficulty: 1,
+      frames: [{ frame: 3, playerAreaId: 2, playerClassIds: [1] }],
+    })
+    // NM Amazon recording #1 -> class 0 reaches 1.
+    writeBundleAndTrace(botDir, 'nm-ama-rec1', {
+      difficulty: 1,
+      frames: [{ frame: 3, playerAreaId: 2, playerClassIds: [0] }],
+    })
+    // NM multi-client recording with Amazon (0), Necromancer (2), Assassin (6):
+    // brings class 0 -> 2 (>=2), class 2 -> 1, class 6 -> 1.
+    writeBundleAndTrace(botDir, 'nm-mp-ama-nec-ass', {
+      difficulty: 1,
+      clientCount: 3,
+      headerClients: 3,
+      frames: [
+        {
+          frame: 3,
+          playerAreaId: 2,
+          playerClassIds: [0, 2, 6],
+          s2cByClient: { '1': ['9500'], '2': ['9500'], '3': ['9500'] },
+        },
+      ],
+    })
+
+    writePlayRecordingManifestAtomic(botDir, {
+      recordings: [
+        'spoof-ama-nec-pal-bar-dru-ass-rec1',
+        'nm-sor-rec2',
+        'nm-ama-rec1',
+        'nm-mp-ama-nec-ass',
+      ].map((name) => ({
+        name,
+        frames: 5,
+        inputs: 1,
+        dllFramesCompared: 1,
+        dllMatchingFrames: 1,
+        dllFirstDivergence: null,
+        dllFirstStateDivergence: null,
+        outcome: 'zero-divergence' as const,
+        group: 'K9-DIFF',
+      })),
+    })
+
+    const spoofEv = extractTraceEvidence(
+      buildTraceNdjson([
+        { frame: 0, playerAreaId: 1, playerClassIds: [0] },
+        { frame: 1, playerAreaId: 1, playerClassIds: [4] },
+        { frame: 2, playerAreaId: 1, playerClassIds: [5] },
+        { frame: 3, playerAreaId: 1, playerClassIds: [1] },
+      ]),
+      'spoof-ama-nec-pal-bar-dru-ass',
+    )
+    expect(spoofEv.observedPlayerClassIds).toEqual([1])
+
+    const report = computeParityMetrics({
+      manualDir,
+      botDir,
+      extractedData: extracted,
+      catalog,
+      dllCoverageOverride: makePassingDllCoverage(),
+    })
+    const nmRow = report.tier2.combined.difficultyPlayers.byDifficulty[1]
+    expect(nmRow.charClassRecordingCounts).toEqual({
+      0: 2,
+      1: 2,
+      2: 1,
+      3: 0,
+      4: 0,
+      5: 0,
+      6: 1,
+    })
+    expect(nmRow.charClassesWithMin2Count).toBe(2)
+    expect(nmRow.multiClientRecordingCount).toBe(1)
+  })
+
+  it('rejects SP death-corpse multiple t0 unit IDs as multi-client (F2 regression) while accepting authoritative multi-client traces', () => {
+    // 1. Standalone extractTraceEvidence: SP corpse trace with uid=1,2,3 in t0, NO clients>=2 header, NO multi-key s2cByClient
+    const spCorpseNdjson = buildTraceNdjson([
+      {
+        frame: 3,
+        playerRows: [
+          [1, 1, 5, 5000, 4500, 111, 222, 1],
+          [2, 1, 17, 5010, 4510, 111, 222, 2], // player corpse 1
+          [3, 1, 17, 5020, 4520, 111, 222, 2], // player corpse 2
+        ],
+        s2c: ['9500'],
+      },
+      {
+        frame: 4,
+        playerRows: [
+          [1, 1, 5, 5000, 4500, 111, 222, 1],
+          [2, 1, 17, 5010, 4510, 111, 222, 2],
+          [3, 1, 17, 5020, 4520, 111, 222, 2],
+        ],
+        s2cByClient: { '1': ['9500'] }, // single-client key only
+      },
+    ])
+    const spCorpseEv = extractTraceEvidence(spCorpseNdjson, 'sp-death-corpse-3-uids', {
+      difficulty: 1,
+      playersX: 1,
+    })
+    expect(spCorpseEv.isMultiClientTrace).toBe(false)
+    expect(spCorpseEv.observedClientCount).toBe(1)
+
+    // 2. Standalone extractTraceEvidence: explicit clients: 1 header + 3 t0 uids -> still NOT multi-client
+    const spExplicit1Ev = extractTraceEvidence(
+      buildTraceNdjson(
+        [
+          {
+            frame: 3,
+            playerRows: [
+              [1, 3, 5, 5000, 4500, 1, 2, 1],
+              [2, 3, 17, 5005, 4505, 1, 2, 2],
+              [3, 3, 17, 5006, 4506, 1, 2, 2],
+            ],
+          },
+        ],
+        { clients: 1 },
+      ),
+      'sp-header-clients-1',
+    )
+    expect(spExplicit1Ev.isMultiClientTrace).toBe(false)
+    expect(spExplicit1Ev.observedClientCount).toBe(1)
+
+    // 3. Standalone extractTraceEvidence: real multi-client trace (clients: 2 + s2cByClient with 2 keys)
+    const mpTraceNdjson = buildTraceNdjson(
+      [
+        {
+          frame: 3,
+          playerRows: [
+            [1, 1, 5, 5000, 4500, 1, 2, 1],
+            [2, 3, 5, 5005, 4505, 1, 2, 1],
+          ],
+          s2cByClient: { '1': ['9500'], '2': ['9500'] },
+        },
+      ],
+      { clients: 2 },
+    )
+    const mpEv = extractTraceEvidence(mpTraceNdjson, 'mp-2p-real', {
+      difficulty: 1,
+      playersX: 1,
+      scenarioClientCount: 2,
+    })
+    expect(mpEv.isMultiClientTrace).toBe(true)
+    expect(mpEv.observedClientCount).toBe(2)
+
+    // 4. Additional authoritative boundary cases:
+    //    (a) s2cPostByClient with 3 client keys (even without header `clients`) -> multi-client (3)
+    const mpViaPostOnly = extractTraceEvidence(
+      buildTraceNdjson([
+        {
+          frame: 3,
+          playerAreaId: 1,
+          s2cPostByClient: { '1': ['9500'], '2': ['9500'], '3': ['9500'] },
+        },
+      ]),
+      'mp-via-s2cPostByClient',
+    )
+    expect(mpViaPostOnly.isMultiClientTrace).toBe(true)
+    expect(mpViaPostOnly.observedClientCount).toBe(3)
+
+    //    (b) Header `clients: 2` on F2-only trace (`framesScanned === 0`) -> NOT multi-client
+    const f2OnlyMp = extractTraceEvidence(
+      buildTraceNdjson([{ frame: 2, playerAreaId: 1 }], { clients: 2 }),
+      'mp-f2-only',
+    )
+    expect(f2OnlyMp.framesScanned).toBe(0)
+    expect(f2OnlyMp.isMultiClientTrace).toBe(false)
+    expect(f2OnlyMp.observedClientCount).toBe(0)
+
+    // 5. End-to-end computeParityMetrics: SP corpse bundle + SP-bundle cross-check yields 0;
+    //    adding a real 2P bundle yields multiClientRecordingCount === 1.
+    const manualDir = makeTempDir('k9-depth-mp-manual-')
+    const botDir = makeTempDir('k9-depth-mp-bot-')
+    writePlayRecordingManifestAtomic(manualDir, { recordings: [] })
+
+    writeBundleAndTrace(botDir, 'nm-sp-corpse', {
+      difficulty: 1,
+      frames: [
+        {
+          frame: 3,
+          playerRows: [
+            [1, 1, 5, 5000, 4500, 1, 2, 1],
+            [2, 1, 17, 5010, 4510, 1, 2, 2],
+            [3, 1, 17, 5020, 4520, 1, 2, 2],
+          ],
+          s2c: ['9500'],
+        },
+      ],
+    })
+    // Cross-check: single-client bundle (`scenario.clients` omitted -> scenarioClientCount=1)
+    // MUST NOT count as multi-client even if trace header says clients: 2.
+    writeBundleAndTrace(botDir, 'nm-sp-bundle-mismatch', {
+      difficulty: 1,
+      headerClients: 2,
+      frames: [
+        {
+          frame: 3,
+          playerAreaId: 1,
+          s2cByClient: { '1': ['9500'], '2': ['9500'] },
+        },
+      ],
+    })
+    writePlayRecordingManifestAtomic(botDir, {
+      recordings: ['nm-sp-corpse', 'nm-sp-bundle-mismatch'].map((name) => ({
+        name,
+        frames: 4,
+        inputs: 1,
+        dllFramesCompared: 1,
+        dllMatchingFrames: 1,
+        dllFirstDivergence: null,
+        dllFirstStateDivergence: null,
+        outcome: 'zero-divergence' as const,
+        group: 'K9-DIFF',
+      })),
+    })
+
+    const spOnlyReport = computeParityMetrics({
+      manualDir,
+      botDir,
+      extractedData: extracted,
+      catalog,
+      dllCoverageOverride: makePassingDllCoverage(),
+    })
+    expect(spOnlyReport.tier2.combined.difficultyPlayers.byDifficulty[1].multiClientRecordingCount).toBe(
+      0,
+    )
+
+    // Add real 2P bundle + trace (`clients: 2`, `s2cByClient` 2 keys, `scenario.clients.length === 2`)
+    writeBundleAndTrace(botDir, 'mp-2p-nm-real', {
+      difficulty: 1,
+      clientCount: 2,
+      headerClients: 2,
+      frames: [
+        {
+          frame: 3,
+          playerAreaId: 1,
+          playerClassIds: [1, 3],
+          s2cByClient: { '1': ['9500'], '2': ['9500'] },
+        },
+      ],
+    })
+    writePlayRecordingManifestAtomic(botDir, {
+      recordings: ['nm-sp-corpse', 'nm-sp-bundle-mismatch', 'mp-2p-nm-real'].map((name) => ({
+        name,
+        frames: 4,
+        inputs: 1,
+        dllFramesCompared: 1,
+        dllMatchingFrames: 1,
+        dllFirstDivergence: null,
+        dllFirstStateDivergence: null,
+        outcome: 'zero-divergence' as const,
+        group: name.startsWith('mp-') ? 'MP-WORLD' : 'K9-DIFF',
+      })),
+    })
+
+    const withMpReport = computeParityMetrics({
+      manualDir,
+      botDir,
+      extractedData: extracted,
+      catalog,
+      dllCoverageOverride: makePassingDllCoverage(),
+    })
+    expect(withMpReport.tier2.combined.difficultyPlayers.byDifficulty[1].multiClientRecordingCount).toBe(
+      1,
+    )
+  })
+
+  it('enforces the exact LONG_RECORDING_MIN_FRAMES_113C (45,000 F3+ frames) boundary and maxRecordingFramesScanned', () => {
+    expect(LONG_RECORDING_MIN_FRAMES_113C).toBe(45_000)
+
+    // 44,998 F3+ frames + 2 pre-lockstep frames (45,000 total frame rows) MUST NOT qualify.
+    const ev44998 = extractTraceEvidence(
+      yieldSyntheticLongTraceLines(44_998, [1, 2]),
+      'long-44998-plus-2-pre',
+      { difficulty: 0, playersX: 1 },
+    )
+    expect(ev44998.framesScanned).toBe(44_998)
+    expect(ev44998.observedPlayerClassIds).toEqual([1]) // F1/F2 class 4 ignored
+
+    // Exact boundary below: 44,999 F3+ frames -> longRecordingCount === 0.
+    const ev44999 = extractTraceEvidence(
+      yieldSyntheticLongTraceLines(44_999, [1, 2]),
+      'long-44999',
+      { difficulty: 1, playersX: 1 },
+    )
+    expect(ev44999.framesScanned).toBe(44_999)
+
+    // Exact boundary at: 45,000 F3+ frames -> longRecordingCount === 1.
+    const ev45000 = extractTraceEvidence(
+      yieldSyntheticLongTraceLines(45_000, [1, 2]),
+      'long-45000',
+      { difficulty: 2, playersX: 1 },
+    )
+    expect(ev45000.framesScanned).toBe(45_000)
+
+    // Second long recording on Hell (`45,050` F3+ frames) to verify maxRecordingFramesScanned & count = 2.
+    const ev45050 = extractTraceEvidence(
+      yieldSyntheticLongTraceLines(45_050, []),
+      'long-45050',
+      { difficulty: 2, playersX: 1 },
+    )
+    expect(ev45050.framesScanned).toBe(45_050)
+
+    const dp = computeDifficultyPlayersCoverage(
+      [ev44998, ev44999, ev45000],
+      extracted.townNpcClassIdSet,
+      extracted.globalEnabledNonNpcMonsterIdSet,
+    )
+    expect(dp.byDifficulty[0].maxRecordingFramesScanned).toBe(44_998)
+    expect(dp.byDifficulty[0].longRecordingCount).toBe(0)
+    expect(dp.byDifficulty[1].maxRecordingFramesScanned).toBe(44_999)
+    expect(dp.byDifficulty[1].longRecordingCount).toBe(0)
+    expect(dp.byDifficulty[2].maxRecordingFramesScanned).toBe(45_000)
+    expect(dp.byDifficulty[2].longRecordingCount).toBe(1)
+
+    const dpTwoLong = computeDifficultyPlayersCoverage(
+      [ev45000, ev45050],
+      extracted.townNpcClassIdSet,
+      extracted.globalEnabledNonNpcMonsterIdSet,
+    )
+    expect(dpTwoLong.byDifficulty[2].maxRecordingFramesScanned).toBe(45_050)
+    expect(dpTwoLong.byDifficulty[2].longRecordingCount).toBe(2)
+  })
+
+  it('excludes S2C-diverged, state-diverged, and blocked recordings from all per-difficulty depth metrics', () => {
+    const manualDir = makeTempDir('k9-depth-excl-manual-')
+    const botDir = makeTempDir('k9-depth-excl-bot-')
+    writePlayRecordingManifestAtomic(manualDir, { recordings: [] })
+
+    // 1. Clean zero-divergence NM recording (L1, class 1, playersX=1, SP, 2 F3+ frames)
+    writeBundleAndTrace(botDir, 'nm-clean-baseline', {
+      difficulty: 1,
+      playersX: 1,
+      frames: [
+        { frame: 3, playerAreaId: 1, playerClassIds: [1] },
+        { frame: 4, playerAreaId: 1, playerClassIds: [1] },
+      ],
+    })
+
+    // 2. S2C-diverged NM recording: L10/L11, classes 0 & 5, playersX=8, multi-client (2P), 45,000 F3+ frames
+    const s2cDivLines: string[] = [
+      JSON.stringify({ schema: 'd2oracle/1', source: 'oracle', initSeed: 12345, s2c: true, clients: 2 }),
+      JSON.stringify({
+        frame: 3,
+        t0: [
+          [1, 0, 5, 5000, 4500, 1, 2, 10],
+          [2, 5, 5, 5005, 4500, 1, 2, 11],
+        ],
+        t1: [],
+        s2c: [],
+        s2cByClient: { '1': ['9500'], '2': ['9500'] },
+      }),
+    ]
+    for (let i = 1; i < LONG_RECORDING_MIN_FRAMES_113C; i++) {
+      s2cDivLines.push(`{"frame":${String(3 + i)},"t0":[[1,0,5,5000,4500,1,2,10]],"t1":[],"s2c":[]}`)
+    }
+    writeFileSync(
+      join(botDir, 'nm-s2c-diverged.dll-trace.ndjson.gz'),
+      gzipSync(Buffer.from(`${s2cDivLines.join('\n')}\n`, 'utf8')),
+    )
+    writeFileSync(
+      join(botDir, 'nm-s2c-diverged.d2play.json'),
+      JSON.stringify({
+        d2sBase64: sampleD2sBase64,
+        scenario: {
+          difficulty: 1,
+          playersX: 8,
+          clients: [
+            { clientId: 1, charName: 'DivA' },
+            { clientId: 2, charName: 'DivB' },
+          ],
+        },
+      }),
+      'utf8',
+    )
+
+    // 3. Unit-state-diverged NM recording: L20, class 2, playersX=4, multi-client (2P)
+    writeBundleAndTrace(botDir, 'nm-state-diverged', {
+      difficulty: 1,
+      playersX: 4,
+      clientCount: 2,
+      headerClients: 2,
+      frames: [
+        {
+          frame: 3,
+          playerAreaId: 20,
+          playerClassIds: [2, 3],
+          s2cByClient: { '1': ['9500'], '2': ['9500'] },
+        },
+      ],
+    })
+
+    // 4. Blocked NM recording (even if a stale bundle/trace exists on disk, outcome==='blocked' MUST be excluded)
+    writeBundleAndTrace(botDir, 'nm-blocked-with-trace', {
+      difficulty: 1,
+      playersX: 7,
+      clientCount: 2,
+      headerClients: 2,
+      frames: [
+        {
+          frame: 3,
+          playerAreaId: 30,
+          playerClassIds: [6],
+          s2cByClient: { '1': ['9500'], '2': ['9500'] },
+        },
+      ],
+    })
+    writePlayRecordingManifestAtomic(botDir, {
+      recordings: [
+        {
+          name: 'nm-clean-baseline',
+          frames: 5,
+          inputs: 1,
+          dllFramesCompared: 2,
+          dllMatchingFrames: 2,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          outcome: 'zero-divergence',
+          group: 'K9-DIFF',
+        },
+        {
+          name: 'nm-s2c-diverged',
+          frames: 45_002,
+          inputs: 10,
+          dllFramesCompared: 45_000,
+          dllMatchingFrames: 10,
+          dllFirstDivergence: 13,
+          dllFirstStateDivergence: null,
+          outcome: 'diverged',
+          group: 'K9-DIFF',
+        },
+        {
+          name: 'nm-state-diverged',
+          frames: 5,
+          inputs: 2,
+          dllFramesCompared: 1,
+          dllMatchingFrames: 1,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: 3,
+          outcome: 'diverged',
+          group: 'K9-DIFF',
+        },
+        {
+          name: 'nm-blocked-with-trace',
+          cellId: 'nm-blocked-with-trace',
+          frames: 5,
+          inputs: 0,
+          dllFramesCompared: 0,
+          dllMatchingFrames: 0,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          outcome: 'blocked',
+          blockedFunction: '0x6FC87210',
+          blockedError: 'Synthetic blocked entry with trace',
+          group: 'K9-DIFF',
+        },
+        {
+          name: 'nm-blocked-no-trace',
+          cellId: 'nm-blocked-no-trace',
+          frames: 0,
+          inputs: 0,
+          dllFramesCompared: 0,
+          dllMatchingFrames: 0,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          outcome: 'blocked',
+          blockedFunction: '0x6FC87210',
+          blockedError: 'Synthetic blocked entry without trace',
+          group: 'K9-DIFF',
+        },
+      ],
+    })
+
+    const report = computeParityMetrics({
+      manualDir,
+      botDir,
+      extractedData: extracted,
+      catalog,
+      dllCoverageOverride: makePassingDllCoverage(),
+    })
+    const nmRow = report.tier2.combined.difficultyPlayers.byDifficulty[1]
+    expect(nmRow.recordingCount).toBe(1)
+    expect(nmRow.observedNormalPlayableLevelIds).toEqual([1])
+    expect(nmRow.observedNormalPlayableLevelCount).toBe(1)
+    expect(nmRow.exercisedPlayersX).toEqual([1])
+    expect(nmRow.charClassRecordingCounts).toEqual({
+      0: 0,
+      1: 1,
+      2: 0,
+      3: 0,
+      4: 0,
+      5: 0,
+      6: 0,
+    })
+    expect(nmRow.charClassesWithMin2Count).toBe(0)
+    expect(nmRow.maxRecordingFramesScanned).toBe(2)
+    expect(nmRow.longRecordingCount).toBe(0)
+    expect(nmRow.multiClientRecordingCount).toBe(0)
+  })
+
+  it('enforces fail-closed evaluateDifficultyDepthGate & checkDifficultyDepthGate across every dimension and honors skip: true', () => {
+    const manualDir = makeTempDir('k9-depth-gate-manual-')
+    const botDir = makeTempDir('k9-depth-gate-bot-')
+    writePlayRecordingManifestAtomic(manualDir, { recordings: [] })
+    writePlayRecordingManifestAtomic(botDir, { recordings: [] })
+    const baseReport = computeParityMetrics({
+      manualDir,
+      botDir,
+      extractedData: extracted,
+      catalog,
+      dllCoverageOverride: makePassingDllCoverage(),
+    })
+
+    const allNormalLevels = Array.from(
+      { length: GLOBAL_NORMAL_PLAYABLE_LEVEL_COUNT_113C },
+      (_, idx) => idx + 1,
+    )
+    const fullFloors: Readonly<Record<0 | 1 | 2, DifficultyDepthFloorConfig>> = {
+      0: {
+        minNormalPlayableLevels: 132,
+        requiredPlayersX: [1, 4, 8],
+        minRecordingsPerCharClass: { 0: 2, 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 2 },
+        minLongRecordings: 1,
+        minMultiClientRecordings: 1,
+      },
+      1: {
+        minNormalPlayableLevels: 132,
+        requiredPlayersX: [1, 4, 8],
+        minRecordingsPerCharClass: { 0: 2, 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 2 },
+        minLongRecordings: 1,
+        minMultiClientRecordings: 1,
+      },
+      2: {
+        minNormalPlayableLevels: 132,
+        requiredPlayersX: [1, 4, 8],
+        minRecordingsPerCharClass: { 0: 2, 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 2 },
+        minLongRecordings: 1,
+        minMultiClientRecordings: 1,
+      },
+    }
+
+    const makePassingReport = (): ParityMetricsReport => {
+      const cloned = JSON.parse(JSON.stringify(baseReport)) as {
+        tier2: {
+          combined: {
+            difficultyPlayers: {
+              byDifficulty: [
+                Record<string, unknown>,
+                Record<string, unknown>,
+                Record<string, unknown>,
+              ]
+            }
+          }
+        }
+      }
+      for (const diff of [0, 1, 2] as const) {
+        const row = cloned.tier2.combined.difficultyPlayers.byDifficulty[diff]
+        row.observedLevelIds = allNormalLevels
+        row.observedLevelCount = 132
+        row.observedNormalPlayableLevelIds = allNormalLevels
+        row.observedNormalPlayableLevelCount = 132
+        row.missingNormalPlayableLevelIds = []
+        row.exercisedPlayersX = [1, 4, 8]
+        row.charClassRecordingCounts = { 0: 2, 1: 3, 2: 2, 3: 2, 4: 2, 5: 2, 6: 2 }
+        row.charClassesWithMin2Count = 7
+        row.maxRecordingFramesScanned = 45_058
+        row.longRecordingCount = 1
+        row.multiClientRecordingCount = 1
+      }
+      return cloned as unknown as ParityMetricsReport
+    }
+
+    // 1. All floors met -> PASS (no violations, does not throw)
+    const passing = makePassingReport()
+    expect(evaluateDifficultyDepthGate(passing, { floors: fullFloors })).toEqual({
+      applicable: true,
+      violations: [],
+    })
+    expect(() => checkDifficultyDepthGate(passing, { floors: fullFloors })).not.toThrow()
+    expect(checkDifficultyDepthGate(passing, { floors: fullFloors })).toEqual({
+      applicable: true,
+      violations: [],
+    })
+    // Also passes against committed DIFFICULTY_DEPTH_FLOORS_113C defaults
+    expect(evaluateDifficultyDepthGate(passing)).toEqual({ applicable: true, violations: [] })
+
+    // 2. Table-driven single-dimension regression checks (fail-closed)
+    const singleRegressionCases: readonly {
+      readonly label: string
+      readonly diff: 0 | 1 | 2
+      readonly mutate: (row: Record<string, unknown>) => void
+      readonly pattern: RegExp
+    }[] = [
+      {
+        label: 'normalPlayableLevels below floor',
+        diff: 1,
+        mutate: (row) => {
+          row.observedNormalPlayableLevelIds = allNormalLevels.slice(0, 131)
+          row.observedNormalPlayableLevelCount = 131
+          row.missingNormalPlayableLevelIds = [132]
+        },
+        pattern: /Nightmare \(d=1\).*normal playable levels.*131\/132.*floor 132.*132/,
+      },
+      {
+        label: 'requiredPlayersX missing /players 4',
+        diff: 2,
+        mutate: (row) => {
+          row.exercisedPlayersX = [1, 8]
+        },
+        pattern: /Hell \(d=2\).*missing required \/players setting\(s\) \[4\]/,
+      },
+      {
+        label: 'minRecordingsPerCharClass Druid regressed to 1',
+        diff: 1,
+        mutate: (row) => {
+          const counts = {
+            ...(row.charClassRecordingCounts as Record<PlayerCharClassId113c, number>),
+          }
+          counts[5] = 1
+          row.charClassRecordingCounts = counts
+          row.charClassesWithMin2Count = 6
+        },
+        pattern: /Nightmare \(d=1\).*charClass 5 \(Dru\).*regressed to 1 \(floor 2\)/,
+      },
+      {
+        label: 'minLongRecordings regressed to 0',
+        diff: 2,
+        mutate: (row) => {
+          row.longRecordingCount = 0
+          row.maxRecordingFramesScanned = 44_999
+        },
+        pattern: /Hell \(d=2\).*long recordings.*45,000.*regressed to 0 \(floor 1; max observed 44,999/,
+      },
+      {
+        label: 'minMultiClientRecordings regressed to 0',
+        diff: 0,
+        mutate: (row) => {
+          row.multiClientRecordingCount = 0
+        },
+        pattern: /Normal \(d=0\).*multi-client recordings regressed to 0 \(floor 1\)/,
+      },
+    ]
+
+    for (const tc of singleRegressionCases) {
+      const regressed = makePassingReport()
+      const row = regressed.tier2.combined.difficultyPlayers.byDifficulty[tc.diff] as unknown as Record<
+        string,
+        unknown
+      >
+      tc.mutate(row)
+
+      const evalRes = evaluateDifficultyDepthGate(regressed, { floors: fullFloors })
+      expect(evalRes.applicable, tc.label).toBe(true)
+      expect(evalRes.violations, tc.label).toHaveLength(1)
+      expect(evalRes.violations[0], tc.label).toMatch(tc.pattern)
+      expect(() => checkDifficultyDepthGate(regressed, { floors: fullFloors }), tc.label).toThrow(
+        tc.pattern,
+      )
+    }
+
+    // 3. Multiple simultaneous regressions across difficulties are all accumulated and reported
+    const multiRegressed = makePassingReport()
+    const d0Row = multiRegressed.tier2.combined.difficultyPlayers.byDifficulty[0] as unknown as Record<
+      string,
+      unknown
+    >
+    const d2Row = multiRegressed.tier2.combined.difficultyPlayers.byDifficulty[2] as unknown as Record<
+      string,
+      unknown
+    >
+    d0Row.multiClientRecordingCount = 0
+    d2Row.exercisedPlayersX = [1]
+    d2Row.longRecordingCount = 0
+    const multiRes = evaluateDifficultyDepthGate(multiRegressed, { floors: fullFloors })
+    expect(multiRes.violations).toHaveLength(3)
+    expect(() => checkDifficultyDepthGate(multiRegressed, { floors: fullFloors })).toThrow(
+      /Difficulty depth gate failed \(3 violation\(s\)\)/,
+    )
+
+    // 4. `skip: true` returns `{ applicable: false, violations: [] }` without throwing even on empty report
+    expect(evaluateDifficultyDepthGate(baseReport, { floors: fullFloors, skip: true })).toEqual({
+      applicable: false,
+      violations: [],
+    })
+    expect(() =>
+      checkDifficultyDepthGate(baseReport, { floors: fullFloors, skip: true }),
+    ).not.toThrow()
+    expect(checkDifficultyDepthGate(baseReport, { floors: fullFloors, skip: true })).toEqual({
+      applicable: false,
+      violations: [],
+    })
+
+    // 5. CLI `--skip-k7-baseline-check` compatibility: skips difficultyDepthCheck on synthetic doc
+    //    sync tests, while default `--check` enforces it and reports violations in JSON output.
+    const cliDir = makeTempDir('k9-depth-cli-skip-')
+    const docPath = join(cliDir, 'coverage.md')
+    writeFileSync(docPath, '# Synthetic Depth CLI Doc\n', 'utf8')
+    const flags = ['--manual-dir', manualDir, '--bot-dir', botDir, '--docs', docPath]
+
+    const capturedLogs: string[] = []
+    const logSpy = vi.spyOn(console, 'log').mockImplementation((msg?: unknown) => {
+      capturedLogs.push(String(msg ?? ''))
+    })
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      expect(runReportParityMetricsCli(['--write-docs', '--skip-k7-baseline-check', ...flags])).toBe(
+        0,
+      )
+
+      capturedLogs.length = 0
+      expect(
+        runReportParityMetricsCli(['--check', '--skip-k7-baseline-check', '--json', ...flags]),
+      ).toBe(0)
+      const skippedJson = JSON.parse(capturedLogs.join('\n')) as {
+        difficultyDepthCheck: {
+          applicable: boolean
+          skipped: boolean
+          violations: string[]
+          deferredFloors: readonly DifficultyDepthDeferredFloor[]
+        }
+        checkPassed: boolean
+      }
+      expect(skippedJson.checkPassed).toBe(true)
+      expect(skippedJson.difficultyDepthCheck).toEqual({
+        applicable: false,
+        skipped: true,
+        violations: [],
+        deferredFloors: DIFFICULTY_DEPTH_DEFERRED_FLOORS_113C,
+      })
+
+      capturedLogs.length = 0
+      expect(runReportParityMetricsCli(['--check', '--json', ...flags])).toBe(1)
+      const enforcedJson = JSON.parse(capturedLogs.join('\n')) as {
+        difficultyDepthCheck: {
+          applicable: boolean
+          skipped: boolean
+          violations: string[]
+        }
+        checkPassed: boolean
+      }
+      expect(enforcedJson.checkPassed).toBe(false)
+      expect(enforcedJson.difficultyDepthCheck.applicable).toBe(true)
+      expect(enforcedJson.difficultyDepthCheck.skipped).toBe(false)
+      expect(enforcedJson.difficultyDepthCheck.violations.length).toBeGreaterThan(0)
+      expect(
+        enforcedJson.difficultyDepthCheck.violations.some((v) =>
+          v.includes('normal playable levels'),
+        ),
+      ).toBe(true)
+    } finally {
+      logSpy.mockRestore()
+      errSpy.mockRestore()
+    }
+    // Verify post-ratchet floor map and deferred blocker invariants across all 3 difficulties and 7 charClasses
+    expect(DIFFICULTY_DEPTH_FLOORS_113C[0].minNormalPlayableLevels).toBe(132)
+    expect(DIFFICULTY_DEPTH_FLOORS_113C[1].minNormalPlayableLevels).toBe(132)
+    expect(DIFFICULTY_DEPTH_FLOORS_113C[2].minNormalPlayableLevels).toBeGreaterThanOrEqual(109)
+    for (const diff of [0, 1, 2] as const) {
+      const floor = DIFFICULTY_DEPTH_FLOORS_113C[diff]
+      expect(floor.requiredPlayersX).toEqual([1, 4, 8])
+      expect(floor.minLongRecordings).toBeGreaterThanOrEqual(1)
+      expect(floor.minMultiClientRecordings).toBeGreaterThanOrEqual(1)
+      for (const cls of ALL_PLAYER_CHAR_CLASS_IDS_113C) {
+        expect(floor.minRecordingsPerCharClass[cls]).toBeGreaterThanOrEqual(2)
+      }
+    }
+    expect(REQUIRED_MULTIPLAYER_GOLDEN_RECORDING_NAMES_113C.length).toBeGreaterThanOrEqual(23)
+    expect(new Set(REQUIRED_MULTIPLAYER_GOLDEN_RECORDING_NAMES_113C).size).toBe(
+      REQUIRED_MULTIPLAYER_GOLDEN_RECORDING_NAMES_113C.length,
+    )
+    expect(DIFFICULTY_DEPTH_DEFERRED_FLOORS_113C.length).toBeGreaterThanOrEqual(4)
+    for (const df of DIFFICULTY_DEPTH_DEFERRED_FLOORS_113C) {
+      expect(Number.isInteger(df.issue) && df.issue > 0).toBe(true)
+      expect(df.target.trim().length).toBeGreaterThan(0)
+      expect(df.achievedBaseline.trim().length).toBeGreaterThan(0)
+      expect(df.reason.trim().length).toBeGreaterThan(0)
+    }
+    expect(DIFFICULTY_DEPTH_DEFERRED_FLOORS_113C.map((d) => d.issue)).toEqual(
+      expect.arrayContaining([2219, 2221, 2223, 2225]),
+    )
+  }, 60_000)
+
+  it('preserves the existing 6-column difficulty table and renders the companion depth table plus optional deferredFloors note block', () => {
+    const manualDir = makeTempDir('k9-depth-md-manual-')
+    const botDir = makeTempDir('k9-depth-md-bot-')
+    writePlayRecordingManifestAtomic(manualDir, { recordings: [] })
+
+    writeBundleAndTrace(botDir, 'md-nm-mp', {
+      difficulty: 1,
+      playersX: 4,
+      clientCount: 2,
+      headerClients: 2,
+      frames: [
+        {
+          frame: 3,
+          playerAreaId: 1,
+          playerClassIds: [0, 3],
+          monsterClassIds: [19],
+          s2cByClient: { '1': ['9500'], '2': ['9500'] },
+        },
+        {
+          frame: 4,
+          playerAreaId: 2,
+          playerClassIds: [0, 3],
+          s2cByClient: { '1': ['9500'], '2': ['9500'] },
+        },
+      ],
+    })
+    writeBundleAndTrace(botDir, 'md-nm-ama2', {
+      difficulty: 1,
+      playersX: 1,
+      frames: [{ frame: 3, playerAreaId: 2, playerClassIds: [0] }],
+    })
+    writePlayRecordingManifestAtomic(botDir, {
+      recordings: [
+        {
+          name: 'md-nm-mp',
+          frames: 5,
+          inputs: 1,
+          dllFramesCompared: 2,
+          dllMatchingFrames: 2,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          outcome: 'zero-divergence',
+          group: 'MP-WORLD',
+        },
+        {
+          name: 'md-nm-ama2',
+          frames: 4,
+          inputs: 1,
+          dllFramesCompared: 1,
+          dllMatchingFrames: 1,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          outcome: 'zero-divergence',
+          group: 'K9-DIFF',
+        },
+      ],
+    })
+
+    const report = computeParityMetrics({
+      manualDir,
+      botDir,
+      extractedData: extracted,
+      catalog,
+      dllCoverageOverride: makePassingDllCoverage(),
+    })
+
+    // 1. Default / empty deferredFloors: existing 6-column table preserved + companion depth table rendered, NO deferred block.
+    const mdNoDeferred = renderCoverageMarkdownSection(report, { deferredFloors: [] })
+    const legacyHeadingIdx = mdNoDeferred.indexOf(
+      '#### 难度与 `/players` 覆盖矩阵（Manual ∪ Bot，零分歧 F3+）',
+    )
+    const depthHeadingIdx = mdNoDeferred.indexOf(
+      '#### 按难度深度覆盖审计（关卡 / 职业 / 多人 / 长局，Manual ∪ Bot，零分歧 F3+）',
+    )
+    expect(legacyHeadingIdx).toBeGreaterThanOrEqual(0)
+    expect(depthHeadingIdx).toBeGreaterThan(legacyHeadingIdx)
+
+    // Existing 6-column table header and row format strictly preserved
+    expect(mdNoDeferred).toContain(
+      '| 难度 | 零分歧录制数 | F3+ 帧数 | 观测关卡数 | 观测非 NPC 怪物类 | 已覆盖 `playersX` |',
+    )
+    expect(mdNoDeferred).toContain('| Nightmare (d=1) | 2 | 3 | 2 | 1 | `1`, `4` |')
+
+    // Companion depth table header and formatted rows
+    expect(mdNoDeferred).toContain(
+      '| 难度 | 普通可玩关卡（`L1..L132`） | 职业录制数（`Ama/Sor/Nec/Pal/Bar/Dru/Ass`，F3+ `t0[1]`） | `>= 2` 职业数 | 多人录制数（权威 Trace） | 单局最大 F3+ 帧数 | 长局录制数（`>= 45,000f`） |',
+    )
+    expect(mdNoDeferred).toContain(
+      '| Normal (d=0) | 0 / 132 (0.00%) | `0 / 0 / 0 / 0 / 0 / 0 / 0` | 0 / 7 | 0 | 0 | 0 |',
+    )
+    expect(mdNoDeferred).toContain(
+      '| Nightmare (d=1) | 2 / 132 (1.52%) | `2 / 0 / 0 / 1 / 0 / 0 / 0` | 1 / 7 | 1 | 2 | 0 |',
+    )
+    expect(mdNoDeferred).toContain(
+      '| Hell (d=2) | 0 / 132 (0.00%) | `0 / 0 / 0 / 0 / 0 / 0 / 0` | 0 / 7 | 0 | 0 | 0 |',
+    )
+    expect(mdNoDeferred).toContain(
+      '- **主客户端职业录制数（`Ama/Sor/Nec/Pal/Bar/Dru/Ass`，F3+ `t0[uid=1]`）**：Normal (d=0) `0 / 0 / 0 / 0 / 0 / 0 / 0` (0/7)、Nightmare (d=1) `2 / 0 / 0 / 0 / 0 / 0 / 0` (1/7)、Hell (d=2) `0 / 0 / 0 / 0 / 0 / 0 / 0` (0/7)。',
+    )
+    expect(report.tier2.combined.difficultyPlayers.byDifficulty[1].primaryCharClassRecordingCounts).toEqual({
+      0: 2,
+      1: 0,
+      2: 0,
+      3: 0,
+      4: 0,
+      5: 0,
+      6: 0,
+    })
+    expect(report.tier2.combined.difficultyPlayers.byDifficulty[1].primaryCharClassesWithMin2Count).toBe(1)
+    expect(mdNoDeferred).not.toContain('按难度门禁延后项')
+
+    // 2. Non-empty deferredFloors renders the explicit blockquote note with every field
+    const sampleDeferred: readonly DifficultyDepthDeferredFloor[] = [
+      {
+        difficulty: 1,
+        dimension: 'normalPlayableLevels',
+        target: '132 / 132',
+        achievedBaseline: '130 / 132',
+        issue: 2299,
+        reason: 'Synthetic NM Baal wave divergence',
+      },
+      {
+        difficulty: 2,
+        dimension: 'multiClientRecordings',
+        target: '>= 1',
+        achievedBaseline: '0',
+        issue: 2300,
+        reason: 'Synthetic Hell 8P sync divergence',
+      },
+    ]
+    const mdWithDeferred = renderCoverageMarkdownSection(report, {
+      deferredFloors: sampleDeferred,
+    })
+    expect(mdWithDeferred).toContain(
+      '> **按难度门禁延后项（受未修复 `src/server/` 分歧阻塞，共 2 项）**：',
+    )
+    expect(mdWithDeferred).toContain(
+      '> - **Nightmare (d=1) / `normalPlayableLevels`**：目标 132 / 132，当前零分歧基线 130 / 132（阻塞追踪 #2299 — Synthetic NM Baal wave divergence）',
+    )
+    expect(mdWithDeferred).toContain(
+      '> - **Hell (d=2) / `multiClientRecordings`**：目标 >= 1，当前零分歧基线 0（阻塞追踪 #2300 — Synthetic Hell 8P sync divergence）',
+    )
   })
 })

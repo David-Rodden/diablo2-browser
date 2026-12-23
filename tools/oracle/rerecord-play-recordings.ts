@@ -36,7 +36,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { gunzipSync } from 'node:zlib'
+
+import { readGzipBufferSync } from './lib/ndjson-gzip-lines.ts'
 
 import { createMapServiceAreaLevelSource } from '../../src/client/map/map-service-area-source.ts'
 import {
@@ -498,10 +499,8 @@ export async function rerecordPlayRecordings(
     if (preloaded !== undefined) preloadedBundles.delete(entry.name)
     const bundle =
       preloaded ?? parsePlayRecordingBundle113c(JSON.parse(readFileSync(bundlePath, 'utf8')))
-    const oracleText = gunzipSync(
-      readFileSync(join(fixtureDir, `${entry.name}.dll-trace.ndjson.gz`)),
-    ).toString('utf8')
-    const probe = createUnitStateProbe(oracleText)
+    const oracleBuf = readGzipBufferSync(join(fixtureDir, `${entry.name}.dll-trace.ndjson.gz`))
+    const probe = createUnitStateProbe(oracleBuf)
     const multiClient = isMultiClientBundle(bundle)
     const replayOpts = {
       resolveAreaBootstrap: resolveAreaBootstrap!,
@@ -521,10 +520,10 @@ export async function rerecordPlayRecordings(
       throw new Error(`${entry.name}: inputs did not replay: ${JSON.stringify(res.firstMismatch)}`)
     }
     const cmp = multiClient
-      ? compareMultiClientOracleWithRecording(oracleText, res.replayed, bundle.scenario, {
+      ? compareMultiClientOracleWithRecording(oracleBuf, res.replayed, bundle.scenario, {
           expectedQueue0: oracleQueue0InputsForMultiClient(bundle.scenario),
         })
-      : compareOracleWithRecording(oracleText, res.replayed.d2cap, bundle.scenario.frames, {
+      : compareOracleWithRecording(oracleBuf, res.replayed.d2cap, bundle.scenario.frames, {
           expectedQueue0: oracleQueue0InputsFromScenario(bundle.scenario),
         })
     const strictViolations = strictLockstepViolations(cmp)

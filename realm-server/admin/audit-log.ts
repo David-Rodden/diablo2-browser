@@ -26,6 +26,10 @@ import { dirname, resolve } from 'node:path'
 export interface AdminAuditEntry {
   readonly ts: string
   readonly actor: string
+  /** Authenticated RBAC role when emitted by an authenticated admin request (optional for legacy NDJSON lines and `'system'` entries). */
+  readonly role?: string | undefined
+  /** Optional required RBAC permission recorded on authorization denials. */
+  readonly requiredPermission?: string | undefined
   readonly method: string
   readonly path: string
   readonly params: Record<string, unknown>
@@ -37,6 +41,8 @@ export interface AdminAuditEntry {
 export interface AdminAuditAppendInput {
   readonly ts?: string | undefined
   readonly actor: string
+  readonly role?: string | undefined
+  readonly requiredPermission?: string | undefined
   readonly method: string
   readonly path: string
   readonly params?: Readonly<Record<string, unknown>> | undefined
@@ -190,6 +196,8 @@ function isValidAuditEntry(value: unknown): value is AdminAuditEntry {
   return (
     typeof value.ts === 'string' &&
     typeof value.actor === 'string' &&
+    (value.role === undefined || typeof value.role === 'string') &&
+    (value.requiredPermission === undefined || typeof value.requiredPermission === 'string') &&
     typeof value.method === 'string' &&
     typeof value.path === 'string' &&
     isPlainObject(value.params) &&
@@ -242,9 +250,19 @@ export class AdminAuditLog {
 
   /** Appends and `fsync`s a single sanitized JSONL audit entry in strict FIFO order. */
   append(input: AdminAuditAppendInput): Promise<AdminAuditEntry> {
+    const sanitizedRole =
+      input.role !== undefined ? sanitizeAuditText(input.role, 32) : ''
+    const sanitizedRequiredPermission =
+      input.requiredPermission !== undefined
+        ? sanitizeAuditText(input.requiredPermission, 64)
+        : ''
     const entry: AdminAuditEntry = {
       ts: sanitizeAuditText(input.ts ?? new Date().toISOString(), 64),
       actor: sanitizeAuditText(input.actor || 'admin', 64) || 'admin',
+      ...(sanitizedRole.length > 0 ? { role: sanitizedRole } : {}),
+      ...(sanitizedRequiredPermission.length > 0
+        ? { requiredPermission: sanitizedRequiredPermission }
+        : {}),
       method: sanitizeAuditText(input.method.toUpperCase(), 16) || 'POST',
       path: sanitizeAuditText(input.path.split('?')[0] ?? '/', 256) || '/',
       params: sanitizeAuditParams(input.params),

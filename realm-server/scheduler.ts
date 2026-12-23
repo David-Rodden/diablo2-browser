@@ -37,6 +37,7 @@ import type {
   TickLatencyHistogramSnapshot,
   WorkerClientAuthPayload,
   WorkerCreateGamePayload,
+  WorkerInGameWhisperEvent,
   WorkerRealmCallbackPayload,
   WorkerSojSoldEvent,
   WorkerStatsSnapshot,
@@ -46,6 +47,7 @@ import type {
 } from './worker-protocol.ts'
 
 export type {
+  WorkerInGameWhisperEvent,
   WorkerSojSoldEvent,
   WorkerWorldEventSojNotifyResult,
   WorkerWorldEventTriggerDcloneResult,
@@ -93,6 +95,7 @@ export interface WorkerSchedulerHandlers {
     slowMo?: boolean | undefined,
   ) => void
   readonly onWorldEventSojSold?: (event: WorkerSojSoldEvent) => void
+  readonly onInGameWhisper?: ((event: WorkerInGameWhisperEvent) => void) | undefined
   readonly onGameClosed: (workerId: number, gameId: number, info: D2gsRealmCloseGameInfo113c) => void
   readonly onWorkerCrash: (event: WorkerCrashEvent) => Promise<void> | void
 }
@@ -494,14 +497,17 @@ export class WorkerScheduler {
             msg.code === 'SANDBOX_REQUIRED' ||
             msg.code === 'SANDBOX_IRREVERSIBLE' ||
             msg.code === 'CONFIRMATION_REQUIRED' ||
-            msg.code === 'CONTROL_NOT_IMPLEMENTED'
+            msg.code === 'CONTROL_NOT_IMPLEMENTED' ||
+            msg.code === 'INSUFFICIENT_PERMISSION'
           ) {
             const rcStatus =
               msg.code === 'SANDBOX_REQUIRED'
                 ? 409
                 : msg.code === 'CONTROL_NOT_IMPLEMENTED'
                   ? 501
-                  : 400
+                  : msg.code === 'INSUFFICIENT_PERMISSION'
+                    ? 403
+                    : 400
             pending.reject(new RoomControlError(msg.code, msg.message, rcStatus))
             break
           }
@@ -573,6 +579,20 @@ export class WorkerScheduler {
           charName: msg.charName,
           accountName: msg.accountName,
           itemId: msg.itemId,
+        })
+        break
+      case 'ingame_whisper':
+        this.handlers.onInGameWhisper?.({
+          workerId: slot.workerId,
+          gameId: msg.gameId,
+          clientId: msg.clientId,
+          charName: msg.charName,
+          accountName: msg.accountName,
+          isReply: msg.isReply,
+          ...(msg.target !== undefined ? { target: msg.target } : {}),
+          ...(msg.targetTooLong === true ? { targetTooLong: true } : {}),
+          text: msg.text,
+          ...(msg.usageError !== undefined ? { usageError: msg.usageError } : {}),
         })
         break
       case 'game_closed':

@@ -12,13 +12,16 @@
  *      `REALM_SERVER_SESSION_RESUME_GRACE_MS`, `REALM_SERVER_MAX_RESUME_BUFFER_FRAMES`,
  *      `REALM_SERVER_MAX_RESUME_BUFFER_BYTES`, `REALM_SERVER_WORLD_EVENT_SCOPE`,
  *      `REALM_SERVER_SOJ_THRESHOLD_MIN`, `REALM_SERVER_SOJ_THRESHOLD_MAX`,
- *      `REALM_SERVER_MOTD`, `REALM_SERVER_MAX_FRIENDS`, `REALM_SERVER_MAX_SQUELCHED`)
+ *      `REALM_SERVER_MOTD`, `REALM_SERVER_MAX_FRIENDS`, `REALM_SERVER_MAX_SQUELCHED`,
+ *      `REALM_ADMIN_HOST`, `REALM_ADMIN_PORT`, `REALM_ADMIN_TOKEN`, `REALM_ADMIN_ACCOUNTS_FILE`,
+ *      `REALM_ADMIN_ALLOW_NON_LOCALHOST`)
  *   3. CLI flags (`--host=`, `--port=`, `--data-dir=`, `--drlg-dir=`, `--tls-cert=`, `--tls-key=`,
  *      `--tls-ca=`, `--dev-no-tls`, `--cors-origin=`, `--trust-proxy`, `--log-level=`,
  *      `--max-games-per-worker=`, `--max-workers=`, `--worker-mode=`, `--enable-bnet-events`,
  *      `--session-resume-grace-ms=`, `--max-resume-buffer-frames=`, `--max-resume-buffer-bytes=`,
  *      `--world-event-scope=`, `--soj-threshold-min=`, `--soj-threshold-max=`,
- *      `--motd=`, `--max-friends=`, `--max-squelched=`)
+ *      `--motd=`, `--max-friends=`, `--max-squelched=`, `--admin-host=`, `--admin-port=`,
+ *      `--admin-token=`, `--admin-accounts-file=`, `--allow-non-localhost-admin`)
  *
  * Strictly erasable TypeScript (Boundary Rule 13).
  */
@@ -117,6 +120,7 @@ export {
 } from './scheduler.ts'
 export {
   GameManager,
+  MAX_PENDING_INGAME_WHISPERS,
   type AdminForceCloseRoomOptions,
   type AdminForceCloseRoomResult,
   type AdminHoldAcquireResult,
@@ -125,6 +129,7 @@ export {
   type AdminRoomPlayerView,
   type AdminRoomSummary,
   type GamePresenceChangeEvent,
+  type InGameWhisperEvent,
 } from './game-manager.ts'
 export { ChatWsServer, type ChatWsServerOptions } from './chat-ws.ts'
 export { GameWsServer } from './game-ws.ts'
@@ -148,6 +153,7 @@ export {
   type MainToWorkerMessage,
   type TickLatencyHistogramSnapshot,
   type WorkerGameRuntimeInfo,
+  type WorkerInGameWhisperEvent,
   type WorkerPlayerRuntimeInfo,
   type WorkerRealmCallbackPayload,
   type WorkerSojSoldEvent,
@@ -192,32 +198,99 @@ export {
   type WorldEventsStatusSnapshot,
 } from './world-events.ts'
 export {
+  ADMIN_ID_RE,
+  ADMIN_PERMISSIONS,
+  ADMIN_PERMISSION_SET,
+  ADMIN_ROLES,
+  ADMIN_ROLE_PERMISSIONS,
+  ADMIN_SCRYPT_KEY_BYTES,
+  ADMIN_SCRYPT_SALT_BYTES,
   ADMIN_SECURITY_HEADERS,
   AdminAuditLog,
+  AdminAuthBusyError,
+  AdminAuthenticator,
   DEFAULT_ADMIN_ACTOR_HEADER,
   DEFAULT_ADMIN_HOST,
   DEFAULT_ADMIN_MAX_FAILED_AUTH_PER_MINUTE,
+  DEFAULT_ADMIN_MAX_FAILED_AUTH_PER_PRINCIPAL_PER_MINUTE,
   DEFAULT_ADMIN_MAX_JSON_BODY_BYTES,
   DEFAULT_ADMIN_MAX_SAVE_IMPORT_BYTES,
   DEFAULT_ADMIN_PORT,
+  DEFAULT_ADMIN_SCRYPT_PARAMS,
   DEFAULT_AUDIT_READ_LIMIT,
+  DEFAULT_AUTH_CACHE_TTL_MS,
+  LEGACY_ADMIN_PRINCIPAL_ID,
+  MAX_ADMIN_ACCOUNTS,
+  MAX_ADMIN_ACCOUNTS_FILE_BYTES,
+  MAX_ADMIN_CREDENTIAL_LENGTH,
+  MAX_ADMIN_DISPLAY_NAME_LENGTH,
+  MAX_ADMIN_SCRYPT_MEM_BYTES,
+  MAX_ADMIN_SCRYPT_WORK,
+  MAX_ADMIN_SECRET_LENGTH,
+  MAX_ADMIN_SECRET_SALT_BYTES,
   MAX_AUDIT_READ_LIMIT,
+  MAX_AUTH_CACHE_ENTRIES,
+  MAX_CONCURRENT_SCRYPT,
+  MAX_QUEUED_SCRYPT,
+  MIN_ADMIN_SECRET_LENGTH,
+  MIN_ADMIN_SECRET_SALT_BYTES,
   PROMETHEUS_CONTENT_TYPE,
+  RESERVED_ADMIN_IDS,
   createAdminRequestHandler,
+  doesRoomControlRequireSandbox,
+  doesRoomSnapshotRequireSandboxReset,
+  extractCandidatePrincipalKey,
   formatPrometheusMetrics,
+  getRequiredRoomControlCancelPermission,
+  getRequiredRoomControlExecutePermission,
+  getRequiredRoomControlResetPermission,
+  hasAdminPermission,
+  hasPermission,
+  hashAdminSecret,
+  hashAdminSecretSaltedSha256,
+  hashAdminSecretScrypt,
   hashAdminTokenSha256,
+  isAdminPermission,
+  isAdminRole,
   isLoopbackAdminHost,
+  loadAdminAccountsFileSync,
+  resolveAdminRoutePolicy,
   resolveAdminServerConfig,
+  resolveEffectivePermissions,
   sanitizeAuditParams,
   sanitizeAuditText,
   startAdminServer,
+  validateAdminAccounts,
+  validateAdminSecretHash,
+  verifyAdminSecret,
+  verifyAdminSecretHash,
+  type AdminAccountConfigInput,
   type AdminAuditAppendInput,
   type AdminAuditEntry,
+  type AdminAuthRateLimitCheck,
+  type AdminAuthRateLimitState,
+  type AdminAuthenticateOptions,
+  type AdminAuthenticatorOptions,
+  type AdminPermission,
+  type AdminPermissionSubject,
+  type AdminRole,
+  type AdminRoutePolicy,
   type AdminRouterDeps,
+  type AdminScryptSecretHash,
+  type AdminSecretHash,
+  type AdminSecretScheme,
   type AdminServerConfig,
   type AdminServerConfigInput,
   type AdminServerHandle,
+  type AdminSha256SaltedSecretHash,
+  type AuthenticatedAdminPrincipal,
+  type HashAdminSecretOptions,
+  type HashAdminSecretScryptOptions,
+  type HashAdminSecretSha256Options,
+  type LoadAdminAccountsFileResult,
   type PrometheusExtraMetrics,
+  type ResolvedAdminAccount,
+  type ResolvedEffectivePermissions,
 } from './admin/index.ts'
 
 const BOOL_CLI_FLAGS = new Set<string>([
@@ -255,6 +328,7 @@ const VALUE_CLI_FLAGS = new Set<string>([
   'admin-host',
   'admin-port',
   'admin-token',
+  'admin-accounts-file',
 ])
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -529,38 +603,59 @@ export function loadRealmServerConfigFromCli(
   }
   const hasResumeLimitOverrides = Object.keys(resumeLimitOverrides).length > 0
 
-  const adminHost = cliArgs.get('admin-host') ?? env.REALM_ADMIN_HOST ?? fileCfg.admin?.host
+  if (fileCfg.admin !== undefined && !isPlainObject(fileCfg.admin)) {
+    throw new TypeError('Invalid config.admin: expected plain object')
+  }
+  const fileAdmin = fileCfg.admin as AdminServerConfigInput | undefined
+  const adminHost = cliArgs.get('admin-host') ?? env.REALM_ADMIN_HOST ?? fileAdmin?.host
   const adminPortStr = cliArgs.get('admin-port') ?? env.REALM_ADMIN_PORT
   const adminPort =
-    adminPortStr !== undefined ? parseIntOpt(adminPortStr, 'admin-port') : fileCfg.admin?.port
-  const adminToken = cliArgs.get('admin-token') ?? env.REALM_ADMIN_TOKEN ?? fileCfg.admin?.token
+    adminPortStr !== undefined ? parseIntOpt(adminPortStr, 'admin-port') : fileAdmin?.port
+  const adminToken = cliArgs.get('admin-token') ?? env.REALM_ADMIN_TOKEN ?? fileAdmin?.token
+  const cliAccountsFile = cliArgs.get('admin-accounts-file')
+  const envAccountsFile = env.REALM_ADMIN_ACCOUNTS_FILE
+  const hasCliOrEnvAccountsFile = cliAccountsFile !== undefined || envAccountsFile !== undefined
+  const adminAccountsFile = cliAccountsFile ?? envAccountsFile ?? fileAdmin?.accountsFile
   const cliAllowNonLocalAdmin = cliBools.get('allow-non-localhost-admin')
   const envAllowNonLocalAdmin = parseBoolOpt(
     env.REALM_ADMIN_ALLOW_NON_LOCALHOST,
     'REALM_ADMIN_ALLOW_NON_LOCALHOST',
   )
   const allowNonLocalhostAdmin =
-    cliAllowNonLocalAdmin ?? envAllowNonLocalAdmin ?? fileCfg.admin?.allowNonLocalhostAdmin ?? false
+    cliAllowNonLocalAdmin ?? envAllowNonLocalAdmin ?? fileAdmin?.allowNonLocalhostAdmin ?? false
   // Strict file < env < CLI: only explicit `true` (not `=false`) activates admin when no other admin flag is supplied.
   const hasAdminCliOrEnv =
     cliArgs.has('admin-host') ||
     cliArgs.has('admin-port') ||
     cliArgs.has('admin-token') ||
+    cliArgs.has('admin-accounts-file') ||
     (cliAllowNonLocalAdmin ?? envAllowNonLocalAdmin) === true ||
     env.REALM_ADMIN_HOST !== undefined ||
     env.REALM_ADMIN_PORT !== undefined ||
-    env.REALM_ADMIN_TOKEN !== undefined
-  const adminConfig: AdminServerConfigInput | undefined =
-    hasAdminCliOrEnv || (fileCfg.admin !== undefined && fileCfg.admin.enabled !== false)
-      ? {
-          ...fileCfg.admin,
-          enabled: true,
-          ...(adminHost !== undefined ? { host: adminHost } : {}),
-          ...(adminPort !== undefined ? { port: adminPort } : {}),
-          allowNonLocalhostAdmin,
-          token: adminToken ?? '',
-        }
-      : fileCfg.admin
+    env.REALM_ADMIN_TOKEN !== undefined ||
+    env.REALM_ADMIN_ACCOUNTS_FILE !== undefined
+
+  let adminConfig: AdminServerConfigInput | undefined
+  if (hasAdminCliOrEnv || (fileAdmin !== undefined && fileAdmin.enabled !== false)) {
+    const baseAdmin: Record<string, unknown> = fileAdmin !== undefined ? { ...fileAdmin } : {}
+    // CLI/env `admin-accounts-file` cleanly overrides inline `fileCfg.admin.accounts`.
+    if (hasCliOrEnvAccountsFile) {
+      delete baseAdmin.accounts
+    }
+    delete baseAdmin.token
+    delete baseAdmin.accountsFile
+    adminConfig = {
+      ...(baseAdmin as AdminServerConfigInput),
+      enabled: true,
+      ...(adminHost !== undefined ? { host: adminHost } : {}),
+      ...(adminPort !== undefined ? { port: adminPort } : {}),
+      allowNonLocalhostAdmin,
+      ...(adminToken !== undefined ? { token: adminToken } : {}),
+      ...(adminAccountsFile !== undefined ? { accountsFile: adminAccountsFile } : {}),
+    }
+  } else {
+    adminConfig = fileAdmin
+  }
 
   return {
     ...fileCfg,

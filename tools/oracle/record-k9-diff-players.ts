@@ -1562,7 +1562,7 @@ function runHeadlessOracleAsync(
     const child = spawn('bash', [RUN_HEADLESS_SCRIPT, scenarioPath, rawTracePath], {
       cwd: REPO_ROOT,
       env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', 'ignore', 'pipe'],
     })
     const errChunks: Buffer[] = []
     child.stderr.on('data', (chunk: Buffer) => {
@@ -1652,15 +1652,26 @@ async function verifyAndPromoteRecording(
     },
   )
 
+  if (bundle.scenario.inputs.length > 7_500) {
+    throw new Error(
+      `${metrics.name}: inputs.length=${String(bundle.scenario.inputs.length)} exceeds safe pre-Wine limit 7500 (d2oracle.c hard cap 8192)`,
+    )
+  }
+  const expectedQueue0 = oracleQueue0InputsFromScenario(bundle.scenario)
+  if (expectedQueue0.length > 400) {
+    throw new Error(
+      `${metrics.name}: oracleQueue0.length=${String(expectedQueue0.length)} exceeds safe pre-Wine limit 400 (d2host hard cap 512)`,
+    )
+  }
+
   await runHeadlessOracleAsync(scenarioPath, rawTracePath, env)
   const rawTraceBytes = readFileSync(rawTracePath)
   const gzTraceBytes = deterministicGzipSync(rawTraceBytes)
-  const oracleText = rawTraceBytes.toString('utf8')
   rmSync(rawTracePath, { force: true })
   rmSync(`${rawTracePath}.d`, { recursive: true, force: true })
 
-  // Replay on fresh TS kernel with unit-state probe.
-  const probe = createUnitStateProbe(oracleText)
+  // Replay on fresh TS kernel with unit-state probe (streaming directly from Buffer, avoiding 512 MiB string ceiling).
+  const probe = createUnitStateProbe(rawTraceBytes)
   const tsRes = replayPlayRecording113c(bundle, {
     resolveAreaBootstrap: options.resolveAreaBootstrap,
     onBeforeReplay: probe.onBeforeReplay,
@@ -1679,11 +1690,10 @@ async function verifyAndPromoteRecording(
     )
   }
 
-  const cmp = compareOracleWithRecording(oracleText, bundle.d2cap, bundle.scenario.frames, {
-    expectedQueue0: oracleQueue0InputsFromScenario(bundle.scenario),
+  const cmp = compareOracleWithRecording(rawTraceBytes, bundle.d2cap, bundle.scenario.frames, {
+    expectedQueue0,
   })
-  const firstHeaderLine = oracleText.slice(0, oracleText.indexOf('\n'))
-  const s2cOutOfFrame = firstHeaderLine.includes('"s2cOutOfFrame":true')
+  const s2cOutOfFrame = cmp.s2cOutOfFrame === true
   const violations = strictLockstepViolations(cmp)
   if (!s2cOutOfFrame) {
     violations.push('trace header missing "s2cOutOfFrame":true')
@@ -1816,8 +1826,15 @@ function parseCli(argv: readonly string[]): CliOptions {
     }
     if (arg === '--only') {
       const raw = nextVal(arg)
+      const tokens = raw
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0)
+      if (tokens.length === 0) {
+        throw new Error('--only requires at least one non-empty scenario key or name')
+      }
       onlyKeys = onlyKeys ?? new Set<ScenarioKey>()
-      for (const token of raw.split(',').map((s) => s.trim()).filter((s) => s.length > 0)) {
+      for (const token of tokens) {
         const mapped = byKeyOrName.get(token)
         if (mapped === undefined) {
           throw new Error(
@@ -1928,7 +1945,11 @@ async function main(): Promise<void> {
       for (let w = 0; w < activePool.size; w++) {
         workers.push(runWorker(w))
       }
-      await Promise.all(workers)
+      const settled = await Promise.allSettled(workers)
+      const firstRejected = settled.find((s): s is PromiseRejectedResult => s.status === 'rejected')
+      if (firstRejected !== undefined) {
+        throw firstRejected.reason
+      }
       for (const r of outSlots) {
         if (r !== undefined) results.push(r)
       }

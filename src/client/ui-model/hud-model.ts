@@ -473,6 +473,16 @@ export class HudModel implements HudCommandSink {
     this.attachHudManager(hudManager)
   }
 
+  /** Optional BNCS slash command callback (`D2Client.dll 0x6fb27446` `/squelch` / `/unsquelch`). */
+  onBncsChatCommand?: ((command: string) => void) | undefined
+
+  private notifySquelchToBncs(targetPlayerId: number, squelched: boolean): void {
+    const member = this.world.party.get(targetPlayerId)
+    const charName = member?.charName?.trim()
+    if (!charName || !this.onBncsChatCommand) return
+    this.onBncsChatCommand(`${squelched ? '/squelch' : '/unsquelch'} ${charName}`)
+  }
+
   private bindHudCallbacks(hud: HudManager): void {
     this.boundHudInstance = hud
     hud.commandSink = this
@@ -517,6 +527,7 @@ export class HudModel implements HudCommandSink {
       this.setHostile(targetPlayerId, hostile, button)
     hud.onSquelchToggle = (targetPlayerId: number, squelched: boolean) => {
       this.world.setPlayerSquelched(targetPlayerId, squelched)
+      this.notifySquelchToBncs(targetPlayerId, squelched)
       this.syncFromWorld()
     }
     hud.onIgnoreToggle = (targetPlayerId: number, ignored: boolean) => {
@@ -565,6 +576,7 @@ export class HudModel implements HudCommandSink {
       this.setHostile(targetPlayerId, hostile, button)
     wp.onSquelchToggle = (targetPlayerId: number, squelched: boolean) => {
       this.world.setPlayerSquelched(targetPlayerId, squelched)
+      this.notifySquelchToBncs(targetPlayerId, squelched)
       this.syncFromWorld()
     }
     wp.onIgnoreToggle = (targetPlayerId: number, ignored: boolean) => {

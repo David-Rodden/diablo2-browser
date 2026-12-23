@@ -5,6 +5,8 @@ import {
   CHAT_OVERLAY_MAX_ACTIVE_LINES,
   CHAT_OVERLAY_MAX_LINES_PER_MESSAGE,
   CHAT_OVERLAY_TTL_MS,
+  LOBBY_CHAT_HISTORY_MAX_ENTRIES,
+  LOBBY_CHAT_INPUT_MAX_CHARS,
   MESSAGE_LOG_MAX_ENTRIES,
   OVERHEAD_BUBBLE_BASELINE_OFFSET_Y,
   OVERHEAD_BUBBLE_MAX_WIDTH,
@@ -12,15 +14,29 @@ import {
   overheadSpeechTtlMs113c,
   computeChatOverlayLayout113c,
   computeOverheadBubbleLayout113c,
+  extractBncsReplyTarget113c,
   formatBncsChatEvent113c,
+  formatBncsWhisperSender113c,
   formatChatPacket0x26,
   formatEventPacket0x5A,
   parseInGameChatInput,
   resolveChatTblIndex,
   resolveOverheadBubbleOverlap113c,
   resolveOverheadBubbleText113c,
+  rewriteLobbyChatCommand113c,
   wrapChatText113c,
 } from '../src/common/chat/chat-113c.ts'
+import {
+  appendIncomingLobbyChatMessage,
+  createInitialFlowState,
+} from '../src/client/frontend/flow-state.ts'
+import { FrontendImeSink } from '../src/client/frontend/frontend-ime-sink.ts'
+import { FrontendRenderer } from '../src/client/frontend/frontend-renderer.ts'
+import {
+  BncsOpcode,
+  encodeBncsLeaveChat,
+  encodeBncsNotifyJoin,
+} from '../src/netproto/index.ts'
 import { setLang } from '../src/client/i18n/lang.ts'
 import { CommandMapper, ViewportCamera } from '../src/client/input/command-mapper.ts'
 import { OnlineSession } from '../src/client/session/online-session.ts'
@@ -417,11 +433,22 @@ describe('Diablo II 1.13c In-Game Chat System (Issue #910)', () => {
         kind: 'whisper',
         target: 'Tyrael',
         text: 'On my way!',
+        command: '/w',
+        isReply: true,
+      })
+      expect(parseInGameChatInput('/r Back soon', 'Tenyi-Sctp*ace4499')).toEqual({
+        kind: 'whisper',
+        target: '*ace4499',
+        text: 'Back soon',
+        command: '/w',
+        isReply: true,
       })
       expect(parseInGameChatInput('/reply Be right there', 'Akara')).toEqual({
         kind: 'whisper',
         target: 'Akara',
         text: 'Be right there',
+        command: '/w',
+        isReply: true,
       })
       expect(parseInGameChatInput('/r No target yet', null)).toEqual({
         kind: 'local_error',
@@ -634,8 +661,16 @@ describe('Diablo II 1.13c In-Game Chat System (Issue #910)', () => {
         'CHI',
       )
       expect(unmojibakeWhisper?.rawMessage).toBe('你是？')
-      expect(unmojibakeWhisper?.text).toContain('Tenyi-Sctp*ace4499')
+      expect(unmojibakeWhisper?.text).toContain('Tenyi-Sctp (*ace4499)')
       expect(unmojibakeWhisper?.text).toContain('你是？')
+
+      // 5. BNCS SID_CHATEVENT EID_CHANNEL (0x07) updates channel name and formats join confirmation
+      const chEvt = formatBncsChatEvent113c(
+        { kind: 'channel', eventId: 0x07, username: 'Player', text: 'Diablo II' },
+        'ENG',
+      )
+      expect(chEvt?.channelName).toBe('Diablo II')
+      expect(chEvt?.text).toContain('Diablo II')
     })
 
     it('sets D2GS C2S 0x15/0x14 pkt[2] locale=0x09 (LNG_CHI) for Chinese GBK chat and encodes BNCS SID_CHATCOMMAND (0x0E) as UTF-8', async () => {
@@ -1186,5 +1221,461 @@ describe('/players gameType gate (D2Client 0x6FB20A4B..0x6FB20AA7)', () => {
     ])
     expect(session.appliedPersistedPlayersForGame).toBe(true)
     session.destroy()
+  })
+
+  it('tracks incoming in-game BNCS whispers for /r, rewrites /r in lobby, encodes SID_LEAVECHAT/SID_NOTIFYJOIN, and wires lobby chat buttons', async () => {
+    expect(extractBncsReplyTarget113c('FriendHero*acct2')).toBe('*acct2')
+    expect(formatBncsWhisperSender113c('FriendHero*acct2')).toBe('FriendHero (*acct2)')
+    expect(LOBBY_CHAT_INPUT_MAX_CHARS).toBe(200)
+    expect(LOBBY_CHAT_HISTORY_MAX_ENTRIES).toBe(10)
+    expect(rewriteLobbyChatCommand113c('/r', '*acct2')).toEqual({
+      kind: 'local_error',
+      text: 'Correct usage is: /r (message)',
+      color: 1,
+    })
+    expect(rewriteLobbyChatCommand113c('/r', null, 'ENG')).toEqual({
+      kind: 'local_error',
+      text: 'Nobody to reply to!',
+      color: 1,
+    })
+    expect(rewriteLobbyChatCommand113c('/r hello', null, 'ENG')).toEqual({
+      kind: 'local_error',
+      text: 'Nobody to reply to!',
+      color: 1,
+    })
+    expect(rewriteLobbyChatCommand113c('/r on my way', 'FriendHero*acct2')).toEqual({
+      kind: 'send',
+      text: '/w *acct2 on my way',
+      whisperTarget: '*acct2',
+    })
+
+    const leavePkt = encodeBncsLeaveChat()
+    expect([...leavePkt]).toEqual([0xff, BncsOpcode.SID_LEAVECHAT, 0x04, 0x00])
+    const notifyPkt = encodeBncsNotifyJoin('d2-test1', 'pw123')
+    expect(notifyPkt[0]).toBe(0xff)
+    expect(notifyPkt[1]).toBe(BncsOpcode.SID_NOTIFYJOIN)
+    expect([...notifyPkt.subarray(4, 12)]).toEqual([0x50, 0x58, 0x32, 0x44, 0x0d, 0x00, 0x00, 0x00])
+
+    const sentBncs: string[] = []
+    let enteredChat = 0
+    const joinedChannels: Array<{ channel: string; flags?: number | undefined }> = []
+    const mockFlow: any = {
+      state: 'realm_ready',
+      async selectCharacter() {},
+      async enterChat() {
+        enteredChat += 1
+      },
+      async joinChannel(channel: string, flags?: number) {
+        joinedChannels.push({ channel, flags })
+      },
+      async leaveChat() {},
+      async notifyJoin() {},
+      async sendChat(text: string) {
+        sentBncs.push(text)
+      },
+      onState: () => () => {},
+      onSessionLost: () => () => {},
+      onChatEvent: () => () => {},
+      async close() {},
+    }
+    const { canvas } = createMockCanvas(800, 600)
+    const hudManager = new HudManager(canvas)
+    const session = new OnlineSession({ hudManager })
+    ;(session as any).flow = mockFlow
+
+    await session.selectCharacter('SorcMain')
+    expect(enteredChat).toBe(1)
+    expect(joinedChannels).toEqual([{ channel: 'Diablo II', flags: 0x05 }])
+
+    // Simulate receiving an in-game BNCS whisper (phaseValue === 'ingame' takes formatInGameBncsChatEvent113c path)
+    ;(session as any).phaseValue = 'ingame'
+    session.handleBncsChatEvent({
+      kind: 'whisper',
+      eventId: 0x04,
+      username: 'FriendChar*acct2',
+      text: 'baal run?',
+    })
+    expect(session.world.lastWhisperTarget).toBe('*acct2')
+    session.submitChatInput('/r coming now!', 4_000)
+    expect(sentBncs.at(-1)).toBe('/w *acct2 coming now!')
+
+    // Return to lobby and ensure /r still works without being wiped by world.reset()
+    ;(session as any).phaseValue = 'lobby'
+    await session.sendLobbyChat('/r in lobby now')
+    expect(sentBncs.at(-1)).toBe('/w *acct2 in lobby now')
+
+    // Lobby chat buffer holds >14 lines and updates channelName on EID_CHANNEL
+    const flowState = createInitialFlowState()
+    flowState.stage = 'bnet_lobby'
+    appendIncomingLobbyChatMessage(
+      flowState,
+      { kind: 'system', source: 'bncs', text: 'Joining channel: Trade', color: 4, channelName: 'Trade' },
+      { inGameView: false, sessionPhase: 'lobby' },
+    )
+    expect(flowState.channelName).toBe('Trade')
+    for (let i = 0; i < 20; i++) {
+      appendIncomingLobbyChatMessage(
+        flowState,
+        { kind: 'system', source: 'bncs', text: '---', color: 4 },
+        { inGameView: false, sessionPhase: 'lobby' },
+      )
+    }
+    expect(flowState.chatMessages.length).toBe(21)
+
+    // Lobby buttons wired
+    const sentFromUi: string[] = []
+    const renderer = new FrontendRenderer(canvas, flowState)
+    ;(renderer as any).manifest = {
+      strings: {
+        lobby: {
+          send: 'SEND',
+          whisper: 'WHISPER',
+          help: 'HELP',
+          squelch: 'SQUELCH',
+          unsquelch: 'UNSQUELCH',
+          emote: 'EMOTE',
+          create: 'CREATE',
+          join: 'JOIN',
+          channel: 'CHANNEL',
+          ladder: 'LADDER',
+          quit: 'QUIT',
+        },
+        byId: { '5103': 'CANCEL', '5126': 'CREATE GAME' },
+      },
+    }
+    renderer.setAsyncHandlers({
+      onSendChat: async (_st, text) => {
+        sentFromUi.push(text)
+      },
+    })
+    const btn = (id: string) => renderer.getActiveButtons().find((b) => b.id === id)!
+    btn('lobby_help').onClick()
+    expect(sentFromUi.at(-1)).toBe('/help')
+    flowState.chatInput = '*acct2 hello'
+    btn('lobby_whisper').onClick()
+    expect(sentFromUi.at(-1)).toBe('/w *acct2 hello')
+    flowState.chatInput = '*spam'
+    btn('lobby_squelch').onClick()
+    expect(sentFromUi.at(-1)).toBe('/squelch *spam')
+    flowState.chatInput = '*spam'
+    btn('lobby_unsquelch').onClick()
+    expect(sentFromUi.at(-1)).toBe('/unsquelch *spam')
+    flowState.chatInput = 'salutes'
+    btn('lobby_emote').onClick()
+    expect(sentFromUi.at(-1)).toBe('/me salutes')
+
+    session.destroy()
+  })
+
+  describe('1.13c Lobby & In-Game Chat Parity Fixes', () => {
+    it('normalizes /squelch, /unsquelch, /ignore, /unignore targets and preserves 255-char in-game BNCS limit vs 200-char lobby limit', () => {
+      expect(rewriteLobbyChatCommand113c('/squelch Spammer*bad1')).toEqual({
+        kind: 'send',
+        text: '/squelch *bad1',
+      })
+      expect(rewriteLobbyChatCommand113c('/unsquelch Spammer*bad1')).toEqual({
+        kind: 'send',
+        text: '/unsquelch *bad1',
+      })
+      expect(rewriteLobbyChatCommand113c('/ignore Spammer*bad1')).toEqual({
+        kind: 'send',
+        text: '/ignore *bad1',
+      })
+      expect(rewriteLobbyChatCommand113c('/unignore *bad1')).toEqual({
+        kind: 'send',
+        text: '/unignore *bad1',
+      })
+      expect(rewriteLobbyChatCommand113c('/squelch PlainName')).toEqual({
+        kind: 'send',
+        text: '/squelch PlainName',
+      })
+      const longLobby = `/w *acct2 ${'a'.repeat(240)}`
+      const rewritten = rewriteLobbyChatCommand113c(longLobby)
+      expect(rewritten.kind === 'send' && rewritten.text.length).toBe(200)
+
+      const { canvas } = createMockCanvas(800, 600)
+      const session = new OnlineSession({ hudManager: new HudManager(canvas) })
+      const longInGame = `/ann ${'b'.repeat(300)}`
+      expect(session.sendBncsChatCommand(longInGame)).toBe(true)
+      expect(session.getSentBncsChatCommands().at(-1)?.length).toBe(255)
+      session.destroy()
+    })
+
+    it('formats BNCS channel join, channel errors, and emote events per D2Multi.dll strings', () => {
+      expect(
+        formatBncsChatEvent113c({ kind: 'channel', eventId: 0x07, text: 'Trade' }, 'ENG'),
+      ).toMatchObject({
+        text: 'You have joined channel: Trade',
+        color: 5,
+        channelName: 'Trade',
+      })
+      expect(
+        formatBncsChatEvent113c({ kind: 'channel', eventId: 0x07, text: 'Trade' }, 'CHI'),
+      ).toMatchObject({
+        text: '你已加入頻道：Trade',
+        color: 5,
+        channelName: 'Trade',
+      })
+      expect(
+        formatBncsChatEvent113c({ kind: 'channelFull', eventId: 0x0d, text: 'Trade' }, 'ENG'),
+      ).toMatchObject({
+        text: 'The channel "Trade" is full. If you are having problems using Battle.net commands, please click the Help button.',
+        color: 1,
+      })
+      expect(
+        formatBncsChatEvent113c({ kind: 'channelRestricted', eventId: 0x0f, text: 'Op Mod' }, 'ENG'),
+      ).toMatchObject({
+        text: 'The channel "Op Mod" is restricted. If you are having problems using Battle.net commands, please click the Help button.',
+        color: 1,
+      })
+      expect(
+        formatBncsChatEvent113c({ kind: 'channelDoesNotExist', eventId: 0x0e, text: 'Ghost' }, 'ENG'),
+      ).toMatchObject({
+        text: 'The channel "Ghost" does not exist.',
+        color: 1,
+      })
+      expect(
+        formatBncsChatEvent113c(
+          { kind: 'emote', eventId: 0x17, username: 'Cain', text: 'waves' },
+          'ENG',
+        ),
+      ).toMatchObject({
+        text: '*Cain waves*',
+        color: 5,
+      })
+    })
+
+    it('blocks squelched/ignored CharName*AccountName BNCS whispers from hijacking /r (lobby & in-game) and keeps emitting past the 128-entry chatLog cap', async () => {
+      const { canvas } = createMockCanvas(800, 600)
+      const session = new OnlineSession({ hudManager: new HudManager(canvas) })
+      const received: string[] = []
+      session.onChatMessage((entry) => received.push(entry.rawText ?? entry.text))
+
+      expect(
+        session.handleBncsChatEvent({
+          kind: 'whisper',
+          eventId: 0x04,
+          username: 'Friend*ok1',
+          text: 'hello friend',
+        }),
+      ).not.toBeNull()
+      expect(session.world.lastWhisperTarget).toBe('*ok1')
+
+      session.handleServerEvent({
+        type: 'Party',
+        kind: 'roster',
+        unitId: 9,
+        charName: 'Spammer',
+        charClass: 1,
+        charLevel: 10,
+        areaId: 1,
+      } as any)
+      session.world.setPlayerSquelched(9, true)
+
+      // Lobby path: dropped without overwriting /r
+      expect(
+        session.handleBncsChatEvent({
+          kind: 'whisper',
+          eventId: 0x04,
+          username: 'Spammer*bad1',
+          text: 'buy gold',
+        }),
+      ).toBeNull()
+      expect(session.world.lastWhisperTarget).toBe('*ok1')
+      expect(received).not.toContain('buy gold')
+
+      // In-game path: also dropped without overwriting /r
+      ;(session as any).phaseValue = 'ingame'
+      expect(
+        session.handleBncsChatEvent({
+          kind: 'whisper',
+          eventId: 0x04,
+          username: 'Spammer*bad1',
+          text: 'buy gold ingame',
+        }),
+      ).toBeNull()
+      expect(session.world.lastWhisperTarget).toBe('*ok1')
+
+      // Non-squelched in-game whisper still updates /r
+      session.handleBncsChatEvent({
+        kind: 'whisper',
+        eventId: 0x04,
+        username: 'Ally*ok1b',
+        text: 'tp up',
+      })
+      expect(session.world.lastWhisperTarget).toBe('*ok1b')
+      ;(session as any).phaseValue = 'lobby'
+
+      // Fill chatLog past the 128-entry cap and confirm BNCS (lobby & in-game) and D2GS listeners still fire
+      for (let i = 0; i < 140; i++) {
+        session.world.addSystemChatMessage(`filler-${i}`, 0)
+      }
+      expect(session.world.chatLog.length).toBe(MESSAGE_LOG_MAX_ENTRIES)
+
+      const afterCapBncs = session.handleBncsChatEvent({
+        kind: 'whisper',
+        eventId: 0x04,
+        username: 'Friend*ok2',
+        text: 'after cap bncs',
+      })
+      expect(afterCapBncs).not.toBeNull()
+      expect(session.world.lastWhisperTarget).toBe('*ok2')
+      expect(received.at(-1)).toBe('after cap bncs')
+
+      ;(session as any).phaseValue = 'ingame'
+      session.handleBncsChatEvent({
+        kind: 'info',
+        eventId: 0x12,
+        username: '',
+        text: 'after cap ingame info',
+      })
+      expect(received.at(-1)).toContain('after cap ingame info')
+      ;(session as any).phaseValue = 'lobby'
+
+      session.world.lastWhisperTarget = null
+      ;(session as any).lastIncomingWhisperTargetValue = null
+      ;(session as any).lastOutgoingWhisperTargetValue = null
+      await session.sendLobbyChat('/r hi')
+      expect(received.at(-1)).toBe('Nobody to reply to!')
+
+      session.handleServerEvent({
+        type: 'Chat',
+        kind: 'say',
+        from: 'Paladin',
+        text: 'after cap d2gs',
+        eventType: 0x01,
+        color: 0,
+      })
+      expect(received.at(-1)).toBe('after cap d2gs')
+
+      let leaveChatCalls = 0
+      ;(session as any).flow = {
+        async leaveChat() {
+          leaveChatCalls += 1
+        },
+      }
+      session.leaveLobbyChat()
+      expect(leaveChatCalls).toBe(1)
+
+      session.destroy()
+    })
+
+    it('keeps IME focus on lobby_whisper click, preserves partial /w target, keeps focus on Enter, cycles 10-entry Tab command history, and triggers onLeaveLobby', () => {
+      const flowState = createInitialFlowState()
+      flowState.stage = 'bnet_lobby'
+      const { canvas } = createMockCanvas(800, 600)
+      const listeners: Record<string, Array<(e: any) => void>> = {}
+      const inputEl: any = {
+        type: 'text',
+        inputMode: 'text',
+        value: '',
+        maxLength: 200,
+        style: {},
+        dataset: {},
+        setAttribute() {},
+        addEventListener(evt: string, fn: (e: any) => void) {
+          ;(listeners[evt] ??= []).push(fn)
+        },
+        removeEventListener() {},
+        focus() {
+          this.focused = true
+        },
+        blur() {
+          this.focused = false
+        },
+        focused: false,
+        setSelectionRange() {},
+        remove() {},
+      }
+      const container: any = { appendChild() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }) }
+      const renderer = new FrontendRenderer(canvas, flowState)
+      ;(renderer as any).canvas = {
+        ...canvas,
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+      }
+      ;(renderer as any).manifest = {
+        strings: {
+          lobby: {
+            send: 'SEND',
+            whisper: 'WHISPER',
+            help: 'HELP',
+            squelch: 'SQUELCH',
+            unsquelch: 'UNSQUELCH',
+            emote: 'EMOTE',
+            create: 'CREATE',
+            join: 'JOIN',
+            channel: 'CHANNEL',
+            ladder: 'LADDER',
+            quit: 'QUIT',
+          },
+          byId: { '5103': 'CANCEL', '5126': 'CREATE GAME' },
+        },
+      }
+      const sink = new FrontendImeSink({
+        renderer,
+        container,
+        canvas: (renderer as any).canvas,
+        inputElement: inputEl,
+      })
+
+      const sent: string[] = []
+      let leftLobby = 0
+      renderer.setAsyncHandlers({
+        onSendChat: async (_st, text) => {
+          sent.push(text)
+        },
+        onLeaveLobby: () => {
+          leftLobby += 1
+        },
+      })
+
+      const whisperBtn = renderer.getActiveButtons().find((b) => b.id === 'lobby_whisper')!
+      const wx = whisperBtn.x + 10
+      const wy = whisperBtn.y + 10
+      renderer.handleMouseDown(wx, wy)
+      renderer.handleMouseUp(wx, wy)
+      expect(flowState.chatInput).toBe('/w ')
+      expect(inputEl.value).toBe('/w ')
+      expect(inputEl.focused).toBe(true)
+
+      flowState.chatInput = '/w *acct2'
+      renderer.handleMouseDown(wx, wy)
+      renderer.handleMouseUp(wx, wy)
+      expect(flowState.chatInput).toBe('/w *acct2 ')
+      expect(inputEl.focused).toBe(true)
+
+      flowState.chatInput = 'plain hello'
+      renderer.handleKeyDown({ key: 'Enter', preventDefault() {} } as KeyboardEvent)
+      expect(sent.at(-1)).toBe('plain hello')
+      expect(flowState.chatInput).toBe('')
+      expect(inputEl.focused).toBe(true)
+
+      for (let i = 1; i <= 12; i++) {
+        flowState.chatInput = `/w *u${i} msg${i}`
+        renderer.handleKeyDown({ key: 'Enter', preventDefault() {} } as KeyboardEvent)
+      }
+      expect(inputEl.focused).toBe(true)
+
+      renderer.handleKeyDown({ key: 'Tab', shiftKey: false, preventDefault() {} } as KeyboardEvent)
+      expect(flowState.chatInput).toBe('/w *u12 msg12')
+      expect(inputEl.value).toBe('/w *u12 msg12')
+      for (let i = 0; i < 9; i++) {
+        renderer.handleKeyDown({ key: 'Tab', shiftKey: false, preventDefault() {} } as KeyboardEvent)
+      }
+      expect(flowState.chatInput).toBe('/w *u3 msg3')
+      renderer.handleKeyDown({ key: 'Tab', shiftKey: false, preventDefault() {} } as KeyboardEvent)
+      expect(flowState.chatInput).toBe('/w *u12 msg12')
+
+      renderer.handleKeyDown({ key: 'Tab', shiftKey: true, preventDefault() {} } as KeyboardEvent)
+      expect(flowState.activeInput).toBe('maxPlayers')
+
+      const quitBtn = renderer.getActiveButtons().find((b) => b.id === 'lobby_tab_quit')!
+      renderer.handleMouseDown(quitBtn.x + 10, quitBtn.y + 10)
+      renderer.handleMouseUp(quitBtn.x + 10, quitBtn.y + 10)
+      expect(flowState.stage).toBe('char_select')
+      expect(leftLobby).toBe(1)
+
+      sink.dispose()
+    })
   })
 })

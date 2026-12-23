@@ -645,7 +645,7 @@ describe('Milestone M5 (#2035) Scope Gates (里程碑范围断言: K2–K6)', ()
     const k9Check = checkPlayCoverageDirectory({})
     expect(k9Check.errors).toEqual([])
     expect(k9Check.ok).toBe(true)
-    expect(k9CoverageFiles.length).toBe(366)
+    expect(k9CoverageFiles.length).toBe(381)
     let k9PerFileHitRows = 0
     for (const covPath of k9CoverageFiles) {
       const lines = gunzipSync(readFileSync(covPath))
@@ -665,7 +665,7 @@ describe('Milestone M5 (#2035) Scope Gates (里程碑范围断言: K2–K6)', ()
         }
       }
     }
-    expect(k9PerFileHitRows).toBe(479274)
+    expect(k9PerFileHitRows).toBe(507329)
     expect(d2GameScenarioCovered.size).toBe(3026)
     expect(d2CommonScenarioCovered.size).toBe(1399)
     // Ratcheted Tier 3 coverage floor after closing #2126 SP-reachable tail to 0: strictly >= 4,416 / 4,810 (>= 91.80%)

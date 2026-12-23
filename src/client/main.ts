@@ -2896,11 +2896,25 @@ export async function startPlayApp(options?: {
         frontendRenderer.render(performance.now())
       }
     },
-      onSendChat: async (_st, text) => {
+    onLeaveLobby: () => {
+      session.leaveLobbyChat()
+    },
+    onSendChat: async (st, text) => {
       try {
         await session.sendLobbyChat(text)
       } catch (err) {
         if (err instanceof SessionLostError) return
+        const reason = err instanceof Error ? err.message : String(err)
+        appendIncomingLobbyChatMessage(
+          st,
+          {
+            kind: 'system',
+            source: 'bncs',
+            text: `Chat failed: ${reason}`,
+            color: 1,
+          },
+          { inGameView, sessionPhase: session.phase },
+        )
       }
       frontendRenderer.render(performance.now())
     },

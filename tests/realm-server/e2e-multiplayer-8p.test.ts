@@ -594,7 +594,8 @@ describe('Phase 7: 8-Player Full-DRLG Multiplayer Room Concurrency', () => {
             e.path === `/admin/api/players/${kickedClient.spec.charName}/kick` &&
             e.ok === true &&
             e.statusCode === 200 &&
-            e.actor === 'phase7-e2e',
+            e.actor === 'legacy-admin' &&
+            e.role === 'superadmin',
         ),
       ).toBe(true)
 

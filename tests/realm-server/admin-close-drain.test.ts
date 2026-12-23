@@ -596,7 +596,8 @@ describe('Issue #2202: Admin Force-Close Room & Server Drain Mode', () => {
     const diskAudit = readDiskAuditEntries(admin.auditLog.filePath)
     const lastAudit = diskAudit[diskAudit.length - 1]!
     expect(lastAudit).toMatchObject({
-      actor: 'op-close@realm',
+      actor: 'legacy-admin',
+      role: 'superadmin',
       method: 'POST',
       path: `/admin/api/rooms/${room.gameId}/close`,
       ok: true,
@@ -1496,9 +1497,11 @@ describe('Issue #2202: Admin Force-Close Room & Server Drain Mode', () => {
     expect(enableBody.broadcast.chatRecipients).toBeGreaterThanOrEqual(1)
 
     // Audit entry already fsynced on disk before HTTP 200 resolved!
+    // Unforgeable actor ignores client-supplied X-Admin-Actor header.
     const diskAudit = readDiskAuditEntries(admin.auditLog.filePath)
     expect(diskAudit[diskAudit.length - 1]).toMatchObject({
-      actor: 'sre-drain@realm',
+      actor: 'legacy-admin',
+      role: 'superadmin',
       method: 'POST',
       path: '/admin/api/drain',
       ok: true,

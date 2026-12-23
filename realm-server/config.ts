@@ -91,6 +91,7 @@ export interface RealmRateLimitConfigInput {
   readonly api?: Partial<RealmRateBucketConfig> | undefined
   readonly chatStats?: Partial<RealmRateBucketConfig> | undefined
   readonly chatSocial?: Partial<RealmRateBucketConfig> | undefined
+  readonly chatWhisper?: Partial<RealmRateBucketConfig> | undefined
 }
 
 export interface RealmRateLimitConfig {
@@ -100,6 +101,7 @@ export interface RealmRateLimitConfig {
   readonly api: RealmRateBucketConfig
   readonly chatStats: RealmRateBucketConfig
   readonly chatSocial: RealmRateBucketConfig
+  readonly chatWhisper: RealmRateBucketConfig
 }
 
 export interface RealmLimitsConfigInput {
@@ -207,7 +209,7 @@ export interface RealmServerConfigInput {
   /** Optional injected `RealmStorage` (for fault-injection tests). */
   readonly storageOverride?: RealmStorage | undefined
   /** Optional Phase 6 localhost-only Admin HTTP listener configuration. */
-  readonly admin?: AdminServerConfigInput | undefined
+  readonly admin?: AdminServerConfigInput | AdminServerConfig | undefined
 }
 
 export interface RealmServerConfig {
@@ -325,6 +327,7 @@ export const DEFAULT_REALM_LIMITS: RealmLimitsConfig = {
     api: { maxRequests: 120, windowMs: 60_000, burst: 40 },
     chatStats: { maxRequests: 10, windowMs: 10_000, burst: 5 },
     chatSocial: { maxRequests: 20, windowMs: 10_000, burst: 10 },
+    chatWhisper: { maxRequests: 20, windowMs: 10_000, burst: 10 },
   },
 }
 
@@ -632,6 +635,11 @@ export function resolveRealmServerConfig(input: RealmServerConfigInput): RealmSe
         DEFAULT_REALM_LIMITS.rateLimit.chatSocial,
         'limits.rateLimit.chatSocial',
       ),
+      chatWhisper: resolveBucket(
+        limitsInput?.rateLimit?.chatWhisper,
+        DEFAULT_REALM_LIMITS.rateLimit.chatWhisper,
+        'limits.rateLimit.chatWhisper',
+      ),
     },
   }
 
@@ -739,7 +747,8 @@ export function resolveRealmServerConfig(input: RealmServerConfigInput): RealmSe
     limits,
     allowTestFaultInjection: input.allowTestFaultInjection === true,
     ...(input.storageOverride !== undefined ? { storageOverride: input.storageOverride } : {}),
-    ...(input.admin !== undefined && input.admin.enabled !== false
+    ...(input.admin !== undefined &&
+    (typeof input.admin !== 'object' || input.admin === null || input.admin.enabled !== false)
       ? { admin: resolveAdminServerConfig(input.admin, dataDir) }
       : {}),
   }

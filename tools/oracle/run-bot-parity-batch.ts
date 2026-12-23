@@ -108,6 +108,11 @@ import {
   validateCoverageNdjson,
 } from './k6/collect-play-coverage.ts'
 import {
+  iterNdjsonLines,
+  readGzipBufferSync,
+  type NdjsonLineSource,
+} from './lib/ndjson-gzip-lines.ts'
+import {
   assertNoOraclePrefixConflict,
   buildHeadlessOracleEnv,
   createWinePrefixPool,
@@ -634,8 +639,14 @@ export async function runHeadlessWineForBundle(
       }
       coverageRawBytes = readFileSync(coverPath)
     }
+    let cachedOracleText: string | undefined
     return {
-      oracleText: rawBytes.toString('utf8'),
+      get oracleText(): string {
+        if (cachedOracleText === undefined) {
+          cachedOracleText = rawBytes.toString('utf8')
+        }
+        return cachedOracleText
+      },
       rawBytes,
       ...(coverageRawBytes !== undefined ? { coverageRawBytes } : {}),
     }
@@ -651,7 +662,7 @@ export async function runHeadlessWineForBundle(
  * quest milestone bitmasks in `S2C 0x28` (103B player quest words) / `S2C 0x29` (97B game words).
  */
 export function inspectDllTraceCoverage(
-  oracleText: string,
+  oracleSource: NdjsonLineSource,
   cell: ActCatalogCell,
 ): TraceCoverageEvidence {
   const observedLevelSet = new Set<number>()
@@ -671,9 +682,8 @@ export function inspectDllTraceCoverage(
     }
   }
 
-  const lines = oracleText.split('\n')
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i]!.trim()
+  for (const rawLine of iterNdjsonLines(oracleSource)) {
+    const line = rawLine.trim()
     if (line.length === 0) continue
     let row: { frame?: number; t0?: unknown; s2c?: unknown }
     try {
@@ -1210,7 +1220,7 @@ export async function runBotParityBatch(
 
     try {
       let bundle: PlayRecordingBundle113c
-      let oracleText: string
+      let oracleSource: NdjsonLineSource
       let d2capForCompare: string
       let stateDivFrame: number | null
       let frozenAt: string
@@ -1228,13 +1238,13 @@ export async function runBotParityBatch(
           wineInvoked = true
           const wineOut = await invokeWineForWorker(cell, bundle, workerIdx)
           writeFileAtomic(traceGzPath, gzipSync(wineOut.rawBytes, { level: 9 }))
-          oracleText = wineOut.oracleText
+          oracleSource = wineOut.rawBytes
           coverageRawBytes = wineOut.coverageRawBytes
         } else {
-          oracleText = gunzipSync(readFileSync(traceGzPath)).toString('utf8')
+          oracleSource = readGzipBufferSync(traceGzPath)
         }
 
-        const probe = createUnitStateProbe(oracleText)
+        const probe = createUnitStateProbe(oracleSource)
         const replay = replayPlayRecording113c(bundle, {
           resolveAreaBootstrap: resolveAreaBootstrap!,
           onBeforeReplay: probe.onBeforeReplay,
@@ -1278,7 +1288,7 @@ export async function runBotParityBatch(
 
         wineInvoked = true
         const wineOut = await invokeWineForWorker(cell, bundle, workerIdx)
-        oracleText = wineOut.oracleText
+        oracleSource = wineOut.rawBytes
         coverageRawBytes = wineOut.coverageRawBytes
 
         // Atomically persist trace & bundle only after both TS self-check and Wine succeed.
@@ -1286,7 +1296,7 @@ export async function runBotParityBatch(
         writeFileAtomic(bundlePath, JSON.stringify(bundle))
         frozenAt = getFrozenAtFn()
 
-        const probe = createUnitStateProbe(oracleText)
+        const probe = createUnitStateProbe(oracleSource)
         const probedReplay = replayPlayRecording113c(bundle, {
           resolveAreaBootstrap: resolveAreaBootstrap!,
           onBeforeReplay: probe.onBeforeReplay,
@@ -1303,7 +1313,7 @@ export async function runBotParityBatch(
         stateDivFrame = stateDiv === null ? null : stateDiv.frame
       }
 
-      const cmp = compareOracleWithRecording(oracleText, d2capForCompare, bundle.scenario.frames, {
+      const cmp = compareOracleWithRecording(oracleSource, d2capForCompare, bundle.scenario.frames, {
         expectedQueue0: oracleQueue0InputsFromScenario(bundle.scenario),
       })
       const pktDivFrame = cmp.firstDivergence === null ? null : cmp.firstDivergence.frame
@@ -1353,7 +1363,7 @@ export async function runBotParityBatch(
 
       // Loud evidence coverage check whenever a cell achieves zero-divergence!
       if (outcome === 'zero-divergence') {
-        const cov = inspectDllTraceCoverage(oracleText, cell)
+        const cov = inspectDllTraceCoverage(oracleSource, cell)
         if (cov.missingTargetLevels.length > 0) {
           const warn = `COVERAGE WARNING on ${cell.cellId}: zero-divergence trace missed targetLevels [${cov.missingTargetLevels.join(', ')}] (observed: [${cov.observedLevels.join(', ')}])`
           warnings.push(warn)

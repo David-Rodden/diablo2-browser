@@ -1006,7 +1006,11 @@ export class GameWsServer {
       return
     }
 
-    const resumedState = this.gameManager.markClientResumed(session.gameId, session.clientId)
+    const resumedState = this.gameManager.markClientResumed(
+      session.gameId,
+      session.clientId,
+      conn.ip,
+    )
     if (!resumedState.ok) {
       this.rejectResumeConn(
         conn,

@@ -3694,7 +3694,7 @@ export function noteOutgoingCommandImpl(
     }
     case 'Chat': {
       if (cmd.whisperTo && cmd.whisperTo.trim()) {
-        this._lastWhisperTarget = cmd.whisperTo.trim()
+        this.recordOutgoingWhisperTarget(cmd.whisperTo)
       }
       break
     }
@@ -10598,7 +10598,11 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         // D2Client.dll 0x6FB2F8EA (type 6) and 0x6FB2F991 / 0x6FB2F9C9 (type 2): push 2, pkt[8] unused.
         effectiveColor = 2
         if (sender) {
-          this._lastWhisperTarget = sender
+          if (chatType === 0x02) {
+            this.recordIncomingWhisperTarget(sender)
+          } else {
+            this.recordOutgoingWhisperTarget(sender)
+          }
         }
       } else if (effectiveKind === 'say') {
         const sender = senderName ?? ''

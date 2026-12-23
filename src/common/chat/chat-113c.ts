@@ -273,8 +273,14 @@ export const OVERHEAD_BUBBLE_MAX_CHARS_113C = 199
  */
 export const OVERHEAD_BUBBLE_BASELINE_OFFSET_Y = 18
 
-/** 1.13c in-game chat editbox / buffer limit (`D2Client.dll 0x6FB20684..0x6FB20696`: 0xFF = 255). */
+/** 1.13c in-game chat editbox / buffer limit (`D2Client.dll 0x6FB20CA5..0x6FB20CB5`: 0xFF = 255). */
 export const CHAT_INPUT_MAX_CHARS = 255
+
+/** 1.13c Battle.net lobby chat editbox character limit (`D2Multi.dll 0x6f9de2c7` / `0x6f9dd8c1`, `0xC8` via `D2Win.dll #10202`). */
+export const LOBBY_CHAT_INPUT_MAX_CHARS = 200
+
+/** 1.13c Battle.net lobby slash-command history ring capacity (`D2Multi.dll 0x6f9db0c0` `0x0A`, buffer `0x6fa092b8`). */
+export const LOBBY_CHAT_HISTORY_MAX_ENTRIES = 10
 
 /** 1.13c numeric color index (0..12) to `D2ColorCode` name mapping. */
 export const D2_COLOR_INDEX_TO_NAME: Readonly<Record<number, string>> = {
@@ -467,7 +473,9 @@ export function formatChatPacket0x26(
       }
     }
     case 0x02: {
-      const displaySender = accountName ? `${senderName} (${accountName})` : senderName
+      const displaySender = accountName
+        ? `${senderName} (${accountName})`
+        : formatBncsWhisperSender113c(senderName)
       const whisperInfix =
         resolveChatTblIndex(0x0e46, lang) || (lang === 'CHI' ? '耳語：' : ' whispers: ')
       return {
@@ -489,6 +497,9 @@ export function formatChatPacket0x26(
       }
     }
     case 0x06: {
+      const displayTarget = accountName
+        ? `${senderName} (${accountName})`
+        : formatBncsWhisperSender113c(senderName)
       const tmpl =
         resolveChatTblIndex(0x0e4a, lang) ||
         (lang === 'CHI' ? 'ÿc0你的耳語對像是ÿc1%sÿc0：%s' : 'ÿc0You whispered to ÿc1%sÿc0: %s')
@@ -496,7 +507,7 @@ export function formatChatPacket0x26(
         kind: 'whisper',
         // 0x6FB2F8DD..0x6FB2F8F4: the whole formatted line goes through 0x6FB6E760 (drops every
         // TBL 0x0F9A prefix plus the one character after it) and is shown in colour 2.
-        text: stripColorEscapes113c(formatTblPrintf(tmpl, senderName, message)),
+        text: stripColorEscapes113c(formatTblPrintf(tmpl, displayTarget, message)),
         color: 2,
         sender: senderName,
         rawMessage: message,
@@ -797,11 +808,13 @@ export type ParsedChatInput =
       readonly target: string
       readonly text: string
       /**
-       * Set when the line came from `/msg`, `/m`, `/whisper` or `/w` (`D2Client.dll 0x6FB20500`): the
-       * lower-case command literal the binary puts into `"%s %s %s"` (`0x6FB20652`) when the name is not
-       * in the game roster.
+       * Set when the line came from `/msg`, `/m`, `/whisper`, `/w` (`D2Client.dll 0x6FB20500`), or
+       * `/r`/`/reply` (`D2Multi.dll 0x6f9daf6a`): the lower-case command literal the binary puts into
+       * `"%s %s %s"` (`0x6FB20652`) when the name is not in the game roster.
        */
       readonly command?: string | undefined
+      /** True when parsed from `/r` or `/reply`. */
+      readonly isReply?: boolean | undefined
     }
   | {
       readonly kind: 'bncs_command'
@@ -898,29 +911,35 @@ export function parseInGameChatInput(
   // 3. Slash commands (`0x6fb2084d`: `w_flag = 3`, allowSP = 0 at 0x6FB1EC8B..0x6FB1EC99).
   if (trimmed.startsWith('/') && gameType !== 0) {
 
-    // /r <msg> or /reply <msg>
-    const replyMatch = trimmed.match(/^\/(?:r|reply)(?:\s+([\s\S]*))?$/i)
+    // /r <msg> or /reply <msg>: normalize `CharName*AccountName` -> `*AccountName` and attach `command: '/w'`
+    // so cross-game / `*account` replies route to BNCS `SID_CHATCOMMAND (0x0E)` (`D2Multi.dll 0x6f9daf6a`).
+    const replyMatch = trimmed.match(/^(\/(?:reply|r))(?:\s+([\s\S]*))?$/i)
     if (replyMatch) {
-      if (!lastWhisperTarget) {
+      const msg = (replyMatch[2] ?? '').trim().slice(0, CHAT_INPUT_MAX_CHARS)
+      if (!msg) {
+        return {
+          kind: 'local_usage',
+          text: `<BattleNet>: Correct usage is: ${replyMatch[1]!.toLowerCase()} (message)`,
+        }
+      }
+      const target = lastWhisperTarget ? extractBncsReplyTarget113c(lastWhisperTarget) : ''
+      if (!target) {
         return { kind: 'local_error', errorKey: 'noReplyTarget' }
       }
-      const msg = (replyMatch[1] ?? '').trim().slice(0, CHAT_INPUT_MAX_CHARS)
-      if (!msg) {
-        return { kind: 'local_error', errorKey: 'whisperUsage' }
-      }
-      return { kind: 'whisper', target: lastWhisperTarget, text: msg }
+      return { kind: 'whisper', target, text: msg, command: '/w', isReply: true }
     }
 
     // /w <target> <msg>, /whisper <target> <msg>, /msg <target> <msg>, /m <target> <msg> (`0x6fb20500`)
     const whisperCmdMatch = trimmed.match(/^(\/(?:whisper|msg|w|m))(?:\s+(\S+)(?:\s+([\s\S]*))?)?$/i)
     if (whisperCmdMatch) {
-      const target = (whisperCmdMatch[2] ?? '').trim()
+      const rawTarget = (whisperCmdMatch[2] ?? '').trim()
       // 0x6FB20684..0x6FB20696: the message is copied with strncpy(.., 0xFF) into the C2S 0x15 body.
       const msg = (whisperCmdMatch[3] ?? '').trim().slice(0, 0xff)
-      if (!target || !msg) {
+      if (!rawTarget || !msg) {
         // 0x6fb2059e: sprintf("<BattleNet>: Correct usage is: %s (name) (message)", command literal)
         return { kind: 'local_usage', text: whisperUsageText113c(whisperCmdMatch[1]!.toLowerCase()) }
       }
+      const target = extractBncsReplyTarget113c(rawTarget)
       return { kind: 'whisper', target, text: msg, command: whisperCmdMatch[1]!.toLowerCase() }
     }
 
@@ -1044,6 +1063,8 @@ export interface FormattedBncsChatEvent113c {
   readonly color: number
   readonly sender: string
   readonly rawMessage: string
+  /** Set on `EID_CHANNEL (0x07)` so lobby UI can update the active channel title. */
+  readonly channelName?: string | undefined
 }
 
 /**
@@ -1101,17 +1122,56 @@ export function formatBncsChatEvent113c(
         rawMessage: rawText,
       }
     }
-    case 'error':
-    case 'channelFull':
-    case 'channelDoesNotExist':
-    case 'channelRestricted': {
-      // EID_ERROR (0x13) & channel error events (`0x6fb1ff6e`, color 1 Red)
+    case 'error': {
+      // EID_ERROR (0x13, `D2Multi.dll 0x6f9e01e0`, color 1 Red)
       if (!rawText) return null
       return {
         kind: 'system',
         eventType: 0x04,
         text: rawText,
         lobbyText: rawText,
+        color: 1,
+        sender: user,
+        rawMessage: rawText,
+      }
+    }
+    case 'channelFull': {
+      // EID_CHANNELFULL (0x0D, `D2Multi.dll 0x6f9e01a0` / `0x6f9e7698`, color 1 Red)
+      if (!rawText) return null
+      const text = `The channel "${rawText}" is full. If you are having problems using Battle.net commands, please click the Help button.`
+      return {
+        kind: 'system',
+        eventType: 0x04,
+        text,
+        lobbyText: text,
+        color: 1,
+        sender: user,
+        rawMessage: rawText,
+      }
+    }
+    case 'channelRestricted': {
+      // EID_CHANNELRESTRICTED (0x0F, `D2Multi.dll 0x6f9e0160` / `0x6f9e7620`, color 1 Red)
+      if (!rawText) return null
+      const text = `The channel "${rawText}" is restricted. If you are having problems using Battle.net commands, please click the Help button.`
+      return {
+        kind: 'system',
+        eventType: 0x04,
+        text,
+        lobbyText: text,
+        color: 1,
+        sender: user,
+        rawMessage: rawText,
+      }
+    }
+    case 'channelDoesNotExist': {
+      // EID_CHANNELDOESNOTEXIST (0x0E): keep raw channel name readable without triggering an auto-join loop.
+      if (!rawText) return null
+      const text = `The channel "${rawText}" does not exist.`
+      return {
+        kind: 'system',
+        eventType: 0x04,
+        text,
+        lobbyText: text,
         color: 1,
         sender: user,
         rawMessage: rawText,
@@ -1167,10 +1227,26 @@ export function formatBncsChatEvent113c(
         rawMessage: rawText,
       }
     }
-    case 'emote': {
-      // EID_EMOTE (0x17): Channel emote (`<user text>`, color 5 Gray)
+    case 'channel': {
+      // EID_CHANNEL (0x07, `D2Multi.dll 0x6f9e11a0` / `0x6f9e7720`, color 5 Gray)
       if (!rawText) return null
-      const text = user ? `<${user} ${rawText}>` : rawText
+      const text =
+        lang === 'CHI' ? `你已加入頻道：${rawText}` : `You have joined channel: ${rawText}`
+      return {
+        kind: 'system',
+        eventType: 0x04,
+        text,
+        lobbyText: text,
+        color: 5,
+        sender: user,
+        rawMessage: rawText,
+        channelName: rawText,
+      }
+    }
+    case 'emote': {
+      // EID_EMOTE (0x17, `D2Multi.dll 0x6f9e00d0` / `0x6f9e7618` `"*%s %s*"`, color 5 Gray)
+      if (!rawText) return null
+      const text = user ? `*${user} ${rawText}*` : `*${rawText}*`
       return {
         kind: 'system',
         eventType: 0x04,
@@ -1184,6 +1260,112 @@ export function formatBncsChatEvent113c(
     default:
       return null
   }
+}
+
+/**
+ * Formats a Battle.net whisper user string per `D2Client.dll 0x6FB1FE00..0x6FB1FE49` (`0x6FB84DAC` `"%s (*%s)"`):
+ * - `"CharName*AccountName"` -> `"CharName (*AccountName)"`
+ * - `"*AccountName"` or `"PlainName"` -> unchanged
+ */
+export function formatBncsWhisperSender113c(user: string): string {
+  const trimmed = user.trim()
+  if (!trimmed || trimmed.startsWith('*')) return trimmed
+  const starIdx = trimmed.indexOf('*')
+  if (starIdx <= 0 || starIdx + 1 >= trimmed.length) return trimmed
+  return `${trimmed.slice(0, starIdx)} (*${trimmed.slice(starIdx + 1)})`
+}
+
+/**
+ * Extracts a valid BNCS / D2GS whisper reply target from an incoming sender or outgoing target string
+ * per `D2Multi.dll 0x6f9dadc0..0x6f9daf9e` (`strchr(user, '*')` -> `"*<account>"`).
+ */
+export function extractBncsReplyTarget113c(user: string): string {
+  const trimmed = user.trim()
+  if (!trimmed) return ''
+  const starIdx = trimmed.indexOf('*')
+  if (starIdx >= 0 && starIdx + 1 < trimmed.length) {
+    return `*${trimmed.slice(starIdx + 1)}`
+  }
+  return trimmed
+}
+
+export type RewrittenLobbyChatCommand =
+  | { readonly kind: 'noop' }
+  | { readonly kind: 'send'; readonly text: string; readonly whisperTarget?: string | undefined }
+  | { readonly kind: 'local_error'; readonly text: string; readonly color: 1 | 3 }
+
+/**
+ * Rewrites Battle.net Lobby chat input per `D2Multi.dll 0x6f9dadc0..0x6f9daf9e`:
+ * - `/r` / `/reply` with no reply target -> `'Nobody to reply to!'` (`0x6f9dadfa` / `0x6f9e78a4`, color `1`)
+ * - `/r` / `/reply` with a reply target but no message -> `'Correct usage is: /r (message)'` (`0x6f9daed3` / `0x6f9e7880`, color `1`)
+ * - `/r <msg>` / `/reply <msg>` -> `/w <normalizedLastTarget> <msg>` (e.g. `/w *account <msg>`, `0x6f9daf6a`)
+ * - `/w` / `/whisper` / `/m` / `/msg` -> normalizes `CharName*AccountName` -> `*AccountName`
+ * - `/squelch` / `/unsquelch` / `/ignore` / `/unignore` -> normalizes `CharName*AccountName` -> `*AccountName` (`0x6f9dfdd4` / `0x6f9dfeb4`)
+ */
+export function rewriteLobbyChatCommand113c(
+  rawInput: string,
+  lastWhisperTarget?: string | null,
+  _lang: 'ENG' | 'CHI' = 'CHI',
+): RewrittenLobbyChatCommand {
+  const trimmed = sanitizePrintableText113c(rawInput).trim().slice(0, LOBBY_CHAT_INPUT_MAX_CHARS)
+  if (!trimmed) return { kind: 'noop' }
+
+  const replyMatch = trimmed.match(/^(\/(?:reply|r))(?:\s+([\s\S]*))?$/i)
+  if (replyMatch) {
+    const cmdLiteral = replyMatch[1]!.toLowerCase()
+    const target = lastWhisperTarget ? extractBncsReplyTarget113c(lastWhisperTarget) : ''
+    if (!target) {
+      return {
+        kind: 'local_error',
+        text: 'Nobody to reply to!',
+        color: 1,
+      }
+    }
+    const msg = (replyMatch[2] ?? '').trim()
+    if (!msg) {
+      return {
+        kind: 'local_error',
+        text: `Correct usage is: ${cmdLiteral} (message)`,
+        color: 1,
+      }
+    }
+    return {
+      kind: 'send',
+      text: `/w ${target} ${msg}`.slice(0, LOBBY_CHAT_INPUT_MAX_CHARS),
+      whisperTarget: target,
+    }
+  }
+
+  const whisperMatch = trimmed.match(/^(\/(?:whisper|msg|w|m))(?:\s+(\S+)(?:\s+([\s\S]*))?)?$/i)
+  if (whisperMatch) {
+    const cmdLiteral = whisperMatch[1]!.toLowerCase()
+    const rawTarget = (whisperMatch[2] ?? '').trim()
+    const msg = (whisperMatch[3] ?? '').trim()
+    if (!rawTarget || !msg) {
+      return {
+        kind: 'local_error',
+        text: whisperUsageText113c(cmdLiteral),
+        color: 3,
+      }
+    }
+    const target = extractBncsReplyTarget113c(rawTarget)
+    return {
+      kind: 'send',
+      text: `${cmdLiteral} ${target} ${msg}`.slice(0, LOBBY_CHAT_INPUT_MAX_CHARS),
+      whisperTarget: target,
+    }
+  }
+
+  const socialMatch = trimmed.match(/^(\/(?:un)?(?:squelch|ignore))\s+(\S+)(\s[\s\S]*)?$/i)
+  if (socialMatch) {
+    const cmdLiteral = socialMatch[1]!.toLowerCase()
+    const target = extractBncsReplyTarget113c(socialMatch[2]!)
+    const trailing = (socialMatch[3] ?? '').trim()
+    const text = trailing ? `${cmdLiteral} ${target} ${trailing}` : `${cmdLiteral} ${target}`
+    return { kind: 'send', text: text.slice(0, LOBBY_CHAT_INPUT_MAX_CHARS) }
+  }
+
+  return { kind: 'send', text: trimmed }
 }
 
 /**

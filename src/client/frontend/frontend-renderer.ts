@@ -14,7 +14,12 @@
 import { CursorController } from '../ui/cursor.ts'
 import { withD2rHdSheetDrawImage } from '../ui/d2r-hd-sheet.ts'
 import { getGlobalD2rUiAssetsService } from '../ui/d2r-ui-service.ts'
-import { isPrintableChar113c } from '../../common/chat/chat-113c.ts'
+import {
+  LOBBY_CHAT_HISTORY_MAX_ENTRIES,
+  LOBBY_CHAT_INPUT_MAX_CHARS,
+  isPrintableChar113c,
+  wrapChatText113c,
+} from '../../common/chat/chat-113c.ts'
 import { wordWrap113c } from '../../common/ui/d2lang-text-113c.ts'
 import { syncCrispBackingStore } from '../view/crisp-scale.ts'
 import type { FontAtlasMeta } from '../ui/font.ts'
@@ -26,6 +31,7 @@ import {
   D2LAUNCH_CONTROL_RECORDS,
   D2MULTI_CONTROL_RECORDS,
   HERO_TOKENS,
+  LOBBY_CHAT_MAX_ENTRIES,
   agreeTermsOfUse,
   backspaceCreateAccountChar,
   canAcceptCharNameChar,
@@ -563,6 +569,7 @@ export interface FrontendAsyncHandlers {
   readonly onCreateGame?: ((state: BnetFlowState) => Promise<void> | void) | undefined
   readonly onJoinGame?: ((state: BnetFlowState, gameName: string, gamePassword: string) => Promise<void> | void) | undefined
   readonly onSendChat?: ((state: BnetFlowState, message: string) => Promise<void> | void) | undefined
+  readonly onLeaveLobby?: ((state: BnetFlowState) => Promise<void> | void) | undefined
 }
 
 /**
@@ -653,6 +660,11 @@ export class FrontendRenderer {
   ready = false
   /** Bumped by every input entry point (keys/clicks/wheel) for on-demand menu rendering. */
   private inputVersion = 0
+  /** Tracks whether `btn.onClick()` explicitly focused the IME sink during `handleMouseUp` so we do not immediately blur it. */
+  private focusRequestedInClick = false
+  /** 1.13c lobby slash-command history (`D2Multi.dll 0x6f9db090`, max 10 entries, cycled by `Tab` at `0x6f9db8ab`). */
+  private readonly lobbyCommandHistory: string[] = []
+  private lobbyCommandHistoryIndex = -1
   private lastMenuFrameSignal: MenuFrameDirtySignal | null = null
   private lastMenuFrameRenderMs: number | null = null
   private renderedMenuFrameOnce = false
@@ -704,6 +716,7 @@ export class FrontendRenderer {
   setActiveInput(field: ActiveInputField, focusSink = true): void {
     const changed = this.state.activeInput !== field
     this.state.activeInput = field
+    this.focusRequestedInClick = focusSink && field !== null
     this.markDirty()
     if (!focusSink) {
       this.onActiveInputChange?.(field, false)
@@ -1534,23 +1547,45 @@ export class FrontendRenderer {
     const font = options.font ?? 'fontformal12'
     const color = options.color ?? 0
     const padX = 7
-    this.drawBitmapText(displayValue, x + padX, y + Math.floor(h / 2), {
-      font,
-      color,
-      align: 'left',
-      vAlign: 'middle',
-    })
-
-    // Per D2WinEditBox.cpp:1184-1193 (`(GetTickCount() >>> 8) & 1` / `Math.floor(nowMs / 250) & 1`),
-    // draw an underscore `"_"` glyph immediately after the typed text using the active bitmap font.
-    if (this.state.activeInput === field && (Math.floor(this.lastRenderNowMs / 250) & 1) !== 0) {
-      const textW = this.measureBitmapText(displayValue, font)
-      this.drawBitmapText('_', x + padX + textW, y + Math.floor(h / 2), {
+    const innerW = Math.max(16, w - padX * 2)
+    const textW = this.measureBitmapText(displayValue, font)
+    const cursorW = this.state.activeInput === field ? 10 : 0
+    const scrollX = textW + cursorW > innerW ? textW + cursorW - innerW : 0
+    const drawX = x + padX - scrollX
+    const canClip =
+      typeof this.ctx.save === 'function' &&
+      typeof this.ctx.beginPath === 'function' &&
+      typeof this.ctx.rect === 'function' &&
+      typeof this.ctx.clip === 'function' &&
+      typeof this.ctx.restore === 'function'
+    if (canClip) {
+      this.ctx.save()
+      this.ctx.beginPath()
+      this.ctx.rect(x + 2, y, Math.max(1, w - 4), h)
+      this.ctx.clip()
+    }
+    try {
+      this.drawBitmapText(displayValue, drawX, y + Math.floor(h / 2), {
         font,
         color,
         align: 'left',
         vAlign: 'middle',
       })
+
+      // Per D2WinEditBox.cpp:1184-1193 (`(GetTickCount() >>> 8) & 1` / `Math.floor(nowMs / 250) & 1`),
+      // draw an underscore `"_"` glyph immediately after the typed text using the active bitmap font.
+      if (this.state.activeInput === field && (Math.floor(this.lastRenderNowMs / 250) & 1) !== 0) {
+        this.drawBitmapText('_', drawX + textW, y + Math.floor(h / 2), {
+          font,
+          color,
+          align: 'left',
+          vAlign: 'middle',
+        })
+      }
+    } finally {
+      if (canClip) {
+        this.ctx.restore()
+      }
     }
   }
 
@@ -2166,7 +2201,9 @@ export class FrontendRenderer {
             h: 20,
             sprite: 'btn-chatleft.png',
             label: L.whisper,
-            onClick: () => {},
+            onClick: () => {
+              this.triggerLobbyChatPrefixAction('/w', { requiresTwoArgs: true })
+            },
           },
           {
             id: 'lobby_help',
@@ -2176,7 +2213,9 @@ export class FrontendRenderer {
             h: 20,
             sprite: 'btn-chatleft.png',
             label: L.help,
-            onClick: () => {},
+            onClick: () => {
+              this.sendExplicitLobbyChatCommand('/help')
+            },
           },
           {
             id: 'lobby_squelch',
@@ -2186,7 +2225,9 @@ export class FrontendRenderer {
             h: 20,
             sprite: 'btn-chatleft.png',
             label: L.squelch,
-            onClick: () => {},
+            onClick: () => {
+              this.triggerLobbyChatPrefixAction('/squelch', { requiresTwoArgs: false })
+            },
           },
           {
             id: 'lobby_unsquelch',
@@ -2196,7 +2237,9 @@ export class FrontendRenderer {
             h: 20,
             sprite: 'btn-chatleft.png',
             label: L.unsquelch,
-            onClick: () => {},
+            onClick: () => {
+              this.triggerLobbyChatPrefixAction('/unsquelch', { requiresTwoArgs: false })
+            },
           },
           {
             id: 'lobby_emote',
@@ -2206,7 +2249,9 @@ export class FrontendRenderer {
             h: 20,
             sprite: 'btn-chatleft.png',
             label: L.emote,
-            onClick: () => {},
+            onClick: () => {
+              this.triggerLobbyChatPrefixAction('/me', { requiresTwoArgs: false })
+            },
           },
           // Right Game Command Bar (D2Multi.dll 0x6f9e9e50..0x6f9e9f10)
           {
@@ -2294,10 +2339,7 @@ export class FrontendRenderer {
             sprite: 'btn-chatright.png',
             label: L.quit,
             onClick: () => {
-              this.state.stage = 'char_select'
-              this.state.stageTicks = 0
-              this.setActiveInput(null, false)
-              resetHeroAvatarAnims(this.state)
+              this.leaveLobbyToCharSelect()
             },
           },
           // Create / Join Game sub-panel buttons (`CancelButtonBlank.dc6` 96x32 @ (433,401) & `GameButtonBlank.dc6` 172x32 @ (594,401))
@@ -2377,12 +2419,72 @@ export class FrontendRenderer {
     }
   }
 
-  private sendChatMessage(): void {
-    const trimmed = this.state.chatInput.trim()
+  private sendExplicitLobbyChatCommand(command: string): void {
+    const trimmed = command.trim().slice(0, LOBBY_CHAT_INPUT_MAX_CHARS)
     if (!trimmed) return
-    // Battle.net slash commands (e.g. /ann, /w, /whoami) are sent as BNCS SID_CHATCOMMAND (0x0E)
-    // and their responses arrive via SID_CHATEVENT (0x0F); only non-slash messages echo locally.
-    if (!trimmed.startsWith('/')) {
+    if (this.asyncHandlers?.onSendChat) {
+      void this.asyncHandlers.onSendChat(this.state, trimmed)
+    }
+  }
+
+  private triggerLobbyChatPrefixAction(
+    prefix: '/w' | '/squelch' | '/unsquelch' | '/me',
+    options: { readonly requiresTwoArgs: boolean },
+  ): void {
+    const current = this.state.chatInput.trim()
+    if (current && !current.startsWith('/')) {
+      const readyToSend = !options.requiresTwoArgs || /\S+\s+\S+/.test(current)
+      if (readyToSend) {
+        this.state.chatInput = `${prefix} ${current}`.slice(0, LOBBY_CHAT_INPUT_MAX_CHARS)
+        this.sendChatMessage()
+        return
+      }
+      this.state.chatInput = `${prefix} ${current} `.slice(0, LOBBY_CHAT_INPUT_MAX_CHARS)
+      this.setActiveInput('chatInput')
+      return
+    }
+    const lowerCurrent = current.toLowerCase()
+    if (lowerCurrent === prefix || lowerCurrent.startsWith(`${prefix} `)) {
+      const rest = current.slice(prefix.length).trim()
+      if (rest && (!options.requiresTwoArgs || /\S+\s+\S+/.test(rest))) {
+        this.sendChatMessage()
+        return
+      }
+      this.state.chatInput = (rest ? `${prefix} ${rest} ` : `${prefix} `).slice(
+        0,
+        LOBBY_CHAT_INPUT_MAX_CHARS,
+      )
+      this.setActiveInput('chatInput')
+      return
+    }
+    this.state.chatInput = `${prefix} `
+    this.setActiveInput('chatInput')
+  }
+
+  private leaveLobbyToCharSelect(): void {
+    this.lobbyCommandHistoryIndex = -1
+    this.state.stage = 'char_select'
+    this.state.stageTicks = 0
+    this.setActiveInput(null, false)
+    resetHeroAvatarAnims(this.state)
+    void this.asyncHandlers?.onLeaveLobby?.(this.state)
+  }
+
+  private sendChatMessage(keepFocus = false): void {
+    const trimmed = this.state.chatInput.trim().slice(0, LOBBY_CHAT_INPUT_MAX_CHARS)
+    this.lobbyCommandHistoryIndex = -1
+    if (!trimmed) return
+    // D2Multi.dll 0x6f9dcb30 -> 0x6f9db090: record up to 10 submitted slash commands for Tab recall.
+    if (trimmed.startsWith('/')) {
+      this.lobbyCommandHistory.unshift(trimmed)
+      if (this.lobbyCommandHistory.length > LOBBY_CHAT_HISTORY_MAX_ENTRIES) {
+        this.lobbyCommandHistory.length = LOBBY_CHAT_HISTORY_MAX_ENTRIES
+      }
+    }
+    // Battle.net slash commands (e.g. /ann, /w, /r, /f, /whoami) are sent as BNCS SID_CHATCOMMAND (0x0E)
+    // and their responses arrive via SID_CHATEVENT (0x0F). In online mode (`onSendChat`), OnlineSession
+    // emits the single authoritative local echo for plain speech; only echo locally in offline preview mode.
+    if (!trimmed.startsWith('/') && !this.asyncHandlers?.onSendChat) {
       const selectedChar = this.state.roster[this.state.selectedSlotIndex]
       const speaker = selectedChar?.name ?? this.state.accountName
       const formatted = `<${speaker}> ${trimmed}`
@@ -2392,16 +2494,19 @@ export class FrontendRenderer {
         color: 0,
         kind: 'chat',
       })
-      if (this.state.chatMessages.length > 14) {
+      while (this.state.chatMessages.length > LOBBY_CHAT_MAX_ENTRIES) {
         this.state.chatMessages.shift()
       }
-      if (this.state.chatEntries.length > 14) {
+      while (this.state.chatEntries.length > LOBBY_CHAT_MAX_ENTRIES) {
         this.state.chatEntries.shift()
       }
+      this.state.lobbyChatScroll = 0
     }
     this.state.chatInput = ''
     if (this.state.activeInput === 'chatInput') {
-      this.onActiveInputChange?.('chatInput', false)
+      // Keep focus on Enter per D2Multi.dll 0x6f9dcb88 so desktop CJK IME / continuous chat stays active;
+      // button clicks pass keepFocus=false so tapping Send does not force-open a mobile keyboard.
+      this.onActiveInputChange?.('chatInput', keepFocus)
     }
     if (this.asyncHandlers?.onSendChat) {
       void this.asyncHandlers.onSendChat(this.state, trimmed)
@@ -2435,6 +2540,32 @@ export class FrontendRenderer {
     return this.wrapText(raw, 515, 'fontformal12')
   }
 
+  private getWrappedLobbyChatLines(): Array<{ readonly text: string; readonly color: FrontendColorIndex }> {
+    const messages = this.state.chatMessages
+    const entries = this.state.chatEntries
+    const entryOffset = messages.length - entries.length
+    const out: Array<{ readonly text: string; readonly color: FrontendColorIndex }> = []
+    const measure = (s: string) =>
+      this.measureBitmapText(s.replace(/\xffc[\s\S]/g, ''), 'fontformal11')
+    for (let i = 0; i < messages.length; i++) {
+      const msg = messages[i]!
+      const entry = i >= entryOffset ? entries[i - entryOffset] : undefined
+      const msgColor: FrontendColorIndex =
+        entry && entry.text === msg && entry.color !== undefined
+          ? normalizeFrontendColorIndex(entry.color)
+          : 0
+      const wrapped = wrapChatText113c(msg, measure, 344, msgColor, 6)
+      if (wrapped.length === 0) {
+        out.push({ text: msg, color: msgColor })
+      } else {
+        for (const w of wrapped) {
+          out.push({ text: w.text, color: msgColor })
+        }
+      }
+    }
+    return out
+  }
+
   private getTermsMaxScrollLine(): number {
     const lines = this.getTermsWrappedLines()
     const visibleLines = 18
@@ -2452,7 +2583,7 @@ export class FrontendRenderer {
     // display refresh rate and the GPU load drops with it.
     const d2rUi = getGlobalD2rUiAssetsService()
     const signal: MenuFrameDirtySignal = {
-      stage: `${this.state.stage}:${this.state.lobbySubPanel}:${this.state.activeInput ?? ''}:${this.state.popupModal?.message ?? ''}:${this.state.createGameError ?? ''}:${this.state.lastError ?? ''}:${this.state.disconnectError?.errorCode ?? ''}:${this.state.disconnectError?.stringId ?? ''}:${this.state.realmGames.length}:${this.state.selectedGameName}:${this.state.selectedGameInfo?.name ?? ''}:${this.state.selectedGameInfo?.uptimeSec ?? -1}:${d2rUi.isActive() ? d2rUi.getUiRevision() : 0}`,
+      stage: `${this.state.stage}:${this.state.lobbySubPanel}:${this.state.activeInput ?? ''}:${this.state.popupModal?.message ?? ''}:${this.state.createGameError ?? ''}:${this.state.lastError ?? ''}:${this.state.disconnectError?.errorCode ?? ''}:${this.state.disconnectError?.stringId ?? ''}:${this.state.realmGames.length}:${this.state.selectedGameName}:${this.state.selectedGameInfo?.name ?? ''}:${this.state.selectedGameInfo?.uptimeSec ?? -1}:${this.state.channelName}:${this.state.chatMessages.length}:${this.state.lobbyChatScroll ?? 0}:${d2rUi.isActive() ? d2rUi.getUiRevision() : 0}`,
       tick: this.state.globalTick,
       mouseX: this.lastMouseX,
       mouseY: this.lastMouseY,
@@ -3330,21 +3461,39 @@ export class FrontendRenderer {
         },
       )
     }
-    const visibleMessages = this.state.chatMessages.slice(-14)
-    const visibleEntries = this.state.chatEntries.slice(-14)
-    const entryOffset = visibleMessages.length - visibleEntries.length
-    for (let i = 0; i < visibleMessages.length; i++) {
-      const msg = visibleMessages[i]!
-      const entry = i >= entryOffset ? visibleEntries[i - entryOffset] : undefined
-      const msgColor: FrontendColorIndex =
-        entry && entry.text === msg && entry.color !== undefined
-          ? normalizeFrontendColorIndex(entry.color)
-          : 0
-      this.drawBitmapText(msg, 32, 114 + i * 20, {
-        font: 'fontformal11',
-        color: msgColor,
-        align: 'left',
-      })
+    const wrappedLines = this.getWrappedLobbyChatLines()
+    const visibleLineCount = 14
+    const maxLobbyScroll = Math.max(0, wrappedLines.length - visibleLineCount)
+    const clampedScroll = Math.max(0, Math.min(maxLobbyScroll, this.state.lobbyChatScroll ?? 0))
+    this.state.lobbyChatScroll = clampedScroll
+    const endIdx = wrappedLines.length - clampedScroll
+    const startIdx = Math.max(0, endIdx - visibleLineCount)
+    const canClipChat =
+      typeof this.ctx.save === 'function' &&
+      typeof this.ctx.beginPath === 'function' &&
+      typeof this.ctx.rect === 'function' &&
+      typeof this.ctx.clip === 'function' &&
+      typeof this.ctx.restore === 'function'
+    if (canClipChat) {
+      this.ctx.save()
+      this.ctx.beginPath()
+      this.ctx.rect(26, 102, 356, 300)
+      this.ctx.clip()
+    }
+    try {
+      for (let idx = startIdx; idx < endIdx; idx++) {
+        const line = wrappedLines[idx]!
+        const row = idx - startIdx
+        this.drawBitmapText(line.text, 32, 114 + row * 20, {
+          font: 'fontformal11',
+          color: line.color,
+          align: 'left',
+        })
+      }
+    } finally {
+      if (canClipChat) {
+        this.ctx.restore()
+      }
     }
 
     // Chat Input box (`x = 28, y = 418, w = 335, h = 28` inside braided frame per D2Multi.dll 0x6f9ea150)
@@ -3844,8 +3993,17 @@ export class FrontendRenderer {
         y <= btn.y + btn.h
       ) {
         this.onPlaySound?.(4)
-        btn.onClick()
-        this.blurImeSink()
+        this.focusRequestedInClick = false
+        let focused = false
+        try {
+          btn.onClick()
+          focused = this.focusRequestedInClick
+        } finally {
+          this.focusRequestedInClick = false
+        }
+        if (!focused) {
+          this.blurImeSink()
+        }
         return
       }
     }
@@ -4176,23 +4334,29 @@ export class FrontendRenderer {
       if (deltaRows !== 0) {
         scrollCharSelectRoster(this.state, deltaRows)
       }
-    } else if (this.state.stage === 'bnet_lobby' && this.state.lobbySubPanel === 'join') {
+    } else if (this.state.stage === 'bnet_lobby') {
       const deltaLines = deltaY > 0 ? 3 : deltaY < 0 ? -3 : 0
       if (deltaLines !== 0) {
         const px = x ?? this.lastMouseX
         const py = y ?? this.lastMouseY
-        if (px >= 605 && px <= 768 && py >= 191 && py <= 395) {
-          const maxDetailScroll = Math.max(0, this.getWrappedJoinGameDetailLines().length - 14)
-          this.state.joinGameDetailsScroll = Math.max(
-            0,
-            Math.min(maxDetailScroll, this.state.joinGameDetailsScroll + deltaLines),
-          )
-        } else if (px >= 425 && px < 605 && py >= 191 && py <= 395) {
-          const maxListScroll = Math.max(0, this.state.realmGames.length - 11)
-          this.state.joinGameListScroll = Math.max(
-            0,
-            Math.min(maxListScroll, this.state.joinGameListScroll + deltaLines),
-          )
+        if (px >= 24 && px <= 385 && py >= 100 && py <= 412) {
+          const maxChatScroll = Math.max(0, this.getWrappedLobbyChatLines().length - 14)
+          const cur = this.state.lobbyChatScroll ?? 0
+          this.state.lobbyChatScroll = Math.max(0, Math.min(maxChatScroll, cur - deltaLines))
+        } else if (this.state.lobbySubPanel === 'join') {
+          if (px >= 605 && px <= 768 && py >= 191 && py <= 395) {
+            const maxDetailScroll = Math.max(0, this.getWrappedJoinGameDetailLines().length - 14)
+            this.state.joinGameDetailsScroll = Math.max(
+              0,
+              Math.min(maxDetailScroll, this.state.joinGameDetailsScroll + deltaLines),
+            )
+          } else if (px >= 425 && px < 605 && py >= 191 && py <= 395) {
+            const maxListScroll = Math.max(0, this.state.realmGames.length - 11)
+            this.state.joinGameListScroll = Math.max(
+              0,
+              Math.min(maxListScroll, this.state.joinGameListScroll + deltaLines),
+            )
+          }
         }
       }
     }
@@ -4357,10 +4521,7 @@ export class FrontendRenderer {
         this.asyncHandlers?.onFrontendStageChange?.(this.state)
       } else if (this.state.stage === 'bnet_lobby') {
         this.onPlaySound?.(4)
-        this.state.stage = 'char_select'
-        this.state.stageTicks = 0
-        this.setActiveInput(null, false)
-        resetHeroAvatarAnims(this.state)
+        this.leaveLobbyToCharSelect()
       }
       return
     }
@@ -4411,7 +4572,7 @@ export class FrontendRenderer {
       } else if (this.state.stage === 'bnet_lobby') {
         if (this.state.activeInput === 'chatInput') {
           this.onPlaySound?.(4)
-          this.sendChatMessage()
+          this.sendChatMessage(true)
         } else if (this.state.lobbySubPanel === 'join') {
           this.onPlaySound?.(4)
           this.triggerJoinGame()
@@ -4433,6 +4594,18 @@ export class FrontendRenderer {
         cycleCreateAccountFocus(this.state, e.shiftKey)
         this.setActiveInput(this.state.activeInput)
       } else if (this.state.stage === 'bnet_lobby') {
+        // D2Multi.dll 0x6f9db8ab: Tab in the lobby chat editbox cycles the 10-entry slash-command history.
+        if (
+          this.state.activeInput === 'chatInput' &&
+          !e.shiftKey &&
+          this.lobbyCommandHistory.length > 0
+        ) {
+          this.lobbyCommandHistoryIndex =
+            (this.lobbyCommandHistoryIndex + 1) % this.lobbyCommandHistory.length
+          this.state.chatInput = this.lobbyCommandHistory[this.lobbyCommandHistoryIndex]!
+          this.setActiveInput('chatInput')
+          return
+        }
         const order: ActiveInputField[] =
           this.state.lobbySubPanel === 'join'
             ? ['gameName', 'gamePassword', 'chatInput']
@@ -4445,7 +4618,10 @@ export class FrontendRenderer {
                 'chatInput',
               ]
         const idx = order.indexOf(this.state.activeInput)
-        this.setActiveInput(order[(idx + 1) % order.length]!)
+        const nextIdx = e.shiftKey
+          ? (idx <= 0 ? order.length : idx) - 1
+          : (idx + 1) % order.length
+        this.setActiveInput(order[nextIdx]!)
       }
       return
     }
@@ -4534,7 +4710,7 @@ export class FrontendRenderer {
           this.setFieldValue(field, cur + ch)
         }
       } else if (field === 'chatInput') {
-        if (isPrintableChar113c(ch) && cur.length < 38) {
+        if (isPrintableChar113c(ch) && cur.length < LOBBY_CHAT_INPUT_MAX_CHARS) {
           this.setFieldValue(field, cur + ch)
         }
       }

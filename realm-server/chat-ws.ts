@@ -49,6 +49,11 @@ const DEFAULT_SOCIAL_RATE_LIMIT: RealmRateBucketConfig = {
   windowMs: 10_000,
   burst: 10,
 }
+const DEFAULT_WHISPER_RATE_LIMIT: RealmRateBucketConfig = {
+  maxRequests: 20,
+  windowMs: 10_000,
+  burst: 10,
+}
 
 export interface ChatWsServerOptions {
   readonly chat: ChatChannelService
@@ -61,6 +66,7 @@ export interface ChatWsServerOptions {
   readonly maxOutboundBufferBytes: number
   readonly statsRateLimit?: RealmRateBucketConfig | undefined
   readonly socialRateLimit?: RealmRateBucketConfig | undefined
+  readonly whisperRateLimit?: RealmRateBucketConfig | undefined
   readonly social?: SocialService | undefined
   readonly motd?: MotdService | undefined
   readonly isAccountInGame?: ((accountName: string) => boolean) | undefined
@@ -153,6 +159,7 @@ export class ChatWsServer {
   private readonly maxOutboundBufferBytes: number
   private readonly statsRateLimit: RealmRateBucketConfig
   private readonly socialRateLimit: RealmRateBucketConfig
+  private readonly whisperRateLimit: RealmRateBucketConfig
   private readonly social?: SocialService | undefined
   private readonly motd?: MotdService | undefined
   private readonly isAccountInGame?: ((accountName: string) => boolean) | undefined
@@ -167,6 +174,8 @@ export class ChatWsServer {
   private readonly statsIpBuckets = new Map<string, ChatRateBucketState>()
   private readonly socialAccountBuckets = new Map<string, ChatRateBucketState>()
   private readonly socialIpBuckets = new Map<string, ChatRateBucketState>()
+  private readonly whisperAccountBuckets = new Map<string, ChatRateBucketState>()
+  private readonly whisperIpBuckets = new Map<string, ChatRateBucketState>()
   private readonly presenceQueueByActor = new Map<string, Promise<void>>()
   private readonly activeGamesByActor = new Map<string, Set<number>>()
   private readonly emittedEnteredGameByActor = new Map<string, Set<number>>()
@@ -185,6 +194,10 @@ export class ChatWsServer {
     this.socialRateLimit = normalizeRateLimitConfig(
       options.socialRateLimit,
       DEFAULT_SOCIAL_RATE_LIMIT,
+    )
+    this.whisperRateLimit = normalizeRateLimitConfig(
+      options.whisperRateLimit,
+      DEFAULT_WHISPER_RATE_LIMIT,
     )
     this.social = options.social
     this.motd = options.motd
@@ -751,6 +764,20 @@ export class ChatWsServer {
     )
   }
 
+  /**
+   * Consumes one token from the unified per-account + per-IP whisper rate limiter shared across
+   * both `/ws/chat` and in-game `C2S 0x15` whispers.
+   */
+  consumeWhisperRateLimit(accountName: string, rawIp: string): boolean {
+    return this.consumeRateLimit(
+      this.whisperAccountBuckets,
+      this.whisperIpBuckets,
+      this.whisperRateLimit,
+      accountName,
+      rawIp,
+    )
+  }
+
   private pruneBucketMap(
     map: Map<string, ChatRateBucketState>,
     cfg: RealmRateBucketConfig,
@@ -767,13 +794,15 @@ export class ChatWsServer {
     return removed
   }
 
-  /** Evicts stale per-account and per-IP `/stats` and social rate-limit buckets; returns total entries removed. */
+  /** Evicts stale per-account and per-IP `/stats`, social, and whisper rate-limit buckets; returns total entries removed. */
   pruneRateBuckets(nowMs = this.clock.nowMs()): number {
     return (
       this.pruneBucketMap(this.statsAccountBuckets, this.statsRateLimit, nowMs) +
       this.pruneBucketMap(this.statsIpBuckets, this.statsRateLimit, nowMs) +
       this.pruneBucketMap(this.socialAccountBuckets, this.socialRateLimit, nowMs) +
-      this.pruneBucketMap(this.socialIpBuckets, this.socialRateLimit, nowMs)
+      this.pruneBucketMap(this.socialIpBuckets, this.socialRateLimit, nowMs) +
+      this.pruneBucketMap(this.whisperAccountBuckets, this.whisperRateLimit, nowMs) +
+      this.pruneBucketMap(this.whisperIpBuckets, this.whisperRateLimit, nowMs)
     )
   }
 
@@ -808,17 +837,17 @@ export class ChatWsServer {
     conn.pendingCommands++
     const prev = conn.commandQueueTail
     const runTask = async (): Promise<void> => {
-      if (conn.closed) return
+      if (conn.closed || this.isNotificationSuppressed()) return
       try {
         const dispatches = await asyncFn()
-        if (conn.closed) return
+        if (this.isNotificationSuppressed()) return
         this.flushDispatches(dispatches)
       } catch (err) {
         this.logger.warn('chat-ws', 'Error executing chat command', {
           accountName: conn.accountName,
           error: err instanceof Error ? err.message : String(err),
         })
-        if (!conn.closed) {
+        if (!conn.closed && !this.isNotificationSuppressed()) {
           this.sendChatError(conn, 'Unable to process chat command.')
         }
       }
@@ -868,6 +897,13 @@ export class ChatWsServer {
         }
         const text = msg.text
         const asyncCategory = this.chat.getAsyncCommandCategory(text)
+        if (
+          (asyncCategory === 'whisper' || this.chat.isWhisperCommand(text)) &&
+          !this.consumeWhisperRateLimit(accountName, conn.ip)
+        ) {
+          this.sendChatError(conn, 'You are sending whispers too quickly; please wait.')
+          return
+        }
         if (asyncCategory === 'stats' && !this.consumeStatsRateLimit(accountName, conn.ip)) {
           this.sendChatError(conn, 'You are querying /stats too quickly; please wait.')
           return
@@ -894,13 +930,21 @@ export class ChatWsServer {
           })
           return
         }
+        if (!this.consumeWhisperRateLimit(accountName, conn.ip)) {
+          this.sendChatError(conn, 'You are sending whispers too quickly; please wait.')
+          return
+        }
         const to = msg.to
         const text = msg.text
+        const isAsync = this.chat.hasAsyncWhisperRouting
         this.dispatchChatAction(
           conn,
-          false,
+          isAsync,
           () => this.chat.whisper(accountName, to, text),
-          async () => this.chat.whisper(accountName, to, text),
+          () =>
+            isAsync
+              ? this.chat.whisperAsync(accountName, to, text)
+              : Promise.resolve(this.chat.whisper(accountName, to, text)),
         )
         break
       }
@@ -915,6 +959,13 @@ export class ChatWsServer {
         }
         const text = msg.text
         const asyncCategory = this.chat.getAsyncCommandCategory(text)
+        if (
+          (asyncCategory === 'whisper' || this.chat.isWhisperCommand(text)) &&
+          !this.consumeWhisperRateLimit(accountName, conn.ip)
+        ) {
+          this.sendChatError(conn, 'You are sending whispers too quickly; please wait.')
+          return
+        }
         if (asyncCategory === 'stats' && !this.consumeStatsRateLimit(accountName, conn.ip)) {
           this.sendChatError(conn, 'You are querying /stats too quickly; please wait.')
           return
@@ -1086,6 +1137,17 @@ export class ChatWsServer {
         return
       }
     }
+  }
+
+  /** Pushes pre-built `ChatDispatch` entries (e.g. in-game -> lobby whispers) to connected `/ws/chat` sockets. */
+  deliverDispatches(dispatches: readonly ChatDispatch[]): void {
+    this.flushDispatches(dispatches)
+  }
+
+  /** Returns `true` iff `accountName` currently holds at least one authenticated `/ws/chat` socket. */
+  hasAccount(accountName: string): boolean {
+    const set = this.connsByAccount.get(canonicalRealmKey(accountName))
+    return set !== undefined && set.size > 0
   }
 
   /** Pushes a server announcement `ChatEvent` to all connected `/ws/chat` users. Returns recipient count. */

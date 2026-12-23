@@ -22,6 +22,7 @@ import {
   type UnitType,
   type UnitTypeName,
 } from '../../netproto/index.ts'
+import { extractBncsReplyTarget113c } from '../../common/chat/chat-113c.ts'
 import { type CharsiImbueOptions } from '../../common/items/item-bridge.ts'
 import { isItemInactive113c } from '../../common/items/item-types.ts'
 import { computeSetBonusStats, resolveSetItemIdByCodeOrName } from '../ui-model/set-bonuses.ts'
@@ -500,6 +501,7 @@ export class ClientWorld {
   private readonly _activeChatStream: ChatLogEntry[] = []
   private _nextChatEntryId = 1
   private _lastWhisperTarget: string | null = null
+  private _lastOutgoingWhisperTarget: string | null = null
   /**
    * `/nopickup` flag (D2Client.dll `0x6FBCC2F0`, toggled by the chat command at `0x6fb20abc`): while set,
    * hover selection `0x6fb01e80` skips ground items (`unit type 4`, `0x6fb01ed6` / `0x6fb02011`).
@@ -4477,11 +4479,37 @@ export class ClientWorld {
   }
 
   get lastWhisperTarget(): string | null {
-    return this._lastWhisperTarget
+    return this._lastWhisperTarget ?? this._lastOutgoingWhisperTarget
   }
 
   set lastWhisperTarget(target: string | null) {
-    this._lastWhisperTarget = target && target.trim() ? target.trim() : null
+    const normalized = target ? extractBncsReplyTarget113c(target) : ''
+    this._lastWhisperTarget = normalized || null
+    if (!normalized) {
+      this._lastOutgoingWhisperTarget = null
+    }
+  }
+
+  get lastIncomingWhisperTarget(): string | null {
+    return this._lastWhisperTarget
+  }
+
+  get lastOutgoingWhisperTarget(): string | null {
+    return this._lastOutgoingWhisperTarget
+  }
+
+  recordIncomingWhisperTarget(target: string | null | undefined): void {
+    const normalized = target ? extractBncsReplyTarget113c(target) : ''
+    if (normalized) {
+      this._lastWhisperTarget = normalized
+    }
+  }
+
+  recordOutgoingWhisperTarget(target: string | null | undefined): void {
+    const normalized = target ? extractBncsReplyTarget113c(target) : ''
+    if (normalized) {
+      this._lastOutgoingWhisperTarget = normalized
+    }
   }
 
   expireChatAndOverhead(nowMs?: number): void {
@@ -5000,6 +5028,7 @@ export class ClientWorld {
     ;(this as { _lastChatNotifyFrame?: number })._lastChatNotifyFrame = -1
     this._nextChatEntryId = 1
     this._lastWhisperTarget = null
+    this._lastOutgoingWhisperTarget = null
     this._squelchedPlayerIds.clear()
     this._ignoredPlayerIds.clear()
     this._squelchedPlayerNames.clear()

@@ -200,6 +200,8 @@ export interface ChatLogEntry {
   readonly eventType?: number | undefined
   readonly subType?: number | undefined
   readonly arg?: number | undefined
+  /** Active Battle.net channel name from `SID_CHATEVENT EID_CHANNEL (0x07)`. */
+  readonly channelName?: string | undefined
   readonly createdAtMs?: number | undefined
   readonly expireAtMs?: number | undefined
   elapsedMs?: number | undefined

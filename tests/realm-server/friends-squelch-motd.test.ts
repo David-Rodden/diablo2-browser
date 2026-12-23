@@ -2019,7 +2019,7 @@ describe('Admin MOTD API (GET/PUT /admin/api/motd), Audit Log, Restart Precedenc
     expect(putBody.motd.lines).toEqual(['Banner One', 'Banner Two', 'Banner Three'])
     expect(putBody.motd.source).toBe('persisted')
     expect(typeof putBody.motd.updatedAt).toBe('number')
-    expect(putBody.motd.updatedBy).toBe('release-ops')
+    expect(putBody.motd.updatedBy).toBe('legacy-admin')
     // Unique chat recipients (NOT 3 * 2 = 6!)
     expect(putBody.broadcast.sent).toBe(true)
     expect(putBody.broadcast.chatRecipients).toBe(2)
@@ -2047,7 +2047,8 @@ describe('Admin MOTD API (GET/PUT /admin/api/motd), Audit Log, Restart Precedenc
     expect(motdAudit!.path).toBe('/admin/api/motd')
     expect(motdAudit!.ok).toBe(true)
     expect(motdAudit!.statusCode).toBe(200)
-    expect(motdAudit!.actor).toBe('release-ops')
+    expect(motdAudit!.actor).toBe('legacy-admin')
+    expect(motdAudit!.role).toBe('superadmin')
 
     // 5. Restart server with same config MOTD -> persisted admin MOTD wins!
     while (activeProbes.length > 0) {

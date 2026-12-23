@@ -307,6 +307,8 @@ export interface BnetFlowState {
   channelName: string
   chatMessages: string[]
   chatEntries: LobbyChatEntry[]
+  /** Scrollback offset in wrapped visual lines from the bottom (`0` = latest messages). */
+  lobbyChatScroll?: number | undefined
   chatInput: string
   gameName: string
   gamePassword: string
@@ -1286,6 +1288,7 @@ export function createInitialFlowState(initialRoster: RosterCharacter[] = []): B
     channelName: '',
     chatMessages: [],
     chatEntries: [],
+    lobbyChatScroll: 0,
     chatInput: '',
     gameName: '',
     gamePassword: '',
@@ -2434,10 +2437,10 @@ export function toggleChatGem(
   }
   state.chatMessages.push(text)
   state.chatEntries.push(entry)
-  if (state.chatMessages.length > 14) {
+  while (state.chatMessages.length > LOBBY_CHAT_MAX_ENTRIES) {
     state.chatMessages.shift()
   }
-  if (state.chatEntries.length > 14) {
+  while (state.chatEntries.length > LOBBY_CHAT_MAX_ENTRIES) {
     state.chatEntries.shift()
   }
   return entry
@@ -2450,7 +2453,11 @@ export interface IncomingLobbyChatEntryInput {
   readonly text: string
   readonly rawText?: string | undefined
   readonly color?: number | undefined
+  readonly channelName?: string | undefined
 }
+
+/** Max retained Battle.net lobby chat entries (matches in-game `MESSAGE_LOG_MAX_ENTRIES = 128`). */
+export const LOBBY_CHAT_MAX_ENTRIES = 128
 
 /**
  * Append a Battle.net channel message (`SID_CHATEVENT 0x0F`, `D2Multi.dll` `0x6f9ea120`) into the
@@ -2480,12 +2487,17 @@ export function appendIncomingLobbyChatMessage(
   }
   if (state.stage === 'in_game') return false
 
+  if (entry.channelName && entry.channelName.trim()) {
+    state.channelName = entry.channelName.trim()
+  }
+
   const lobbyText =
     entry.kind === 'say' && entry.from && !entry.text.startsWith('<')
       ? `<${entry.from}> ${entry.rawText ?? entry.text}`
       : entry.text
   if (!lobbyText) return false
-  if (state.chatMessages[state.chatMessages.length - 1] === lobbyText) {
+  // Only dedup consecutive identical local `say` echoes; never drop repeated BNCS `/f l` / `/help` system lines.
+  if (entry.kind === 'say' && state.chatMessages[state.chatMessages.length - 1] === lobbyText) {
     return false
   }
   const normalizedColor =
@@ -2507,12 +2519,13 @@ export function appendIncomingLobbyChatMessage(
           ? 'system'
           : 'chat',
   })
-  if (state.chatMessages.length > 14) {
+  while (state.chatMessages.length > LOBBY_CHAT_MAX_ENTRIES) {
     state.chatMessages.shift()
   }
-  if (state.chatEntries.length > 14) {
+  while (state.chatEntries.length > LOBBY_CHAT_MAX_ENTRIES) {
     state.chatEntries.shift()
   }
+  state.lobbyChatScroll = 0
   return true
 }
 

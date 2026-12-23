@@ -563,6 +563,8 @@ export async function startRealmServer(
 
   let chatRef: ChatChannelService | null = null
   let chatWsRef: ChatWsServer | null = null
+  let gameManagerRef: GameManager | null = null
+  let shuttingDown = false
 
   // Hydrate persisted MOTD BEFORE spawning worker threads so corrupt/symlinked meta/motd.json fails fast.
   const motd = new MotdService({
@@ -666,6 +668,16 @@ export async function startRealmServer(
     statsLookupAsync,
     social,
     maxSquelched: config.maxSquelched,
+    inGameWhisperDeliver: async (req) => {
+      if (gameManagerRef === null || shuttingDown) return false
+      return await gameManagerRef.sendWhisperToAccount(
+        req.recipientAccount,
+        req.recipientCharName,
+        req.senderDisplayName,
+        req.message,
+        req.strictAccount,
+      )
+    },
   })
   chatRef = chat
 
@@ -697,8 +709,41 @@ export async function startRealmServer(
     },
     onPlayerLeftGame: (ev) => {
       chatWsRef?.notifyFriendsLeftGame(ev)
+      if (
+        !gameManager.isAccountInGame(ev.accountName) &&
+        !(chatWsRef?.hasAccount(ev.accountName) ?? false)
+      ) {
+        chat.clearOfflineEphemeralState(ev.accountName)
+      }
+    },
+    consumeInGameWhisperRateLimit: (accountName, ip) =>
+      chatWsRef?.consumeWhisperRateLimit(accountName, ip) ?? true,
+    onInGameWhisper: async (ev) => {
+      if (shuttingDown) return
+      const result = await chat.routeInGameWhisperAsync({
+        senderAccount: ev.accountName,
+        senderCharName: ev.charName,
+        isReply: ev.isReply,
+        ...(ev.target !== undefined ? { target: ev.target } : {}),
+        ...(ev.targetTooLong === true ? { targetTooLong: true } : {}),
+        rawText: ev.text,
+      })
+      if (shuttingDown) return
+      if (result.lobbyDispatches.length > 0) {
+        chatWsRef?.deliverDispatches(result.lobbyDispatches)
+      }
+      for (const fb of result.senderFeedback) {
+        if (shuttingDown) break
+        const ok = await gameManager.sendChatToClient(ev.gameId, ev.clientId, fb.message, {
+          chatType: fb.chatType,
+          color: fb.color,
+          senderName: fb.senderName,
+        })
+        if (!ok) break
+      }
     },
   })
+  gameManagerRef = gameManager
 
   const worldEvents = new WorldEventManager({
     enabled: config.enableBattleNetEvents,
@@ -760,6 +805,9 @@ export async function startRealmServer(
       onWorldEventSojSold: (event) => {
         gameManager.handleWorkerWorldEventSojSold(event)
       },
+      onInGameWhisper: (event) => {
+        gameManager.handleWorkerInGameWhisper(event)
+      },
       onGameClosed: (workerId, gameId, info) => {
         gameManager.handleWorkerGameClosed(workerId, gameId, info)
       },
@@ -772,7 +820,6 @@ export async function startRealmServer(
 
   // 5. Wire single-port HTTP router + `/ws/chat` + `/ws/game` upgrade dispatcher BEFORE spawning
   //    workers so invalid/missing TLS certificate files fail fast without leaking worker threads (I7).
-  let shuttingDown = false
   let closePromise: Promise<void> | null = null
   let adminHandle: AdminServerHandle | null = null
   let drainEnabled = false
@@ -822,6 +869,7 @@ export async function startRealmServer(
     maxOutboundBufferBytes: config.limits.maxWsOutboundBufferBytes,
     statsRateLimit: config.limits.rateLimit.chatStats,
     socialRateLimit: config.limits.rateLimit.chatSocial,
+    whisperRateLimit: config.limits.rateLimit.chatWhisper,
     social,
     motd,
     isAccountInGame: (accountName) => gameManager.isAccountInGame(accountName),

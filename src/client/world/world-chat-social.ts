@@ -5,6 +5,8 @@
 import {
   CHAT_LINE_TTL_MS,
   MESSAGE_LOG_MAX_ENTRIES,
+  bncsUserCharacterName113c,
+  extractBncsReplyTarget113c,
 } from '../../common/chat/chat-113c.ts'
 import type { ChatLogEntry, ClientWorldInternal } from './world-skill-state-tables.ts'
 
@@ -131,6 +133,30 @@ export function setPlayerIgnoredImpl(this: ClientWorldInternal, unitId: number, 
   }
 }
 
+function matchesNamedSocialSet(
+  nameArg: string,
+  names: ReadonlySet<string>,
+  party: ClientWorldInternal['_party'],
+  flag: 'squelched' | 'ignored',
+): boolean {
+  const trimmed = nameArg.trim()
+  if (!trimmed) return false
+  const candidates = new Set<string>([trimmed.toLowerCase()])
+  const charPart = bncsUserCharacterName113c(trimmed)
+  if (charPart) candidates.add(charPart.toLowerCase())
+  const replyPart = extractBncsReplyTarget113c(trimmed)
+  if (replyPart) candidates.add(replyPart.toLowerCase())
+  for (const candidate of candidates) {
+    if (names.has(candidate)) return true
+  }
+  for (const m of party.values()) {
+    if (m[flag] && m.charName && candidates.has(m.charName.toLowerCase())) {
+      return true
+    }
+  }
+  return false
+}
+
 export function isPlayerSquelchedImpl(this: ClientWorldInternal, unitIdOrName?: number | string, charName?: string): boolean {
   const unitId = typeof unitIdOrName === 'number' ? unitIdOrName : undefined
   const nameArg = typeof unitIdOrName === 'string' ? unitIdOrName : charName
@@ -139,13 +165,7 @@ export function isPlayerSquelchedImpl(this: ClientWorldInternal, unitIdOrName?: 
     if (this._party.get(unitId)?.squelched === true) return true
   }
   if (nameArg) {
-    const lower = nameArg.toLowerCase()
-    if (this._squelchedPlayerNames.has(lower)) return true
-    for (const m of this._party.values()) {
-      if (m.squelched && m.charName && m.charName.toLowerCase() === lower) {
-        return true
-      }
-    }
+    return matchesNamedSocialSet(nameArg, this._squelchedPlayerNames, this._party, 'squelched')
   }
   return false
 }
@@ -158,13 +178,7 @@ export function isPlayerIgnoredImpl(this: ClientWorldInternal, unitIdOrName?: nu
     if (this._party.get(unitId)?.ignored === true) return true
   }
   if (nameArg) {
-    const lower = nameArg.toLowerCase()
-    if (this._ignoredPlayerNames.has(lower)) return true
-    for (const m of this._party.values()) {
-      if (m.ignored && m.charName && m.charName.toLowerCase() === lower) {
-        return true
-      }
-    }
+    return matchesNamedSocialSet(nameArg, this._ignoredPlayerNames, this._party, 'ignored')
   }
   return false
 }

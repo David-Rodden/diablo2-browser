@@ -837,10 +837,12 @@ describe('Phase 6: Admin Management System v1', () => {
     })
 
     // Audit entry MUST already be flushed on disk BEFORE the HTTP response resolved!
+    // Unforgeable actor is bound strictly to authenticated principal ('legacy-admin'), ignoring spoofed X-Admin-Actor.
     const diskEntries = readDiskAuditEntries(admin.auditLog.filePath)
     const last = diskEntries[diskEntries.length - 1]!
     expect(last).toMatchObject({
-      actor: 'op-lead@realm',
+      actor: 'legacy-admin',
+      role: 'superadmin',
       method: 'POST',
       path: '/admin/api/players/KickSorc/kick',
       ok: true,

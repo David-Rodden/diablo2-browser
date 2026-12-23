@@ -143,6 +143,32 @@ export const GLOBAL_LEVEL_COUNT_113C = 136
 /** Total Normal-playable levels in 1.13c (`L1..L132`, excluding Hell-only `L133..L136`). */
 export const GLOBAL_NORMAL_PLAYABLE_LEVEL_COUNT_113C = 132
 
+/** Valid 1.13c LoD player character class IDs (`0` Ama .. `6` Ass). */
+export type PlayerCharClassId113c = 0 | 1 | 2 | 3 | 4 | 5 | 6
+
+/** Canonical ordered list of all 7 LoD player character class IDs (`0..6`). */
+export const ALL_PLAYER_CHAR_CLASS_IDS_113C: readonly PlayerCharClassId113c[] = [
+  0, 1, 2, 3, 4, 5, 6,
+]
+
+/** Short display labels for each LoD player character class ID (`0..6`). */
+export const PLAYER_CHAR_CLASS_LABELS_113C: Readonly<Record<PlayerCharClassId113c, string>> = {
+  0: 'Ama',
+  1: 'Sor',
+  2: 'Nec',
+  3: 'Pal',
+  4: 'Bar',
+  5: 'Dru',
+  6: 'Ass',
+}
+
+/**
+ * Minimum verified F3+ lockstep frames (`framesScanned`) required for a recording to qualify as a
+ * 30-minute long run (`25 fps * 1800 s = 45,000` frames, crossing 5 native 8,192-frame periodic
+ * save ticks).
+ */
+export const LONG_RECORDING_MIN_FRAMES_113C = 45_000
+
 /** Total quests across Acts 1..5 in 1.13c (`6 + 6 + 6 + 3 + 6`). */
 export const GLOBAL_QUEST_COUNT_113C = 27
 
@@ -676,6 +702,11 @@ export interface TraceInitialState {
   readonly difficulty?: 0 | 1 | 2
   /** Recording scenario `/players 1..8` setting (`default 1`). */
   readonly playersX?: number
+  /**
+   * Client count declared by `.d2play.json` `scenario.clients.length` (or `1` when a bundle is
+   * loaded without `scenario.clients`). Left `undefined` when no bundle is loaded.
+   */
+  readonly scenarioClientCount?: number
 }
 
 export interface TraceQuestEvidence {
@@ -762,6 +793,30 @@ export interface TraceRecordingEvidence {
   readonly difficulty: 0 | 1 | 2
   /** Scenario `/players 1..8` count (`1..8`). */
   readonly playersX: number
+  /**
+   * Sorted distinct player `classId`s (`0..6`: Ama/Sor/Nec/Pal/Bar/Dru/Ass) observed in F3+
+   * real-DLL `t0[1]` rows. Strictly from real-DLL F3+ trace frames (never spoofed from filenames).
+   */
+  readonly observedPlayerClassIds: readonly number[]
+  /**
+   * Primary player `classId` (`0..6`) observed in F3+ real-DLL `t0` row with `uid === 1`
+   * (or the first observed F3+ `t0[1]` row if `uid === 1` is absent; `null` on empty traces).
+   * Distinguishes active primary/SP class ownership from idle MP bystander clients.
+   */
+  readonly primaryPlayerClassId: PlayerCharClassId113c | null
+  /**
+   * True iff this trace is authoritatively multi-client: real-DLL trace header `clients >= 2`
+   * (`d2oracle.c:2103`) AND/OR `>= 2` distinct client keys observed in F3+ `s2cPreByClient` /
+   * `s2cByClient` / `s2cPostByClient`, cross-checked against `scenario.clients.length >= 2` when
+   * a bundle is loaded. Never derived from distinct `t0[0]` unit IDs (which false-positive on SP
+   * death corpses).
+   */
+  readonly isMultiClientTrace: boolean
+  /**
+   * Authoritative observed client count (`0` on empty trace, `1` on single-client traces including
+   * SP corpse recordings, `>= 2` on verified multi-client traces).
+   */
+  readonly observedClientCount: number
   readonly levelIds: readonly number[]
   readonly rawMonsterClassIds: readonly number[]
   readonly selectedSkillIds: readonly number[]
@@ -1077,6 +1132,11 @@ export function extractTraceEvidence(
   initial?: TraceInitialState,
 ): TraceRecordingEvidence {
   const levelSet = new Set<number>()
+  const playerClassIdSet = new Set<number>()
+  let primaryPlayerClassId: PlayerCharClassId113c | null = null
+  let firstObservedPlayerClassId: PlayerCharClassId113c | null = null
+  const s2cClientIdSet = new Set<number>()
+  let headerClientCount = 0
   const monsterSet = new Set<number>()
   const selectedSkillSet = new Set<number>()
   const castSkillSet = new Set<number>()
@@ -1141,6 +1201,7 @@ export function extractTraceEvidence(
     if (line.length === 0) continue
     const row = JSON.parse(line) as {
       readonly schema?: unknown
+      readonly clients?: unknown
       readonly frame?: unknown
       readonly t0?: unknown
       readonly t1?: unknown
@@ -1152,17 +1213,43 @@ export function extractTraceEvidence(
       readonly s2cByClient?: unknown
       readonly s2cPostByClient?: unknown
     }
-    if (row.schema !== undefined) continue
+    if (row.schema !== undefined) {
+      if (
+        typeof row.clients === 'number' &&
+        Number.isInteger(row.clients) &&
+        row.clients >= 1
+      ) {
+        headerClientCount = Math.max(headerClientCount, row.clients)
+      }
+      continue
+    }
     if (typeof row.frame !== 'number' || !Number.isInteger(row.frame)) continue
     const frame = row.frame
     if (frame < PARITY_METRICS_FIRST_FRAME) continue
 
     framesScanned += 1
 
-    // 1. Levels from player rows (`t0[7]`)
+    // 1. Player class IDs (`t0[1]`) and levels (`t0[7]`) from F3+ player rows
     if (Array.isArray(row.t0)) {
       for (const playerRow of row.t0) {
-        if (!Array.isArray(playerRow) || playerRow.length <= 7) continue
+        if (!Array.isArray(playerRow) || playerRow.length <= 1) continue
+        const playerClassId = playerRow[1]
+        if (
+          typeof playerClassId === 'number' &&
+          Number.isInteger(playerClassId) &&
+          playerClassId >= 0 &&
+          playerClassId <= 6
+        ) {
+          playerClassIdSet.add(playerClassId)
+          const cls = playerClassId as PlayerCharClassId113c
+          if (firstObservedPlayerClassId === null) {
+            firstObservedPlayerClassId = cls
+          }
+          if (primaryPlayerClassId === null && playerRow[0] === 1) {
+            primaryPlayerClassId = cls
+          }
+        }
+        if (playerRow.length <= 7) continue
         const areaId = playerRow[7]
         if (typeof areaId === 'number' && Number.isInteger(areaId) && areaId >= 1) {
           levelSet.add(areaId)
@@ -1189,6 +1276,20 @@ export function extractTraceEvidence(
           } else if (areaId === ACT5_TOWN_LEVEL_ID && sawAct4LevelBeforeAct5) {
             act5ArrivalTransition = true
             if (firstAct5ArrivalFrame === null) firstAct5ArrivalFrame = frame
+          }
+        }
+      }
+    }
+
+    // 1b. Authoritative per-client S2C map keys (`s2cPreByClient` / `s2cByClient` / `s2cPostByClient`)
+    //     for F3+ multi-client detection without `t0[0]` corpse false positives.
+    for (const byClient of [row.s2cPreByClient, row.s2cByClient, row.s2cPostByClient]) {
+      if (typeof byClient === 'object' && byClient !== null && !Array.isArray(byClient)) {
+        for (const [k, arr] of Object.entries(byClient as Record<string, unknown>)) {
+          if (!Array.isArray(arr)) continue
+          const cid = Number.parseInt(k, 10)
+          if (Number.isInteger(cid) && cid >= 1 && String(cid) === k) {
+            s2cClientIdSet.add(cid)
           }
         }
       }
@@ -1468,11 +1569,27 @@ export function extractTraceEvidence(
       ? rawPlayersX
       : 1
 
+  const rawTraceClientCount = Math.max(headerClientCount, s2cClientIdSet.size)
+  const traceHasMultiClientEvidence =
+    framesScanned > 0 && (headerClientCount >= 2 || s2cClientIdSet.size >= 2)
+  const bundleAllowsMultiClient =
+    initial?.scenarioClientCount === undefined || initial.scenarioClientCount >= 2
+  const isMultiClientTrace = traceHasMultiClientEvidence && bundleAllowsMultiClient
+  const observedClientCount = isMultiClientTrace
+    ? rawTraceClientCount
+    : framesScanned > 0
+      ? 1
+      : 0
+
   return {
     recordingName,
     framesScanned,
     difficulty,
     playersX,
+    observedPlayerClassIds: sortNumsAsc(playerClassIdSet),
+    primaryPlayerClassId: primaryPlayerClassId ?? firstObservedPlayerClassId,
+    isMultiClientTrace,
+    observedClientCount,
     levelIds: sortNumsAsc(levelSet),
     rawMonsterClassIds: sortNumsAsc(monsterSet),
     selectedSkillIds: sortNumsAsc(selectedSkillSet),
@@ -1533,7 +1650,11 @@ export function loadInitialStateFromBundle(dir: string, name: string): TraceInit
   }
   const parsed = JSON.parse(readFileSync(bundlePath, 'utf8')) as {
     readonly d2sBase64?: unknown
-    readonly scenario?: { readonly difficulty?: unknown; readonly playersX?: unknown }
+    readonly scenario?: {
+      readonly difficulty?: unknown
+      readonly playersX?: unknown
+      readonly clients?: unknown
+    }
   }
   if (typeof parsed.d2sBase64 !== 'string' || parsed.d2sBase64.length === 0) {
     throw new Error(`Recording bundle ${bundlePath} is missing d2sBase64`)
@@ -1549,6 +1670,10 @@ export function loadInitialStateFromBundle(dir: string, name: string): TraceInit
     rawPlayersX >= 1 &&
     rawPlayersX <= 8
       ? rawPlayersX
+      : 1
+  const scenarioClientCount =
+    Array.isArray(parsed.scenario?.clients) && parsed.scenario.clients.length >= 1
+      ? parsed.scenario.clients.length
       : 1
   const questWords = Array.from(save.quests[diff]!)
   const activeWep = save.activeWeapon === 1 ? 1 : 0
@@ -1566,6 +1691,7 @@ export function loadInitialStateFromBundle(dir: string, name: string): TraceInit
     initialRightSkill: Number.isInteger(initialRightSkill) ? initialRightSkill : null,
     difficulty: diff,
     playersX,
+    scenarioClientCount,
   }
 }
 
@@ -3778,6 +3904,26 @@ export interface DifficultyCoverageRow {
   readonly observedNonNpcMonsterIds: readonly number[]
   readonly observedNonNpcMonsterCount: number
   readonly exercisedPlayersX: readonly number[]
+  /** Sorted subset of `observedLevelIds` in `1..132` (excluding Hell-only Ubers `133..136`). */
+  readonly observedNormalPlayableLevelIds: readonly number[]
+  /** Count of observed Normal-playable levels (`L1..L132`, out of `132`). */
+  readonly observedNormalPlayableLevelCount: number
+  /** Sorted Normal-playable level IDs (`1..132`) missing in this difficulty. */
+  readonly missingNormalPlayableLevelIds: readonly number[]
+  /** Verified zero-divergence recording count observing each player `classId` (`0..6`) in F3+ `t0[1]`. */
+  readonly charClassRecordingCounts: Readonly<Record<PlayerCharClassId113c, number>>
+  /** Number of player character classes (`0..6`) with `>= 2` verified recordings in this difficulty. */
+  readonly charClassesWithMin2Count: number
+  /** Verified zero-divergence recording count where each `classId` (`0..6`) is the primary client (`t0[uid=1]`). */
+  readonly primaryCharClassRecordingCounts: Readonly<Record<PlayerCharClassId113c, number>>
+  /** Number of player character classes (`0..6`) with `>= 2` primary-client verified recordings in this difficulty. */
+  readonly primaryCharClassesWithMin2Count: number
+  /** Maximum `framesScanned` (F3+) observed in a single verified recording for this difficulty. */
+  readonly maxRecordingFramesScanned: number
+  /** Count of verified recordings with `framesScanned >= LONG_RECORDING_MIN_FRAMES_113C` (`45,000`). */
+  readonly longRecordingCount: number
+  /** Count of verified recordings where authoritative `isMultiClientTrace === true`. */
+  readonly multiClientRecordingCount: number
 }
 
 export interface DifficultyPlayersCoverageMetrics {
@@ -4969,6 +5115,17 @@ export function computeDifficultyPlayersCoverage(
     levelSet: new Set<number>(),
     monsterSet: new Set<number>(),
     playersSet: new Set<number>(),
+    charClassCounts: { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 } as Record<
+      PlayerCharClassId113c,
+      number
+    >,
+    primaryCharClassCounts: { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 } as Record<
+      PlayerCharClassId113c,
+      number
+    >,
+    maxRecordingFramesScanned: 0,
+    longRecordingCount: 0,
+    multiClientRecordingCount: 0,
   }))
   const allPlayersSet = new Set<number>()
   const recordingsByPlayersX: Record<number, number> = {}
@@ -4980,6 +5137,24 @@ export function computeDifficultyPlayersCoverage(
     const bucket = buckets[diff]!
     bucket.recordingCount += 1
     bucket.framesScanned += t.framesScanned
+    if (t.framesScanned > bucket.maxRecordingFramesScanned) {
+      bucket.maxRecordingFramesScanned = t.framesScanned
+    }
+    if (t.framesScanned >= LONG_RECORDING_MIN_FRAMES_113C) {
+      bucket.longRecordingCount += 1
+    }
+    if (t.isMultiClientTrace) {
+      bucket.multiClientRecordingCount += 1
+    }
+    const seenClassesInRec = new Set<number>(t.observedPlayerClassIds)
+    for (const cls of ALL_PLAYER_CHAR_CLASS_IDS_113C) {
+      if (seenClassesInRec.has(cls)) {
+        bucket.charClassCounts[cls] += 1
+      }
+    }
+    if (t.primaryPlayerClassId !== null) {
+      bucket.primaryCharClassCounts[t.primaryPlayerClassId] += 1
+    }
     bucket.playersSet.add(px)
     allPlayersSet.add(px)
     recordingsByPlayersX[px] = (recordingsByPlayersX[px] ?? 0) + 1
@@ -4999,6 +5174,40 @@ export function computeDifficultyPlayersCoverage(
 
   const rows = buckets.map((b): DifficultyCoverageRow => {
     const observedLevelIds = sortNumsAsc(b.levelSet)
+    const observedNormalPlayableLevelIds = observedLevelIds.filter(
+      (lvl) => lvl >= 1 && lvl <= GLOBAL_NORMAL_PLAYABLE_LEVEL_COUNT_113C,
+    )
+    const normalPlayableSet = new Set<number>(observedNormalPlayableLevelIds)
+    const missingNormalPlayableLevelIds: number[] = []
+    for (let lvl = 1; lvl <= GLOBAL_NORMAL_PLAYABLE_LEVEL_COUNT_113C; lvl++) {
+      if (!normalPlayableSet.has(lvl)) missingNormalPlayableLevelIds.push(lvl)
+    }
+    const charClassRecordingCounts: Readonly<Record<PlayerCharClassId113c, number>> = {
+      0: b.charClassCounts[0],
+      1: b.charClassCounts[1],
+      2: b.charClassCounts[2],
+      3: b.charClassCounts[3],
+      4: b.charClassCounts[4],
+      5: b.charClassCounts[5],
+      6: b.charClassCounts[6],
+    }
+    let charClassesWithMin2Count = 0
+    for (const cls of ALL_PLAYER_CHAR_CLASS_IDS_113C) {
+      if (charClassRecordingCounts[cls] >= 2) charClassesWithMin2Count += 1
+    }
+    const primaryCharClassRecordingCounts: Readonly<Record<PlayerCharClassId113c, number>> = {
+      0: b.primaryCharClassCounts[0],
+      1: b.primaryCharClassCounts[1],
+      2: b.primaryCharClassCounts[2],
+      3: b.primaryCharClassCounts[3],
+      4: b.primaryCharClassCounts[4],
+      5: b.primaryCharClassCounts[5],
+      6: b.primaryCharClassCounts[6],
+    }
+    let primaryCharClassesWithMin2Count = 0
+    for (const cls of ALL_PLAYER_CHAR_CLASS_IDS_113C) {
+      if (primaryCharClassRecordingCounts[cls] >= 2) primaryCharClassesWithMin2Count += 1
+    }
     const observedNonNpcMonsterIds = sortNumsAsc(b.monsterSet)
     const exercisedPlayersX = sortNumsAsc(b.playersSet)
     return {
@@ -5011,6 +5220,16 @@ export function computeDifficultyPlayersCoverage(
       observedNonNpcMonsterIds,
       observedNonNpcMonsterCount: observedNonNpcMonsterIds.length,
       exercisedPlayersX,
+      observedNormalPlayableLevelIds,
+      observedNormalPlayableLevelCount: observedNormalPlayableLevelIds.length,
+      missingNormalPlayableLevelIds,
+      charClassRecordingCounts,
+      charClassesWithMin2Count,
+      primaryCharClassRecordingCounts,
+      primaryCharClassesWithMin2Count,
+      maxRecordingFramesScanned: b.maxRecordingFramesScanned,
+      longRecordingCount: b.longRecordingCount,
+      multiClientRecordingCount: b.multiClientRecordingCount,
     }
   }) as [DifficultyCoverageRow, DifficultyCoverageRow, DifficultyCoverageRow]
 
@@ -5561,6 +5780,13 @@ export function formatParityMetricsConsole(report: ParityMetricsReport): string 
   lines.push(
     `  Diff & /players (F3+ verified)   : ${dpSummary} | all playersX=[${dp.exercisedPlayersX.join(',')}]`,
   )
+  const dpDepthSummary = dp.byDifficulty
+    .map(
+      (r) =>
+        `${r.label}: L1..132=${String(r.observedNormalPlayableLevelCount)}/${String(GLOBAL_NORMAL_PLAYABLE_LEVEL_COUNT_113C)} cls>=2=${String(r.charClassesWithMin2Count)}/7 mp=${String(r.multiClientRecordingCount)} maxF=${fmtInt(r.maxRecordingFramesScanned)} long=${String(r.longRecordingCount)}`,
+    )
+    .join(' | ')
+  lines.push(`  Diff Depth (L132/cls/mp/45kf)    : ${dpDepthSummary}`)
   if (tier2.divergedSupplemental.divergedRecordingCount > 0) {
     lines.push(
       `  Diverged (supplemental, NOT verified): ${String(tier2.divergedSupplemental.divergedRecordingCount)} recordings, ${String(tier2.divergedSupplemental.act1LevelIdsObserved.length)} Act 1 levels, ${String(tier2.divergedSupplemental.act1HostileMonsterIdsObserved.length)} Act 1 hostile monsters`,
@@ -5589,7 +5815,10 @@ export function formatParityMetricsConsole(report: ParityMetricsReport): string 
  */
 export function renderCoverageMarkdownSection(
   report: ParityMetricsReport,
-  options?: { readonly scenarioUnreachedPath?: string },
+  options?: {
+    readonly scenarioUnreachedPath?: string
+    readonly deferredFloors?: readonly DifficultyDepthDeferredFloor[]
+  },
 ): string {
   const { tier1, tier2, tier3 } = report
   const m = tier2.manual
@@ -5789,6 +6018,45 @@ export function renderCoverageMarkdownSection(
   lines.push(
     `| **合计（跨难度）** | **${fmtInt(c.verifiedRecordingCount)}** | **${fmtInt(c.difficultyPlayers.byDifficulty.reduce((s, r) => s + r.framesScanned, 0))}** | **${fmtInt(c.levels.globalCoveredCount)}** | **${fmtInt(c.monsters.globalEnabledNonNpcCoveredCount)}** | ${allPxCell} |`,
   )
+  lines.push('')
+  lines.push('#### 按难度深度覆盖审计（关卡 / 职业 / 多人 / 长局，Manual ∪ Bot，零分歧 F3+）')
+  lines.push('')
+  lines.push(
+    '| 难度 | 普通可玩关卡（`L1..L132`） | 职业录制数（`Ama/Sor/Nec/Pal/Bar/Dru/Ass`，F3+ `t0[1]`） | `>= 2` 职业数 | 多人录制数（权威 Trace） | 单局最大 F3+ 帧数 | 长局录制数（`>= 45,000f`） |',
+  )
+  lines.push('|---|---:|---|---:|---:|---:|---:|')
+  for (const row of c.difficultyPlayers.byDifficulty) {
+    const normalPct = roundPct(
+      row.observedNormalPlayableLevelCount,
+      GLOBAL_NORMAL_PLAYABLE_LEVEL_COUNT_113C,
+    )
+    const clsCell = `\`${ALL_PLAYER_CHAR_CLASS_IDS_113C.map((cls) => String(row.charClassRecordingCounts[cls])).join(' / ')}\``
+    lines.push(
+      `| ${row.label} | ${fmtRatio(row.observedNormalPlayableLevelCount, GLOBAL_NORMAL_PLAYABLE_LEVEL_COUNT_113C, normalPct)} | ${clsCell} | ${String(row.charClassesWithMin2Count)} / 7 | ${fmtInt(row.multiClientRecordingCount)} | ${fmtInt(row.maxRecordingFramesScanned)} | ${fmtInt(row.longRecordingCount)} |`,
+    )
+  }
+  const primaryClsSummary = c.difficultyPlayers.byDifficulty
+    .map(
+      (row) =>
+        `${row.label} \`${ALL_PLAYER_CHAR_CLASS_IDS_113C.map((cls) => String(row.primaryCharClassRecordingCounts[cls])).join(' / ')}\` (${String(row.primaryCharClassesWithMin2Count)}/7)`,
+    )
+    .join('、')
+  lines.push('')
+  lines.push(
+    `- **主客户端职业录制数（\`Ama/Sor/Nec/Pal/Bar/Dru/Ass\`，F3+ \`t0[uid=1]\`）**：${primaryClsSummary}。`,
+  )
+  const deferredFloors = options?.deferredFloors ?? DIFFICULTY_DEPTH_DEFERRED_FLOORS_113C
+  if (deferredFloors.length > 0) {
+    lines.push('')
+    lines.push(
+      `> **按难度门禁延后项（受未修复 \`src/server/\` 分歧阻塞，共 ${fmtInt(deferredFloors.length)} 项）**：`,
+    )
+    for (const df of deferredFloors) {
+      lines.push(
+        `> - **${DIFFICULTY_LABELS_113C[df.difficulty]} / \`${df.dimension}\`**：目标 ${df.target}，当前零分歧基线 ${df.achievedBaseline}（阻塞追踪 #${String(df.issue)} — ${df.reason}）`,
+      )
+    }
+  }
   lines.push('')
   lines.push(
     `- **已验证关卡 ID（第一幕普通）**：${c.levels.act1NormalCoveredIds.length > 0 ? c.levels.act1NormalCoveredIds.map((id) => `L${String(id)}`).join(', ') : '无'}（尚缺 ${String(c.levels.act1NormalMissingIds.length)} 关）。`,
@@ -6298,7 +6566,7 @@ export const REQUIRED_MULTIPLAYER_GOLDEN_RECORDING_NAMES_113C: readonly string[]
   'mp-3p-aura-warcry-merc-summon',
   'mp-4p-scaling-loot-contention',
   'mp-8p-full-room-lifecycle',
-  // MP-WORLD (7)
+  // MP-WORLD (11: 7 base + 4 high-difficulty NM/Hell)
   'mp-2p-act1-boss-cain-andariel',
   'mp-2p-act2-radament-staff-duriel',
   'mp-2p-act3-council-mephisto',
@@ -6306,6 +6574,10 @@ export const REQUIRED_MULTIPLAYER_GOLDEN_RECORDING_NAMES_113C: readonly string[]
   'mp-2p-act5-shenk-ancients-baal',
   'mp-3p-hell-combat-immune-xp',
   'mp-2p-cross-act-tp-wp-restrictions',
+  'mp-2p-nm-act-boss-run',
+  'mp-2p-hell-act-boss-run',
+  'mp-4p-hell-scaling-loot',
+  'mp-8p-hell-full-room',
 ]
 
 export interface MultiplayerGoldenGateInput {
@@ -6328,8 +6600,8 @@ export interface MultiplayerGoldenGateResult {
  * - Requires combined effective F3+ S2C coverage = `118 / 118 (100.00%)` with all 8 MP-only
  *   opcodes (explicitly including `0x10` `PlayerMoveToTarget` and `0x5C` `PlayerLeaveGame`)
  *   live-covered in verified zero-divergence F3+ real-DLL traces.
- * - Requires all 19 canonical multi-client golden recordings (`4 K9-MP + 1 K9-LONG HC + 7 MP-CORE + 7 MP-WORLD`)
- *   to be present and zero-divergence, spanning `{2, 3, 4, 8}` clients, `{Normal (0), Hell (2)}`
+ * - Requires all 23 canonical multi-client golden recordings (`4 K9-MP + 1 K9-LONG HC + 7 MP-CORE + 11 MP-WORLD`)
+ *   to be present and zero-divergence, spanning `{2, 3, 4, 8}` clients, `{Normal (0), Nightmare (1), Hell (2)}`
  *   difficulties, and all 5 Acts (`0..4`).
  */
 export function checkMultiplayerGoldenGate(
@@ -6437,7 +6709,7 @@ export function checkMultiplayerGoldenGate(
       )
     }
   }
-  for (const reqDiff of [0, 2] as const) {
+  for (const reqDiff of [0, 1, 2] as const) {
     if (!difficultySet.has(reqDiff)) {
       violations.push(
         `Multiplayer Golden gate: missing verified multi-client difficulty=${String(reqDiff)} recording`,
@@ -6460,6 +6732,222 @@ export function checkMultiplayerGoldenGate(
     difficulties: [...difficultySet].sort((a, b) => a - b),
     acts: [...actSet].sort((a, b) => a - b),
   }
+}
+
+// ============================================================================
+// Per-Difficulty Coverage Depth Anti-Regression Gate (#2218)
+// ============================================================================
+
+export interface DifficultyDepthFloorConfig {
+  /** Minimum verified Normal-playable levels (`L1..L132`) observed in this difficulty. */
+  readonly minNormalPlayableLevels: number
+  /** `/players` levels that MUST be exercised in zero-divergence traces for this difficulty. */
+  readonly requiredPlayersX: readonly number[]
+  /** Minimum verified recording count per player `charClass` (`0..6`) observed in F3+ `t0[1]`. */
+  readonly minRecordingsPerCharClass: Readonly<Record<PlayerCharClassId113c, number>>
+  /** Minimum verified long recordings (`framesScanned >= LONG_RECORDING_MIN_FRAMES_113C`). */
+  readonly minLongRecordings: number
+  /** Minimum verified authoritative multi-client recordings (`isMultiClientTrace === true`). */
+  readonly minMultiClientRecordings: number
+}
+
+export type DifficultyDepthDeferredDimension =
+  | 'normalPlayableLevels'
+  | 'playersX'
+  | 'charClassRecordings'
+  | 'longRecordings'
+  | 'multiClientRecordings'
+
+export interface DifficultyDepthDeferredFloor {
+  readonly difficulty: 0 | 1 | 2
+  readonly dimension: DifficultyDepthDeferredDimension
+  readonly target: string
+  readonly achievedBaseline: string
+  readonly issue: number
+  readonly reason: string
+}
+
+/**
+ * Per-difficulty (`0` Normal, `1` Nightmare, `2` Hell) anti-regression floors enforced by
+ * `checkDifficultyDepthGate` and `report-parity-metrics.ts --check`.
+ *
+ * Ratcheted to the post-M1..M6 `#2218` zero-divergence corpus (`381 / 381` recordings,
+ * `1,008,367 / 1,008,367` F3+ frames): full `132 / 132` Normal-playable levels on Normal &
+ * Nightmare, `requiredPlayersX: [1, 4, 8]`, `>= 2` recordings per `charClass 0..6`,
+ * `minLongRecordings: 1` (`>= 45,000` F3+ frames), and `minMultiClientRecordings: 1` across all
+ * 3 difficulties; Hell (`d=2`) `L1..L132` floor is locked at `109 / 132` (`113 / 136` incl.
+ * Hell-only Ubers `L133..L136`), with the 23 missing levels from 3 isolated Hell sweeps tracked
+ * in `DIFFICULTY_DEPTH_DEFERRED_FLOORS_113C`.
+ */
+export const DIFFICULTY_DEPTH_FLOORS_113C: Readonly<
+  Record<0 | 1 | 2, DifficultyDepthFloorConfig>
+> = {
+  0: {
+    minNormalPlayableLevels: 132,
+    requiredPlayersX: [1, 4, 8],
+    minRecordingsPerCharClass: { 0: 2, 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 2 },
+    minLongRecordings: 1,
+    minMultiClientRecordings: 1,
+  },
+  1: {
+    minNormalPlayableLevels: 132,
+    requiredPlayersX: [1, 4, 8],
+    minRecordingsPerCharClass: { 0: 2, 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 2 },
+    minLongRecordings: 1,
+    minMultiClientRecordings: 1,
+  },
+  2: {
+    minNormalPlayableLevels: 109,
+    requiredPlayersX: [1, 4, 8],
+    minRecordingsPerCharClass: { 0: 2, 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 2 },
+    minLongRecordings: 1,
+    minMultiClientRecordings: 1,
+  },
+}
+
+/**
+ * Explicit ledger of any per-difficulty depth floor deferred below full target solely because of
+ * an unfixed `src/server/` divergence tracked in a standalone Gitea issue. Empty when unblocked.
+ */
+export const DIFFICULTY_DEPTH_DEFERRED_FLOORS_113C: readonly DifficultyDepthDeferredFloor[] = [
+  {
+    difficulty: 2,
+    dimension: 'normalPlayableLevels',
+    target: '132 / 132',
+    achievedBaseline: '109 / 132 (113 / 136 incl. Ubers L133..L136)',
+    issue: 2219,
+    reason:
+      'k9-diff-hell-a2g2-sweep isolated (7 missing Hell levels: L42, L56, L57, L60, L62..L64; L43 already covered) — Scarab/CE minion isUnique (bTrigger) not forwarded at F4577; co-blocked by #2220 (SUNIT_FreeUnit113c swapped args NULL base).',
+  },
+  {
+    difficulty: 2,
+    dimension: 'normalPlayableLevels',
+    target: '132 / 132',
+    achievedBaseline: '109 / 132 (113 / 136 incl. Ubers L133..L136)',
+    issue: 2221,
+    reason:
+      'k9-diff-hell-a3g2-sweep isolated (8 missing Hell levels: L77, L78, L86..L91) — Flayer Shaman Inferno (skill 178) merc-vs-player target selection at F2538; co-blocked by #2222 (STATE_STUNNED +1f MONMODE_GETHIT at F1362) and #2220 (SUNIT_FreeUnit113c NULL base).',
+  },
+  {
+    difficulty: 2,
+    dimension: 'normalPlayableLevels',
+    target: '132 / 132',
+    achievedBaseline: '109 / 132 (113 / 136 incl. Ubers L133..L136)',
+    issue: 2223,
+    reason:
+      'k9-diff-hell-a2g5-sweep isolated (8 missing Hell levels: L66..L73 incl. Duriel) — Paladin Blessed Hammer (112) missing Concentration (113) 50% ED; co-blocked by #2219 (Scarab/CE minions), #2220 (SUNIT_FreeUnit113c NULL base), and #2224 (Act 2 merc mid-Jab TP warp reset / stale S2C 0x4D).',
+  },
+  {
+    difficulty: 2,
+    dimension: 'charClassRecordings',
+    target: '>= 2 primary/active-combat recordings per class (7 / 7)',
+    achievedBaseline:
+      '6 / 7 classes >= 2 primary; Hell Amazon (charClass=0) 1 / 2 primary/active-combat (3 / 2 any-client incl. idle town MP)',
+    issue: 2225,
+    reason:
+      'k9-diff-hell-a2g1-sweep (Avoid 18) and k9-diff-hell-a4g1-sweep (Dodge 13 extra S2C 0x0D) were reassigned away from Amazon due to #2225 (Amazon passive Avoid/Dodge/Evade mode=13 freeze, missing trigger, and S2C 0x4C/0x0D emission; co-tracked with #2227 Magic Arrow 4/256 rounding); Hell Amazon retains 1 active-combat SP sweep (k9-diff-hell-g1-sweep) plus 2 MP appearances.',
+  },
+]
+
+export interface DifficultyDepthGateOptions {
+  /**
+   * Explicit opt-in (`--skip-k7-baseline-check`): when `true`, skips per-difficulty depth floor
+   * enforcement for synthetic fixture doc-sync tests only. Defaults to `false`.
+   */
+  readonly skip?: boolean
+  /** Optional custom floor map override (defaults to `DIFFICULTY_DEPTH_FLOORS_113C`). */
+  readonly floors?: Readonly<Record<0 | 1 | 2, DifficultyDepthFloorConfig>>
+}
+
+export interface DifficultyDepthGateResult {
+  readonly applicable: boolean
+  readonly violations: readonly string[]
+}
+
+/**
+ * Non-throwing evaluator for per-difficulty depth anti-regression floors (`L1..L132`, `/players`,
+ * `charClass 0..6`, `>= 45,000f` long runs, and authoritative multi-client traces).
+ * Skipped ONLY when `options?.skip === true`.
+ */
+export function evaluateDifficultyDepthGate(
+  report: ParityMetricsReport,
+  options?: DifficultyDepthGateOptions,
+): DifficultyDepthGateResult {
+  if (options?.skip === true) {
+    return { applicable: false, violations: [] }
+  }
+  const floors = options?.floors ?? DIFFICULTY_DEPTH_FLOORS_113C
+  const violations: string[] = []
+  const byDifficulty = report.tier2.combined.difficultyPlayers.byDifficulty
+
+  for (const diff of [0, 1, 2] as const) {
+    const floor = floors[diff]
+    const row = byDifficulty[diff]
+    if (row === undefined || row.difficulty !== diff) {
+      violations.push(
+        `Difficulty depth gate [${DIFFICULTY_LABELS_113C[diff]}]: missing DifficultyCoverageRow for difficulty=${String(diff)}`,
+      )
+      continue
+    }
+
+    if (row.observedNormalPlayableLevelCount < floor.minNormalPlayableLevels) {
+      const missingPreview = row.missingNormalPlayableLevelIds.slice(0, 10).join(', ')
+      const ellipsis = row.missingNormalPlayableLevelIds.length > 10 ? ', ...' : ''
+      violations.push(
+        `Difficulty depth gate [${row.label}]: normal playable levels (L1..L132) regressed to ${String(row.observedNormalPlayableLevelCount)}/${String(GLOBAL_NORMAL_PLAYABLE_LEVEL_COUNT_113C)} (floor ${String(floor.minNormalPlayableLevels)}; missing: [${missingPreview}${ellipsis}])`,
+      )
+    }
+
+    const exercisedPxSet = new Set<number>(row.exercisedPlayersX)
+    const missingPx = floor.requiredPlayersX.filter((px) => !exercisedPxSet.has(px))
+    if (missingPx.length > 0) {
+      violations.push(
+        `Difficulty depth gate [${row.label}]: missing required /players setting(s) [${missingPx.join(', ')}] (observed: [${row.exercisedPlayersX.join(', ')}])`,
+      )
+    }
+
+    for (const cls of ALL_PLAYER_CHAR_CLASS_IDS_113C) {
+      const minCount = floor.minRecordingsPerCharClass[cls]
+      const actualCount = row.charClassRecordingCounts[cls]
+      if (actualCount < minCount) {
+        violations.push(
+          `Difficulty depth gate [${row.label}]: charClass ${String(cls)} (${PLAYER_CHAR_CLASS_LABELS_113C[cls]}) verified recording count regressed to ${String(actualCount)} (floor ${String(minCount)})`,
+        )
+      }
+    }
+
+    if (row.longRecordingCount < floor.minLongRecordings) {
+      violations.push(
+        `Difficulty depth gate [${row.label}]: long recordings (>= ${fmtInt(LONG_RECORDING_MIN_FRAMES_113C)} F3+ frames) regressed to ${String(row.longRecordingCount)} (floor ${String(floor.minLongRecordings)}; max observed ${fmtInt(row.maxRecordingFramesScanned)} frames)`,
+      )
+    }
+
+    if (row.multiClientRecordingCount < floor.minMultiClientRecordings) {
+      violations.push(
+        `Difficulty depth gate [${row.label}]: multi-client recordings regressed to ${String(row.multiClientRecordingCount)} (floor ${String(floor.minMultiClientRecordings)})`,
+      )
+    }
+  }
+
+  return { applicable: true, violations }
+}
+
+/**
+ * Enforce per-difficulty coverage depth anti-regression floors across Normal (`d=0`), Nightmare
+ * (`d=1`), and Hell (`d=2`). Throws a descriptive `Error` listing every failing difficulty and
+ * dimension when any floor is violated. Skips cleanly ONLY when `options?.skip === true`.
+ */
+export function checkDifficultyDepthGate(
+  report: ParityMetricsReport,
+  options?: DifficultyDepthGateOptions,
+): DifficultyDepthGateResult {
+  const result = evaluateDifficultyDepthGate(report, options)
+  if (result.violations.length > 0) {
+    throw new Error(
+      `Difficulty depth gate failed (${String(result.violations.length)} violation(s)):\n- ${result.violations.join('\n- ')}`,
+    )
+  }
+  return result
 }
 
 export interface VaTraceIntegrityResult {
@@ -6689,6 +7177,9 @@ export function runReportParityMetricsCli(argv: readonly string[]): number {
     botDir: opts.botDir,
     skip: opts.skipK7BaselineCheck,
   })
+  const difficultyDepthGate = evaluateDifficultyDepthGate(report, {
+    skip: opts.skipK7BaselineCheck,
+  })
 
   if (opts.writeDocs) {
     const res = writeCoverageDocMetrics(opts.docsPath, report)
@@ -6704,6 +7195,9 @@ export function runReportParityMetricsCli(argv: readonly string[]): number {
     }
     for (const v of mpGoldenGate.violations) {
       console.error(`[report-parity-metrics] WARNING (Multiplayer Golden gate, --check will fail): ${v}`)
+    }
+    for (const v of difficultyDepthGate.violations) {
+      console.error(`[report-parity-metrics] WARNING (Difficulty depth gate, --check will fail): ${v}`)
     }
     if (opts.asJson) {
       console.log(JSON.stringify({ ...report, docsUpdated: res.changed }, null, 2))
@@ -6724,17 +7218,32 @@ export function runReportParityMetricsCli(argv: readonly string[]): number {
     const docText = readFileSync(opts.docsPath, 'utf8')
     const sync = checkCoverageDocSync(docText, report)
     // Cheapest checks first: short-circuit before launching the slow VA-trace audit when doc
-    // sync, K7 baseline, Act 5 NM/Hell guest gate, or Pandemonium/DClone gate already failed.
+    // sync, K7 baseline, Act 5 NM/Hell guest gate, Pandemonium/DClone gate, Multiplayer Golden
+    // gate, or per-difficulty depth gate already failed.
     const baselineOk = baseline.violations.length === 0
     const act5GuestOk = act5GuestGate.violations.length === 0
     const pandemoniumOk = pandemoniumGate.violations.length === 0
     const mpGoldenOk = mpGoldenGate.violations.length === 0
+    const difficultyDepthOk = difficultyDepthGate.violations.length === 0
     const vaTrace: VaTraceIntegrityResult | null =
-      sync.upToDate && baselineOk && act5GuestOk && pandemoniumOk && mpGoldenOk && baseline.applicable
+      sync.upToDate &&
+      baselineOk &&
+      act5GuestOk &&
+      pandemoniumOk &&
+      mpGoldenOk &&
+      difficultyDepthOk &&
+      baseline.applicable
         ? runVaTraceIntegrityCheck()
         : null
     const vaTraceOk = vaTrace === null || vaTrace.ok
-    const passed = sync.upToDate && baselineOk && act5GuestOk && pandemoniumOk && mpGoldenOk && vaTraceOk
+    const passed =
+      sync.upToDate &&
+      baselineOk &&
+      act5GuestOk &&
+      pandemoniumOk &&
+      mpGoldenOk &&
+      difficultyDepthOk &&
+      vaTraceOk
     if (opts.asJson) {
       console.log(
         JSON.stringify(
@@ -6768,6 +7277,12 @@ export function runReportParityMetricsCli(argv: readonly string[]): number {
               difficulties: mpGoldenGate.difficulties,
               acts: mpGoldenGate.acts,
               violations: mpGoldenGate.violations,
+            },
+            difficultyDepthCheck: {
+              applicable: difficultyDepthGate.applicable,
+              skipped: opts.skipK7BaselineCheck,
+              violations: difficultyDepthGate.violations,
+              deferredFloors: DIFFICULTY_DEPTH_DEFERRED_FLOORS_113C,
             },
             vaTraceCheck:
               vaTrace === null
@@ -6831,6 +7346,23 @@ export function runReportParityMetricsCli(argv: readonly string[]): number {
         } else {
           for (const v of mpGoldenGate.violations) {
             console.log(`[report-parity-metrics] --check Multiplayer Golden gate FAIL: ${v}`)
+          }
+        }
+      }
+      if (difficultyDepthGate.applicable) {
+        if (difficultyDepthOk) {
+          const dpSummary = report.tier2.combined.difficultyPlayers.byDifficulty
+            .map(
+              (r) =>
+                `d=${String(r.difficulty)} L132=${String(r.observedNormalPlayableLevelCount)}/${String(GLOBAL_NORMAL_PLAYABLE_LEVEL_COUNT_113C)} px=[${r.exercisedPlayersX.join(',')}] cls>=2=${String(r.charClassesWithMin2Count)}/7 mp=${String(r.multiClientRecordingCount)} long=${String(r.longRecordingCount)}`,
+            )
+            .join('; ')
+          console.log(
+            `[report-parity-metrics] --check Difficulty depth gate PASS: ${dpSummary} (deferred=${String(DIFFICULTY_DEPTH_DEFERRED_FLOORS_113C.length)})`,
+          )
+        } else {
+          for (const v of difficultyDepthGate.violations) {
+            console.log(`[report-parity-metrics] --check Difficulty depth gate FAIL: ${v}`)
           }
         }
       }
