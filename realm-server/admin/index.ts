@@ -21,6 +21,11 @@ export {
   type AdminRouterDeps,
 } from './admin-routes.ts'
 export {
+  PROMETHEUS_CONTENT_TYPE,
+  formatPrometheusMetrics,
+  type PrometheusExtraMetrics,
+} from './prometheus-metrics.ts'
+export {
   DEFAULT_ADMIN_ACTOR_HEADER,
   DEFAULT_ADMIN_HOST,
   DEFAULT_ADMIN_MAX_FAILED_AUTH_PER_MINUTE,

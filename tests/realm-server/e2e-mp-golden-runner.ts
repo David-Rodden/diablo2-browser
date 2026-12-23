@@ -2589,6 +2589,7 @@ export async function createMpGoldenHarness(workerMode: RealmWorkerMode): Promis
       scryptParams: FAST_SCRYPT_PARAMS,
       limits: {
         maxConnectionsPerIp: 64,
+        sessionResumeGraceMs: 0,
         rateLimit: {
           register: { maxRequests: 400, windowMs: 60_000, burst: 400 },
           login: { maxRequests: 400, windowMs: 60_000, burst: 400 },

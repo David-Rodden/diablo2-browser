@@ -105,6 +105,12 @@ export interface RoomControlSnapshot {
   readonly sandbox: boolean
   readonly sandboxEnabledAtMs: number | null
   readonly paused: boolean
+  readonly locked: boolean
+  readonly maxPlayers: number
+  readonly initialMaxPlayers: number
+  readonly slowMo: boolean
+  readonly keepEmptyAlive: boolean
+  readonly emptyExtendedUntilMs: number | null
   readonly active: Readonly<Record<string, ActiveRoomModifierState>>
   readonly supportedControlIds: readonly string[]
 }
@@ -219,14 +225,118 @@ export type RoomControlSpawnClassOverride = (
   wFlags: number,
 ) => number | null
 
+export type RoomControlDropRateMode = '1x' | '2x' | '3x' | '5x' | '10x' | '0-NoDrop'
+
+export type RoomControlDropPoolOverride =
+  | null
+  | 'runes_all'
+  | 'runes_midhigh'
+  | 'gems_all'
+  | 'gems_perfect'
+  | 'charms_jewels'
+
+export type RoomControlMonsterAura =
+  | null
+  | 'fanaticism'
+  | 'conviction'
+  | 'might'
+  | 'holy_freeze'
+  | 'random'
+
+export type RoomControlPlayerAura =
+  | 'redemption'
+  | 'meditation'
+  | 'fanaticism'
+  | 'vigor'
+  | 'holy_shock'
+
+export type RoomControlSecretPortalKind = 'cow' | 'uber_tristram'
+
+export interface RoomControlKernelModifiersPatch {
+  readonly stopSpawn?: boolean | undefined
+  readonly disablePvp?: boolean | undefined
+  readonly disableLoot?: boolean | undefined
+  readonly godMode?: boolean | undefined
+  readonly godModeTarget?: string | undefined
+  readonly simulatedPlayers?: number | undefined
+  readonly dropRateMode?: RoomControlDropRateMode | undefined
+  readonly bonusMf?: number | undefined
+  readonly bonusMfTarget?: string | undefined
+  readonly xpMult?: number | undefined
+  readonly xpTarget?: string | undefined
+  readonly gfMult?: number | undefined
+  readonly gfTarget?: string | undefined
+  readonly runeWeightMult?: number | undefined
+  readonly densityMult?: number | undefined
+  readonly champRatioMult?: number | undefined
+  readonly monHpMult?: number | undefined
+  readonly monDmgMult?: number | undefined
+  readonly monSpdMult?: number | undefined
+  readonly monResDelta?: number | undefined
+  readonly alvlBonus?: number | undefined
+  readonly allAreas85?: boolean | undefined
+  readonly forceDropQuality?: 0 | 5 | 7 | undefined
+  readonly uniqueAllowDupes?: boolean | undefined
+  readonly uniqueIgnoreTc?: boolean | undefined
+  readonly dropPoolOverride?: RoomControlDropPoolOverride | undefined
+  readonly potionFlood?: boolean | undefined
+  readonly lootPinataMult?: number | undefined
+  readonly dcloneArmed?: boolean | undefined
+  readonly uberTristramBossesArmed?: boolean | undefined
+  readonly monChaosAura?: RoomControlMonsterAura | undefined
+  readonly allUniqueMon?: boolean | undefined
+  readonly oneHp?: boolean | undefined
+  readonly infManaTarget?: string | null | undefined
+}
+
+export interface RoomControlRecallTownResult {
+  readonly recalledCount: number
+  readonly alreadyInTownCount: number
+  readonly failedCount: number
+}
+
+export interface RoomControlClearGroundResult {
+  readonly clearedCount: number
+  readonly keptCount: number
+}
+
+export type RoomControlSpawnBossFailureReason =
+  | 'NO_ALIVE_PLAYER'
+  | 'TARGET_IN_TOWN'
+  | 'MONSTER_CAP_REACHED'
+  | 'SPAWN_FAILED'
+
+export interface RoomControlSpawnBossResult {
+  readonly ok: boolean
+  readonly reason?: RoomControlSpawnBossFailureReason | undefined
+  readonly classId: number
+  readonly unitId: number
+  readonly targetCharName: string | null
+  readonly x: number
+  readonly y: number
+  readonly liveHostileCount?: number | undefined
+}
+
+export interface RoomControlOpenPortalResult {
+  readonly ok: boolean
+  readonly portal: RoomControlSecretPortalKind
+  readonly destLevel: number
+  readonly townLevel: number
+  readonly portalUnitId: number
+  readonly x: number
+  readonly y: number
+}
+
 /**
  * Narrow kernel bridge contract consumed by `RoomControlController` and all control handlers.
- * Implemented by `D2gsKernelBridge113c` in production and easily faked in unit tests.
+ * Implemented by `RoomControlKernelAdapter113c` in production and easily faked in unit tests.
  */
 export interface RoomControlBridgePort {
   readonly difficulty: number
   readonly frame: number
   readonly initSeed: number
+  readonly isExpansion: boolean
+  readonly initialMaxPlayers: number
 
   sendSystemChatMessage(
     clientId: number | 'all',
@@ -268,6 +378,75 @@ export interface RoomControlBridgePort {
   ): RoomControlRevertMonstersResult
 
   freezeLivePlayersForPause(): number
+
+  setKernelModifiers(patch: RoomControlKernelModifiersPatch): void
+
+  clearAllKernelModifiers(): void
+
+  clearAllHostility(): number
+
+  recallPlayersToTown(targetCharName: string | null): RoomControlRecallTownResult
+
+  clearGroundItems(keepValuable: boolean): RoomControlClearGroundResult
+
+  applyLiveMonsterHp(): number
+
+  applyLiveMonsterSpeed(): number
+
+  applyLiveMonsterResist(): number
+
+  applyLiveMonsterAura(): number
+
+  promoteLiveMonstersUnique(maxBatch?: number): number
+
+  syncPlayerTurbo(enabled: boolean, targetCharName: string | null): number
+
+  refillPlayerManaStamina(targetCharName: string | null): number
+
+  syncPlayerAura(
+    aura: RoomControlPlayerAura | null,
+    targetCharName: string | null,
+  ): number
+
+  spawnBossNearPlayer(
+    bossClassId: number,
+    targetCharName: string | null,
+  ): RoomControlSpawnBossResult
+
+  /**
+   * Optional read-only preflight check for `fun_drop_boss` (verifying alive target, non-town room,
+   * and live hostile monster cap `< 512`) so rejected calls fail before latching Sandbox Mode.
+   */
+  canSpawnBossNearPlayer?(
+    targetCharName: string | null,
+  ): RoomControlSpawnBossFailureReason | null
+
+  sendFireworksWaveToTarget(waveIdx: number, targetCharName: string | null): number
+
+  sendPlaySoundToTarget(soundCode: number, targetCharName: string | null): number
+
+  broadcastDcloneWalksEvent(): number
+
+  openSecretPortal(
+    portal: RoomControlSecretPortalKind,
+    targetCharName: string | null,
+  ): RoomControlOpenPortalResult
+
+  forceSaveAllPlayers(): number
+
+  setMaxPlayersForAdmin(maxPlayers: number): void
+
+  resetEmptySinceTimer(): void
+}
+
+export interface RoomControlControllerOptions {
+  readonly initialMaxPlayers?: number | undefined
+  readonly forceSaveAllPlayers?: (() => number) | undefined
+  readonly onMaxPlayersChanged?: ((maxPlayers: number) => void) | undefined
+  readonly onLockedChanged?: ((locked: boolean) => void) | undefined
+  readonly onEmptyLifetimeExtended?:
+    | ((extendedUntilMs: number | null, keepEmptyAlive: boolean) => void)
+    | undefined
 }
 
 export interface RoomControlApplyInput {
@@ -288,11 +467,50 @@ export interface RoomControlHandlerOutput {
   readonly broadcastColor?: number | undefined
 }
 
+export interface RoomControlSubControlRequest {
+  readonly controlId: string
+  readonly enabled?: boolean | undefined
+  readonly value?: RoomControlValue | undefined
+  readonly opts?: Readonly<Record<string, unknown>> | undefined
+  readonly target?: string | undefined
+  readonly durationSec?: number | null | undefined
+}
+
+export interface RoomControlSubControlResult {
+  readonly controlId: string
+  readonly active: boolean
+  readonly metrics?: Readonly<Record<string, unknown>> | undefined
+}
+
+export interface RoomControlForceSaveResult {
+  readonly savedCount: number
+  readonly skippedSandbox: boolean
+}
+
 export interface RoomControlHandlerContext {
   readonly bridge: RoomControlBridgePort
   readonly isSandbox: () => boolean
   readonly isPaused: () => boolean
   readonly setPaused: (paused: boolean) => void
+  readonly isLocked: () => boolean
+  readonly setLocked: (locked: boolean) => void
+  readonly getMaxPlayers: () => number
+  readonly getInitialMaxPlayers: () => number
+  readonly setMaxPlayers: (maxPlayers: number) => void
+  readonly isSlowMo: () => boolean
+  readonly setSlowMo: (slowMo: boolean) => void
+  readonly isKeepEmptyAlive: () => boolean
+  readonly getEmptyExtendedUntilMs: () => number | null
+  readonly setEmptyLifetime: (extendedUntilMs: number | null, keepEmptyAlive: boolean) => void
+  readonly forceSaveAllPlayers: () => RoomControlForceSaveResult
+  readonly cancelPeer: (controlId: string) => boolean
+  readonly applySubControl: (req: RoomControlSubControlRequest) => RoomControlSubControlResult
+  readonly scheduleFrameTask: (
+    delayFrames: number,
+    callback: (ctx: RoomControlHandlerContext, frame: number) => void,
+    tag?: string,
+  ) => void
+  readonly clearScheduledFrameTasks: (tag?: string) => void
   readonly nextRandomU32: () => number
   readonly broadcast: (message: string, color?: number) => number
 }
@@ -306,6 +524,19 @@ export interface RoomControlHandler {
   readonly spec: RoomControlSpec
 
   validate?(input: RoomControlApplyInput): void
+
+  /**
+   * Optional dynamic high-risk predicate evaluated BEFORE Sandbox Mode is latched
+   * (e.g. `fun_polymorph` requires `confirmed: true` when `opts.mob === 'dolls'`).
+   */
+  isHighRisk?(input: RoomControlApplyInput): boolean
+
+  /**
+   * Optional read-only runtime precondition check evaluated AFTER `validate` and `highRisk`
+   * confirmation and STRICTLY BEFORE latching Sandbox Mode ON (e.g. Expansion-only checks
+   * and `fun_drop_boss` town/cap checks).
+   */
+  precheck?(ctx: RoomControlHandlerContext, input: RoomControlApplyInput): void
 
   apply(
     ctx: RoomControlHandlerContext,
@@ -327,3 +558,7 @@ export interface RoomControlHandler {
 }
 
 export type RoomControlHandlerFactory = () => RoomControlHandler
+
+export interface RoomControlRegistrar {
+  register(controlId: string, factory: RoomControlHandlerFactory): this
+}

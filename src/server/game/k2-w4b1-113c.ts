@@ -201,6 +201,12 @@ import {
 } from './replay-kernel-113c.js'
 import { MONSTER_RefreshAiEvent113c } from './timer-wheel.js'
 import { AITARGET_ScanUnitsByModeTable113c } from './town-runtime-gap-113c.js'
+import {
+  getRoomControlKernelState113c,
+  reapplyBossAndPackSpdResAfterUMods113c,
+  reclampBossAndPackHpAfterUMods113c,
+  restoreBossAndPackSpdResBeforeUMods113c,
+} from './room-controls-hooks-113c.ts'
 import { hitD2GameVa113c } from '../va-trace-113c.js'
 
 export type D2KernMemory113c = Memory113c
@@ -487,6 +493,9 @@ export function ITEMS_SelectAndApplyUniqueItemMods_6FC2F370_113c(
     return 0
   }
   const pUniqueBase = m.u32((pDataTables + 0xc24) >>> 0) >>> 0
+  const rc = game !== 0 ? getRoomControlKernelState113c(m, game) : undefined
+  const rcIgnoreTc = rc !== undefined && rc.uniqueIgnoreTc
+  const rcAllowDupes = rc !== undefined && rc.uniqueAllowDupes
   if (wFormat === 0) {
     const nUniqueCount = m.u32((pDataTables + 0xc28) >>> 0) | 0
     if (nUniqueCount <= 0) {
@@ -502,6 +511,7 @@ export function ITEMS_SelectAndApplyUniqueItemMods_6FC2F370_113c(
         continue
       }
       if (
+        !rcIgnoreTc &&
         m.u8((game + 0x6a) >>> 0) === 0 &&
         m.u32((game + 0x74) >>> 0) === 0 &&
         (flags & readGdwBitMasks113c(m, 3)) !== 0
@@ -512,6 +522,7 @@ export function ITEMS_SelectAndApplyUniqueItemMods_6FC2F370_113c(
         continue
       }
       if (
+        !rcAllowDupes &&
         ITEMS_TestUniqueSpawnedBit_6FC2E250_113c(m, game, i) !== 0 &&
         m.u8((pItemsTxt + 0x12a) >>> 0) === 0
       ) {
@@ -531,7 +542,7 @@ export function ITEMS_SelectAndApplyUniqueItemMods_6FC2F370_113c(
   let forcedMatchIdx = -1
   for (let i = 0; i < nUniqueCount; i = (i + 1) | 0) {
     const pRec = (pUniqueBase + imul32(i, 0x14c)) >>> 0
-    if (m.u16((pRec + 0x24) >>> 0) >= 0x64 && wFormat < 0x64) {
+    if (!rcIgnoreTc && m.u16((pRec + 0x24) >>> 0) >= 0x64 && wFormat < 0x64) {
       continue
     }
     const flags = m.u8((pRec + 0x2c) >>> 0)
@@ -542,6 +553,7 @@ export function ITEMS_SelectAndApplyUniqueItemMods_6FC2F370_113c(
       continue
     }
     if (
+      !rcIgnoreTc &&
       m.u8((game + 0x6a) >>> 0) === 0 &&
       m.u32((game + 0x74) >>> 0) === 0 &&
       (flags & readGdwBitMasks113c(m, 3)) !== 0
@@ -549,7 +561,7 @@ export function ITEMS_SelectAndApplyUniqueItemMods_6FC2F370_113c(
       continue
     }
     const ilvl = ITEMS_GetItemLevel113c(m, item) | 0
-    if (sx16(m.u16((pRec + 0x34) >>> 0)) > ilvl) {
+    if (!rcIgnoreTc && sx16(m.u16((pRec + 0x34) >>> 0)) > ilvl) {
       continue
     }
     const argIndex = m.u32((drop + 0x40) >>> 0) >>> 0
@@ -585,7 +597,7 @@ export function ITEMS_SelectAndApplyUniqueItemMods_6FC2F370_113c(
     chosenIdx = m.u32((0x6fd31f98 + k * 8) >>> 0) | 0
   }
 
-  if (m.u8((pItemsTxt + 0x12a) >>> 0) === 0) {
+  if (!rcAllowDupes && m.u8((pItemsTxt + 0x12a) >>> 0) === 0) {
     if (ITEMS_TestUniqueSpawnedBit_6FC2E250_113c(m, game, chosenIdx) !== 0) {
       ITEMS_SetItemCell113c(m, item, -1)
       return 0
@@ -2651,6 +2663,11 @@ export function MONUMOD_InitBossAndMinionPackUMods_6FC448A0_113c(
     )
   }
 
+  const rc = pGame !== 0 ? getRoomControlKernelState113c(m, pGame) : undefined
+  if (rc !== undefined && (rc.monSpdMult !== 1 || rc.monResDelta !== 0)) {
+    restoreBossAndPackSpdResBeforeUMods113c(m, pBoss, rc)
+  }
+
   const minionHooks: K2ItemsTcW1Hooks113c = {
     onMonUMod: (mem, _pfn, pMember, modId, isBoss) => {
       dispatchMonUModTableEntry113c(mem, pMember, modId, isBoss)
@@ -2692,6 +2709,15 @@ export function MONUMOD_InitBossAndMinionPackUMods_6FC448A0_113c(
       nUModId,
       0,
     )
+  }
+
+  if (rc !== undefined) {
+    if (rc.oneHp || rc.monHpMult !== 1) {
+      reclampBossAndPackHpAfterUMods113c(m, pBoss, rc)
+    }
+    if (rc.monSpdMult !== 1 || rc.monResDelta !== 0) {
+      reapplyBossAndPackSpdResAfterUMods113c(m, pGame, pBoss, rc)
+    }
   }
 }
 

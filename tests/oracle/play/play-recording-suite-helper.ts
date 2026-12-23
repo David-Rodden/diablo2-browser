@@ -19,7 +19,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { gunzipSync } from 'node:zlib'
 
 import { createMapServiceAreaLevelSource } from '../../../src/client/map/map-service-area-source.ts'
 import { parsePlayRecordingBundle113c, replayPlayRecording113c } from '../../../src/server-host/index.ts'
@@ -39,6 +38,7 @@ import {
   oracleQueue0InputsFromScenario,
   strictLockstepViolations,
 } from '../../../tools/oracle/import-play-recording.ts'
+import { readGzipBufferSync } from '../../../tools/oracle/lib/ndjson-gzip-lines.ts'
 import {
   compareMultiClientOracleWithRecording,
   isMultiClientBundle,
@@ -216,14 +216,12 @@ export async function assertPlayRecordingEntry(
 
   // Real DLL comparison of the recorded stream.
   const multiClient = isMultiClientBundle(bundle)
-  const oracleText = gunzipSync(readFileSync(resolve(dir, `${n}.dll-trace.ndjson.gz`))).toString(
-    'utf8',
-  )
+  const oracleBuf = readGzipBufferSync(resolve(dir, `${n}.dll-trace.ndjson.gz`))
   const cmp = multiClient
-    ? compareMultiClientOracleWithRecording(oracleText, bundle, sc, {
+    ? compareMultiClientOracleWithRecording(oracleBuf, bundle, sc, {
         expectedQueue0: oracleQueue0InputsForMultiClient(sc),
       })
-    : compareOracleWithRecording(oracleText, bundle.d2cap, sc.frames, {
+    : compareOracleWithRecording(oracleBuf, bundle.d2cap, sc.frames, {
         expectedQueue0: oracleQueue0InputsFromScenario(sc),
       })
   requireSame(
@@ -241,7 +239,7 @@ export async function assertPlayRecordingEntry(
 
   // Stage 1: today's kernel reproduces the recording byte-for-byte + frame-by-frame unit state.
   const resolveAreaBootstrap = preloadedResolver ?? (await getSharedBootstrapResolver())
-  const probe = createUnitStateProbe(oracleText)
+  const probe = createUnitStateProbe(oracleBuf)
   const replayOpts = {
     resolveAreaBootstrap,
     onBeforeReplay: probe.onBeforeReplay,
@@ -499,7 +497,7 @@ export function registerPlayRecordingSuite(
         async () => {
           await assertPlayRecordingEntry(dir, mode, entry)
         },
-        120_000,
+        entry.frames >= 30_000 ? 300_000 : 120_000,
       )
     }
   })

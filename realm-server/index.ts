@@ -8,10 +8,17 @@
  *      `REALM_SERVER_DRLG_DIR`, `REALM_SERVER_TLS_CERT`, `REALM_SERVER_TLS_KEY`,
  *      `REALM_SERVER_TLS_CA`, `REALM_SERVER_DEV_NO_TLS`, `REALM_SERVER_CORS_ORIGINS`,
  *      `REALM_SERVER_TRUST_PROXY`, `REALM_SERVER_LOG_LEVEL`, `REALM_SERVER_MAX_GAMES_PER_WORKER`,
- *      `REALM_SERVER_MAX_WORKERS`, `REALM_SERVER_WORKER_MODE`, `REALM_SERVER_ENABLE_BNET_EVENTS`)
+ *      `REALM_SERVER_MAX_WORKERS`, `REALM_SERVER_WORKER_MODE`, `REALM_SERVER_ENABLE_BNET_EVENTS`,
+ *      `REALM_SERVER_SESSION_RESUME_GRACE_MS`, `REALM_SERVER_MAX_RESUME_BUFFER_FRAMES`,
+ *      `REALM_SERVER_MAX_RESUME_BUFFER_BYTES`, `REALM_SERVER_WORLD_EVENT_SCOPE`,
+ *      `REALM_SERVER_SOJ_THRESHOLD_MIN`, `REALM_SERVER_SOJ_THRESHOLD_MAX`,
+ *      `REALM_SERVER_MOTD`, `REALM_SERVER_MAX_FRIENDS`, `REALM_SERVER_MAX_SQUELCHED`)
  *   3. CLI flags (`--host=`, `--port=`, `--data-dir=`, `--drlg-dir=`, `--tls-cert=`, `--tls-key=`,
  *      `--tls-ca=`, `--dev-no-tls`, `--cors-origin=`, `--trust-proxy`, `--log-level=`,
- *      `--max-games-per-worker=`, `--max-workers=`, `--worker-mode=`, `--enable-bnet-events`)
+ *      `--max-games-per-worker=`, `--max-workers=`, `--worker-mode=`, `--enable-bnet-events`,
+ *      `--session-resume-grace-ms=`, `--max-resume-buffer-frames=`, `--max-resume-buffer-bytes=`,
+ *      `--world-event-scope=`, `--soj-threshold-min=`, `--soj-threshold-max=`,
+ *      `--motd=`, `--max-friends=`, `--max-squelched=`)
  *
  * Strictly erasable TypeScript (Boundary Rule 13).
  */
@@ -20,7 +27,13 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AdminServerConfigInput } from './admin/index.ts'
-import type { RealmServerConfigInput, RealmTlsConfig, RealmWorkerMode } from './config.ts'
+import type {
+  RealmServerConfigInput,
+  RealmTlsConfig,
+  RealmWorkerMode,
+  RealmWorldEventScope,
+  RealmWorldEventsConfigInput,
+} from './config.ts'
 import type { RealmLogLevel } from './logger.ts'
 import { startRealmServer } from './server.ts'
 
@@ -28,11 +41,19 @@ export {
   DEFAULT_DRLG_BUNDLE_DIR,
   DEFAULT_MAX_CONSECUTIVE_WORKER_CRASHES,
   DEFAULT_MAX_GAMES_PER_WORKER,
+  DEFAULT_MAX_RESUME_BUFFER_BYTES,
+  DEFAULT_MAX_RESUME_BUFFER_FRAMES,
   DEFAULT_REALM_HOST,
   DEFAULT_REALM_LIMITS,
   DEFAULT_REALM_PORT,
+  DEFAULT_SESSION_RESUME_GRACE_MS,
+  DEFAULT_SOJ_THRESHOLD_MAX,
+  DEFAULT_SOJ_THRESHOLD_MIN,
   DEFAULT_WORKER_CRASH_MAX_RESPAWN_DELAY_MS,
   DEFAULT_WORKER_HEALTHY_RESET_MS,
+  DEFAULT_WORLD_EVENTS_CONFIG,
+  DEFAULT_WORLD_EVENT_SCOPE,
+  MAX_SOJ_THRESHOLD_DELTA,
   isLoopbackBindHost,
   resolveRealmServerConfig,
   type RealmLimitsConfig,
@@ -42,7 +63,18 @@ export {
   type RealmServerConfigInput,
   type RealmTlsConfig,
   type RealmWorkerMode,
+  type RealmWorldEventBucketKey,
+  type RealmWorldEventScope,
+  type RealmWorldEventsConfig,
+  type RealmWorldEventsConfigInput,
 } from './config.ts'
+export {
+  S2cRetransmitBuffer,
+  type S2cBufferedFrame,
+  type S2cRetransmitAckResult,
+  type S2cRetransmitBufferOptions,
+  type S2cRetransmitSliceResult,
+} from './s2c-retransmit-buffer.ts'
 export {
   MAX_DRLG_DECOMPRESSED_BYTES,
   loadSharedDrlgBundle,
@@ -85,22 +117,30 @@ export {
 } from './scheduler.ts'
 export {
   GameManager,
+  type AdminForceCloseRoomOptions,
+  type AdminForceCloseRoomResult,
   type AdminHoldAcquireResult,
   type AdminOnlinePlayerView,
   type AdminRoomDetail,
   type AdminRoomPlayerView,
   type AdminRoomSummary,
+  type GamePresenceChangeEvent,
 } from './game-manager.ts'
-export { ChatWsServer } from './chat-ws.ts'
+export { ChatWsServer, type ChatWsServerOptions } from './chat-ws.ts'
 export { GameWsServer } from './game-ws.ts'
 export {
   startRealmServer,
   type RealmBanDisconnectResult,
   type RealmBroadcastRequest,
   type RealmBroadcastResult,
+  type RealmDrainStateSnapshot,
   type RealmServerHandle,
   type RealmServerServices,
   type RealmServerStatusSnapshot,
+  type RealmSetDrainRequest,
+  type RealmSetDrainResult,
+  type RealmSetMotdOptions,
+  type RealmSetMotdResult,
 } from './server.ts'
 export {
   TICK_HISTOGRAM_BOUNDS_MS,
@@ -110,9 +150,47 @@ export {
   type WorkerGameRuntimeInfo,
   type WorkerPlayerRuntimeInfo,
   type WorkerRealmCallbackPayload,
+  type WorkerSojSoldEvent,
   type WorkerStatsSnapshot,
   type WorkerToMainMessage,
+  type WorkerWorldEventSojNotifyResult,
+  type WorkerWorldEventTriggerDcloneResult,
 } from './worker-protocol.ts'
+export {
+  FileWorldEventStore,
+  MAX_ADMIN_SOJ_DELTA,
+  MAX_WORLD_EVENT_NEXT_THRESHOLD,
+  MAX_WORLD_EVENT_SOJ_COUNT,
+  WORLD_EVENTS_FILE_NAME,
+  WORLD_EVENTS_SCHEMA_VERSION,
+  WorldEventManager,
+  getBucketKeysForScope,
+  isValidBucketForScope,
+  resolveWorldEventBucket,
+  type AdminAdjustSojRequest,
+  type AdminAdjustSojResult,
+  type AdminTriggerDcloneBucketResult,
+  type AdminTriggerDcloneRequest,
+  type AdminTriggerDcloneResult,
+  type AdminTriggerDcloneRoomResult,
+  type InGameSojSaleInput,
+  type InGameSojSaleResult,
+  type WorldEventActiveRoom,
+  type WorldEventBucketRecord,
+  type WorldEventBucketSnapshot,
+  type WorldEventBucketState,
+  type WorldEventManagerOptions,
+  type WorldEventNotifyBatchResult,
+  type WorldEventRoomFlags,
+  type WorldEventRoomGateway,
+  type WorldEventRoomInfo,
+  type WorldEventSingleRoomTriggerResult,
+  type WorldEventStoreReadResult,
+  type WorldEventTriggerBatchResult,
+  type WorldEventTriggerRoomOptions,
+  type WorldEventsFileData,
+  type WorldEventsStatusSnapshot,
+} from './world-events.ts'
 export {
   ADMIN_SECURITY_HEADERS,
   AdminAuditLog,
@@ -124,7 +202,9 @@ export {
   DEFAULT_ADMIN_PORT,
   DEFAULT_AUDIT_READ_LIMIT,
   MAX_AUDIT_READ_LIMIT,
+  PROMETHEUS_CONTENT_TYPE,
   createAdminRequestHandler,
+  formatPrometheusMetrics,
   hashAdminTokenSha256,
   isLoopbackAdminHost,
   resolveAdminServerConfig,
@@ -137,6 +217,7 @@ export {
   type AdminServerConfig,
   type AdminServerConfigInput,
   type AdminServerHandle,
+  type PrometheusExtraMetrics,
 } from './admin/index.ts'
 
 const BOOL_CLI_FLAGS = new Set<string>([
@@ -162,6 +243,15 @@ const VALUE_CLI_FLAGS = new Set<string>([
   'worker-mode',
   'max-games-per-worker',
   'max-workers',
+  'session-resume-grace-ms',
+  'max-resume-buffer-frames',
+  'max-resume-buffer-bytes',
+  'world-event-scope',
+  'soj-threshold-min',
+  'soj-threshold-max',
+  'motd',
+  'max-friends',
+  'max-squelched',
   'admin-host',
   'admin-port',
   'admin-token',
@@ -367,6 +457,34 @@ export function loadRealmServerConfigFromCli(
     fileCfg.enableBattleNetEvents ??
     false
 
+  if (fileCfg.worldEvents !== undefined && !isPlainObject(fileCfg.worldEvents)) {
+    throw new TypeError('Invalid config.worldEvents: expected plain object')
+  }
+  const worldEventScope =
+    cliArgs.get('world-event-scope') ?? env.REALM_SERVER_WORLD_EVENT_SCOPE
+  const sojThresholdMinStr =
+    cliArgs.get('soj-threshold-min') ?? env.REALM_SERVER_SOJ_THRESHOLD_MIN
+  const sojThresholdMaxStr =
+    cliArgs.get('soj-threshold-max') ?? env.REALM_SERVER_SOJ_THRESHOLD_MAX
+  const worldEvents: RealmWorldEventsConfigInput | undefined =
+    worldEventScope !== undefined ||
+    sojThresholdMinStr !== undefined ||
+    sojThresholdMaxStr !== undefined ||
+    fileCfg.worldEvents !== undefined
+      ? {
+          ...fileCfg.worldEvents,
+          ...(worldEventScope !== undefined
+            ? { scope: worldEventScope as RealmWorldEventScope }
+            : {}),
+          ...(sojThresholdMinStr !== undefined
+            ? { sojThresholdMin: parseIntOpt(sojThresholdMinStr, 'soj-threshold-min') }
+            : {}),
+          ...(sojThresholdMaxStr !== undefined
+            ? { sojThresholdMax: parseIntOpt(sojThresholdMaxStr, 'soj-threshold-max') }
+            : {}),
+        }
+      : undefined
+
   const logLevel = (cliArgs.get('log-level') ?? env.REALM_SERVER_LOG_LEVEL ?? fileCfg.logLevel) as
     | RealmLogLevel
     | undefined
@@ -376,6 +494,40 @@ export function loadRealmServerConfigFromCli(
   const maxGamesPerWorkerStr =
     cliArgs.get('max-games-per-worker') ?? env.REALM_SERVER_MAX_GAMES_PER_WORKER
   const maxWorkersStr = cliArgs.get('max-workers') ?? env.REALM_SERVER_MAX_WORKERS
+  const motd = cliArgs.get('motd') ?? env.REALM_SERVER_MOTD ?? fileCfg.motd
+  const maxFriendsStr = cliArgs.get('max-friends') ?? env.REALM_SERVER_MAX_FRIENDS
+  const maxSquelchedStr = cliArgs.get('max-squelched') ?? env.REALM_SERVER_MAX_SQUELCHED
+
+  const sessionResumeGraceMsStr =
+    cliArgs.get('session-resume-grace-ms') ?? env.REALM_SERVER_SESSION_RESUME_GRACE_MS
+  const maxResumeBufferFramesStr =
+    cliArgs.get('max-resume-buffer-frames') ?? env.REALM_SERVER_MAX_RESUME_BUFFER_FRAMES
+  const maxResumeBufferBytesStr =
+    cliArgs.get('max-resume-buffer-bytes') ?? env.REALM_SERVER_MAX_RESUME_BUFFER_BYTES
+  const resumeLimitOverrides: {
+    sessionResumeGraceMs?: number
+    maxResumeBufferFrames?: number
+    maxResumeBufferBytes?: number
+  } = {}
+  if (sessionResumeGraceMsStr !== undefined) {
+    resumeLimitOverrides.sessionResumeGraceMs = parseIntOpt(
+      sessionResumeGraceMsStr,
+      'session-resume-grace-ms',
+    )
+  }
+  if (maxResumeBufferFramesStr !== undefined) {
+    resumeLimitOverrides.maxResumeBufferFrames = parseIntOpt(
+      maxResumeBufferFramesStr,
+      'max-resume-buffer-frames',
+    )
+  }
+  if (maxResumeBufferBytesStr !== undefined) {
+    resumeLimitOverrides.maxResumeBufferBytes = parseIntOpt(
+      maxResumeBufferBytesStr,
+      'max-resume-buffer-bytes',
+    )
+  }
+  const hasResumeLimitOverrides = Object.keys(resumeLimitOverrides).length > 0
 
   const adminHost = cliArgs.get('admin-host') ?? env.REALM_ADMIN_HOST ?? fileCfg.admin?.host
   const adminPortStr = cliArgs.get('admin-port') ?? env.REALM_ADMIN_PORT
@@ -424,6 +576,7 @@ export function loadRealmServerConfigFromCli(
       ? { trustedProxyHops: parseIntOpt(trustedProxyHopsStr, 'trusted-proxy-hops') }
       : {}),
     enableBattleNetEvents,
+    ...(worldEvents !== undefined ? { worldEvents } : {}),
     ...(logLevel !== undefined ? { logLevel } : {}),
     ...(workerMode !== undefined ? { workerMode } : {}),
     ...(maxGamesPerWorkerStr !== undefined
@@ -431,6 +584,16 @@ export function loadRealmServerConfigFromCli(
       : {}),
     ...(maxWorkersStr !== undefined
       ? { maxWorkers: parseIntOpt(maxWorkersStr, 'max-workers') }
+      : {}),
+    ...(motd !== undefined ? { motd } : {}),
+    ...(maxFriendsStr !== undefined
+      ? { maxFriends: parseIntOpt(maxFriendsStr, 'max-friends') }
+      : {}),
+    ...(maxSquelchedStr !== undefined
+      ? { maxSquelched: parseIntOpt(maxSquelchedStr, 'max-squelched') }
+      : {}),
+    ...(hasResumeLimitOverrides
+      ? { limits: { ...fileCfg.limits, ...resumeLimitOverrides } }
       : {}),
     ...(adminConfig !== undefined ? { admin: adminConfig } : {}),
   }

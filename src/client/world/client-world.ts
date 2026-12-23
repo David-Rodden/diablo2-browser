@@ -892,6 +892,9 @@ export class ClientWorld {
   private _collisionMaskChecker:
     | ((subX: number, subY: number, maskBits: number) => boolean)
     | null = null
+  private _collisionWordReader:
+    | ((subX: number, subY: number) => number | undefined)
+    | null = null
   private _collisionContextGetter: (() => unknown) | null = null
   private _collisionContextKey: unknown = null
   private _collisionRevision = 0
@@ -2539,6 +2542,18 @@ export class ClientWorld {
   }
 
   /**
+   * Registers a raw 16-bit collision-word reader (`D2Common.COLLISION_CheckCollisionMask` `0x6FD9B510`),
+   * returning `COLLIDE_MASK_INVALID` (`0x0027`) for out-of-bounds/void cells or `undefined` when no
+   * level collision grid is installed.
+   */
+  setCollisionWordReader(
+    reader: ((subX: number, subY: number) => number | undefined) | null,
+  ): void {
+    this._collisionWordReader = reader
+    this._collisionRevision++
+  }
+
+  /**
    * Marks or unmarks an individual sub-tile `(subX, subY)` as blocked for walk and missile collision.
    */
   setSubTileBlocked(subX: number, subY: number, blocked = true): void {
@@ -2696,8 +2711,53 @@ export class ClientWorld {
   }
 
   /**
+   * Reads the effective 16-bit 1.13c collision word at `(subX, subY)` across near-room bounds,
+   * dynamic collision overrides, stamped object/door footprints, the level collision grid
+   * (`_collisionWordReader` or `_collisionChecker` fallback), and `NpcMotion` rooms.
+   */
+  getSubTileCollisionWord113c(
+    subX: number,
+    subY: number,
+    fromX?: number,
+    fromY?: number,
+  ): number {
+    const ix = Math.floor(subX)
+    const iy = Math.floor(subY)
+    if (this._revealedRooms.size > 0 && fromX !== undefined && fromY !== undefined) {
+      const rooms = this.resolveNearRoom0x6FAB1400(fromX, fromY, ix, iy)
+      if (rooms.fromArea <= 0 || rooms.targetArea <= 0) return 0x0027
+    }
+    const key = `${ix},${iy}`
+    let bits = this._dynamicSubTileCollisionBits.get(key) ?? 0
+    if (this._blockedSubTiles.size > 0 && this._blockedSubTiles.has(key)) {
+      bits |= 0x0c01
+    }
+    if (this._missileBlockedSubTiles.size > 0 && this._missileBlockedSubTiles.has(key)) {
+      bits |= 0x0004
+    }
+    if (this._unblockedSubTiles.size === 0 || !this._unblockedSubTiles.has(key)) {
+      if (this._collisionWordReader !== null) {
+        const word = this._collisionWordReader(ix, iy)
+        if (word !== undefined) {
+          bits |= word & 0xffff
+        }
+      } else if (this._collisionChecker !== null && this._collisionChecker(ix, iy)) {
+        // Walk-only fallback checker without raw 16-bit words: contribute WALL | OBJECT (0x0401)
+        // so 0x0401 / 0x0C01 / 0x1C09 / 0x3C01 all block while flying 0x0804 rays are not over-blocked.
+        bits |= 0x0401
+      }
+    }
+    const room = this.npcMotion.findOrCreateRoomAt(ix, iy, null)
+    if (room?.grid) {
+      bits |= room.grid.get(ix, iy) & 0xffff
+    }
+    return bits & 0xffff
+  }
+
+  /**
    * Tests whether sub-tile `(subX, subY)` carries any collision bit in `mask` across dynamic overrides,
-   * the `NpcMotion` `PathRoom` grid, explicit blocked cells, and `_collisionChecker` (when `mask & 0x0101`).
+   * the `NpcMotion` `PathRoom` grid, explicit blocked cells, `_collisionWordReader`, and `_collisionChecker`
+   * fallback (when `mask & 0x0101`).
    */
   isSubTileBlockedByMask113c(
     subX: number,
@@ -2706,6 +2766,7 @@ export class ClientWorld {
     fromX?: number,
     fromY?: number,
   ): boolean {
+    if (mask === 0) return false
     const ix = Math.floor(subX)
     const iy = Math.floor(subY)
     if (this._revealedRooms.size > 0 && fromX !== undefined && fromY !== undefined) {
@@ -2717,7 +2778,10 @@ export class ClientWorld {
     if ((dynBits & mask) !== 0) return true
     if (this._blockedSubTiles.size > 0 && this._blockedSubTiles.has(key)) return true
     if (this._unblockedSubTiles.size === 0 || !this._unblockedSubTiles.has(key)) {
-      if (this._collisionChecker && (mask & 0x0101) !== 0 && this._collisionChecker(ix, iy)) {
+      if (this._collisionWordReader !== null) {
+        const word = this._collisionWordReader(ix, iy)
+        if (word !== undefined && (word & mask) !== 0) return true
+      } else if (this._collisionChecker && (mask & 0x0101) !== 0 && this._collisionChecker(ix, iy)) {
         return true
       }
     }
@@ -3713,6 +3777,17 @@ export class ClientWorld {
       }
     }
     return undefined
+  }
+
+  /** Returns all revealed room sub-tile rectangles (`S2C 0x07`) for `D2Common.#10334` path computation. */
+  getRevealedRoomRects(): readonly {
+    readonly areaId: number
+    readonly subX: number
+    readonly subY: number
+    readonly subW: number
+    readonly subH: number
+  }[] {
+    return Array.from(this.revealedRoomRects())
   }
 
   private *revealedRoomRects(): Generator<{ areaId: number; subX: number; subY: number; subW: number; subH: number }> {

@@ -47,6 +47,10 @@ import {
   type OracleQueue0Input,
 } from './import-play-recording.ts'
 import {
+  iterNdjsonLines,
+  type NdjsonLineSource,
+} from './lib/ndjson-gzip-lines.ts'
+import {
   expandOracle0x3eZeroTailPackets113c,
   normalizeS2cPacket113c,
 } from './lib/s2c-normalizer.ts'
@@ -654,7 +658,7 @@ export interface CompareMultiClientOracleOptions {
  *   - `frame > J`: 100% strict zero-drop `[...pre, ...inFrame, ...post]` equality.
  */
 export function compareMultiClientOracleWithRecording(
-  oracleNdjson: string,
+  oracleNdjson: NdjsonLineSource,
   d2capByClientOrBundle: PlayRecordingBundle113c | Readonly<Record<string, string>>,
   scenario: PlayRecordingScenario113c,
   options: CompareMultiClientOracleOptions = {},
@@ -682,8 +686,9 @@ export function compareMultiClientOracleWithRecording(
     ? (d2capByClientOrBundle.d2capByClient ?? { '1': d2capByClientOrBundle.d2cap })
     : d2capByClientOrBundle
 
-  const lines = oracleNdjson.split('\n')
-  const headerLine = lines[0]?.trim() ?? ''
+  const lineIter = iterNdjsonLines(oracleNdjson)
+  const firstLine = lineIter.next()
+  const headerLine = firstLine.done ? '' : firstLine.value.trim()
   const parsedHeader =
     headerLine.length > 0
       ? (JSON.parse(headerLine) as { s2cOutOfFrame?: unknown; clients?: unknown })
@@ -737,8 +742,8 @@ export function compareMultiClientOracleWithRecording(
     }
   }
 
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i]!.trim()
+  for (const rawLine of lineIter) {
+    const line = rawLine.trim()
     if (line.length === 0) continue
     const row = JSON.parse(line) as {
       frame: number

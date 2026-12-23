@@ -201,6 +201,13 @@ import {
   EVENT_RemoveUnitEvents113c,
   EVENT_SetEventFull113c,
 } from './timer-wheel.ts'
+import {
+  applyRoomControlMonsterSpawnAuraHook113c,
+  applyRoomControlMonsterSpawnHpHook113c,
+  getRoomControlKernelState113c,
+  isRoomControlHostileEnemyMonster113c,
+  pruneDeadMonsterTrackingEntries113c,
+} from './room-controls-hooks-113c.ts'
 import { hitD2GameVa113c } from '../va-trace-113c.ts'
 
 /** `D2Game.dll` IAT slot `0x6FD1829C` -> `&D2Common!sgptDataTables`. */
@@ -2114,6 +2121,8 @@ export function REGPOP_PopulateRoomMonsters113c(
   hooks?: RegpopSpawnHooks113c,
 ): void {
   hitD2GameVa113c(0x6FC67A20)
+  const rc = getRoomControlKernelState113c(m, pGame)
+  if (rc !== undefined && rc.stopSpawn) return
   if (REGPOP_CanPopulateRoom113c(m, pGame, pRoom, hooks) === 0) return
   let pCoord = DUNGEON_GetLogicalRoomField30_113c(m, pRoom)
   if (pCoord === 0) return
@@ -2124,6 +2133,8 @@ export function REGPOP_PopulateRoomMonsters113c(
   if (monDen > 10000) monDen = 10000
   m.setU32((pMonReg + 0x2b8) >>> 0, monDen >>> 0)
 
+  const rcCapPacks = rc !== undefined && (rc.densityMult > 1 || rc.allUniqueMon)
+  let packsSpawnedInRoom = 0
   let bSpawnedAny = 0
   const sp = regpopStackPtr
   regpopStackPtr = (sp + 32) >>> 0
@@ -2132,6 +2143,7 @@ export function REGPOP_PopulateRoomMonsters113c(
     const ppMonStatsTxt = (sp + 16) >>> 0
 
     while (pCoord !== 0) {
+      if (rcCapPacks && packsSpawnedInRoom >= 48) break
       if ((m.u32((pCoord + 0x28) >>> 0) | 0) !== 0 && (m.u32((pCoord + 0x20) >>> 0) | 0) === 0) {
         const left = m.u32((pCoord + 0x10) >>> 0) | 0
         const top = m.u32((pCoord + 0x14) >>> 0) | 0
@@ -2151,8 +2163,14 @@ export function REGPOP_PopulateRoomMonsters113c(
           let nCells = Math.imul(cellsY, cellsX) | 0
 
           while (nCells > 0) {
+            if (rcCapPacks && packsSpawnedInRoom >= 48) break
             const denRoll = (stepSeed64Inline(m, (pGame + 0xd0) >>> 0) >>> 0) % 100000
-            if ((denRoll | 0) <= (m.u32((pMonReg + 0x2b8) >>> 0) | 0)) {
+            const baseDen = m.u32((pMonReg + 0x2b8) >>> 0) | 0
+            const effDen =
+              rc !== undefined && rc.densityMult !== 1
+                ? Math.min(25_000, Math.max(0, Math.round(baseDen * rc.densityMult)))
+                : baseDen
+            if ((denRoll | 0) <= effDen) {
               m.setU32(ppMonStatsTxt, 0)
               const nClassId = MONSTER_ChooseMonsterClass113c(
                 m,
@@ -2166,8 +2184,9 @@ export function REGPOP_PopulateRoomMonsters113c(
               const pMonStatsTxt = m.u32(ppMonStatsTxt) >>> 0
               if (pMonStatsTxt === 0) return
 
-              let rarity = MONSTER_RollPackRarityType113c(m, pMonReg, pRoom)
+              let rarity = MONSTER_RollPackRarityType113c(m, pMonReg, pRoom, pGame)
               if (rarity === 1) rarity = 2
+              if (rc !== undefined && rc.allUniqueMon) rarity = 0
 
               // 0x6FC67B9D sub eax, 0; je 0x6FC67C79 (0 -> champion/unique), dec eax; je 0x6FC67C38
               // (1 -> chest/gargoyle; unreachable after the 1 -> 2 remap), else 0x6FC67BAD normal pack.
@@ -2229,6 +2248,7 @@ export function REGPOP_PopulateRoomMonsters113c(
 
               if (spawned !== 0) {
                 bSpawnedAny = 1
+                if (rcCapPacks) packsSpawnedInRoom = (packsSpawnedInRoom + 1) | 0
               }
             }
             nCells = (nCells - 1) | 0
@@ -2540,10 +2560,15 @@ export function MONSTER_RollPackRarityType113c(
   m: Memory113c,
   pMonReg: number,
   pRoom: number,
+  pGame = 0,
 ): number {
   hitD2GameVa113c(0x6FCFF080)
-  const uMax = m.u8((pMonReg + 0x2bd) >>> 0)
-  const uMin = m.u8((pMonReg + 0x2bc) >>> 0)
+  const rc = pGame !== 0 ? getRoomControlKernelState113c(m, pGame) : undefined
+  const champMult = rc !== undefined ? rc.champRatioMult : 1
+  const rawUMax = m.u8((pMonReg + 0x2bd) >>> 0)
+  const rawUMin = m.u8((pMonReg + 0x2bc) >>> 0)
+  const uMax = champMult > 1 ? Math.min(255, Math.round(rawUMax * champMult)) : rawUMax
+  const uMin = champMult > 1 ? Math.min(255, Math.round(rawUMin * champMult)) : rawUMin
   const spawned = m.u8((pMonReg + 0x2c8) >>> 0)
   const pRoomSeed = pRoom !== 0 ? (pRoom + 0x6c) >>> 0 : 0
 
@@ -2552,7 +2577,10 @@ export function MONSTER_RollPackRarityType113c(
     if (totalRooms !== 0) {
       const visited = m.u32((pMonReg + 0x04) >>> 0) | 0
       const roll100 = (stepSeed64Inline(m, pRoomSeed) >>> 0) % 100
-      const quotaPct = Math.trunc(Math.imul(visited, 100) / totalRooms) | 0
+      let quotaPct = Math.trunc(Math.imul(visited, 100) / totalRooms) | 0
+      if (champMult > 1) {
+        quotaPct = Math.min(100, Math.round(quotaPct * champMult)) | 0
+      }
       if ((roll100 | 0) < quotaPct) {
         return 0
       }
@@ -2561,7 +2589,8 @@ export function MONSTER_RollPackRarityType113c(
 
   if (spawned < uMax) {
     const extraRoll = (stepSeed64Inline(m, pRoomSeed) >>> 0) % 100
-    if ((extraRoll | 0) <= 5) {
+    const extraThresh = champMult > 1 ? Math.min(95, Math.round(5 * champMult)) | 0 : 5
+    if ((extraRoll | 0) <= extraThresh) {
       return 0
     }
   }
@@ -3793,6 +3822,10 @@ export function GAME_GetEffectivePlayerCount113c(m: Memory113c, pGame: number): 
       // pGame + 0x1d20 unmapped in compact synthetic fixtures
     }
   }
+  const rc = getRoomControlKernelState113c(m, pGame)
+  if (rc !== undefined && rc.simulatedPlayers > count) {
+    return rc.simulatedPlayers
+  }
   return count
 }
 
@@ -4319,55 +4352,62 @@ export function MONSTER_InitStats113c(
       }
     }
 
+    const rc = getRoomControlKernelState113c(m, pGame)
+    const rcHostile = rc !== undefined ? isRoomControlHostileEnemyMonster113c(m, pUnit) : false
+    if (rc !== undefined && rcHostile && (rc.allAreas85 || rc.alvlBonus > 0)) {
+      if (rc.allAreas85 && mlvl < 85) mlvl = 85
+      if (rc.alvlBonus > 0) mlvl = Math.min(110, (mlvl + rc.alvlBonus) | 0)
+      rc.monAlvlBoostedUnitIds.add(m.u32((pUnit + 0x0c) >>> 0) >>> 0)
+      pruneDeadMonsterTrackingEntries113c(m, pGame, rc)
+    }
+
     STATLIST_CreateEx113c(m, pUnit, 0, pGame, 0x6fcf9470)
     STATLIST_SetUnitStat113c(m, pUnit, 0x0c, mlvl, 0)
     STATLIST_SetUnitStat113c(m, pUnit, 0x64, nPlayers, 0)
 
-    STATLIST_SetUnitStat113c(
-      m,
-      pUnit,
-      0x24,
-      sx16(m.u16((pMonStats + nDiff * 2 + 0x144) >>> 0)),
-      0,
-    )
-    STATLIST_SetUnitStat113c(
-      m,
-      pUnit,
-      0x25,
-      sx16(m.u16((pMonStats + nDiff * 2 + 0x14a) >>> 0)),
-      0,
-    )
-    STATLIST_SetUnitStat113c(
-      m,
-      pUnit,
-      0x27,
-      sx16(m.u16((pMonStats + nDiff * 2 + 0x150) >>> 0)),
-      0,
-    )
-    STATLIST_SetUnitStat113c(
-      m,
-      pUnit,
-      0x29,
-      sx16(m.u16((pMonStats + nDiff * 2 + 0x156) >>> 0)),
-      0,
-    )
-    STATLIST_SetUnitStat113c(
-      m,
-      pUnit,
-      0x2b,
-      sx16(m.u16((pMonStats + nDiff * 2 + 0x15c) >>> 0)),
-      0,
-    )
-    STATLIST_SetUnitStat113c(
-      m,
-      pUnit,
-      0x2d,
-      sx16(m.u16((pMonStats + nDiff * 2 + 0x162) >>> 0)),
-      0,
-    )
+    const rcResDelta = rc !== undefined && rcHostile ? (rc.monResDelta | 0) : 0
+    const clampRes = (v: number): number => {
+      if (rcResDelta === 0) return v
+      const adj = (v + rcResDelta) | 0
+      return adj < -100 ? -100 : adj > 150 ? 150 : adj
+    }
+    const baseRes0 = sx16(m.u16((pMonStats + nDiff * 2 + 0x144) >>> 0))
+    const baseRes1 = sx16(m.u16((pMonStats + nDiff * 2 + 0x14a) >>> 0))
+    const baseRes2 = sx16(m.u16((pMonStats + nDiff * 2 + 0x150) >>> 0))
+    const baseRes3 = sx16(m.u16((pMonStats + nDiff * 2 + 0x156) >>> 0))
+    const baseRes4 = sx16(m.u16((pMonStats + nDiff * 2 + 0x15c) >>> 0))
+    const baseRes5 = sx16(m.u16((pMonStats + nDiff * 2 + 0x162) >>> 0))
+    STATLIST_SetUnitStat113c(m, pUnit, 0x24, clampRes(baseRes0), 0)
+    STATLIST_SetUnitStat113c(m, pUnit, 0x25, clampRes(baseRes1), 0)
+    STATLIST_SetUnitStat113c(m, pUnit, 0x27, clampRes(baseRes2), 0)
+    STATLIST_SetUnitStat113c(m, pUnit, 0x29, clampRes(baseRes3), 0)
+    STATLIST_SetUnitStat113c(m, pUnit, 0x2b, clampRes(baseRes4), 0)
+    STATLIST_SetUnitStat113c(m, pUnit, 0x2d, clampRes(baseRes5), 0)
+    if (rc !== undefined && rcHostile && rcResDelta !== 0) {
+      rc.monOrigResByUnitId.set(m.u32((pUnit + 0x0c) >>> 0) >>> 0, [
+        baseRes0,
+        baseRes1,
+        baseRes2,
+        baseRes3,
+        baseRes4,
+        baseRes5,
+      ])
+      pruneDeadMonsterTrackingEntries113c(m, pGame, rc)
+    }
     STATLIST_SetUnitStat113c(m, pUnit, 0x14, m.u8((pMonStats + nDiff + 0xa3) >>> 0), 0)
-    STATLIST_SetUnitStat113c(m, pUnit, 0x44, 0x64, 0)
-    STATLIST_SetUnitStat113c(m, pUnit, 0x43, 0x4b, 0)
+    if (rc !== undefined && rcHostile && rc.monSpdMult !== 1) {
+      const velDelta = Math.round(75 * (rc.monSpdMult - 1)) | 0
+      const atkDelta = Math.round(100 * (rc.monSpdMult - 1)) | 0
+      const nextAtk = Math.max(25, Math.min(300, (0x64 + atkDelta) | 0))
+      const nextVel = Math.max(25, Math.min(225, (0x4b + velDelta) | 0))
+      STATLIST_SetUnitStat113c(m, pUnit, 0x44, nextAtk, 0)
+      STATLIST_SetUnitStat113c(m, pUnit, 0x43, nextVel, 0)
+      rc.monOrigSpdByUnitId.set(m.u32((pUnit + 0x0c) >>> 0) >>> 0, { vel: 0x4b, atk: 0x64 })
+      pruneDeadMonsterTrackingEntries113c(m, pGame, rc)
+    } else {
+      STATLIST_SetUnitStat113c(m, pUnit, 0x44, 0x64, 0)
+      STATLIST_SetUnitStat113c(m, pUnit, 0x43, 0x4b, 0)
+    }
     STATLIST_SetUnitStat113c(m, pUnit, 0x45, 0x64, 0)
     STATLIST_SetUnitStat113c(m, pUnit, 0x160, 0x80, 0)
 
@@ -4413,6 +4453,10 @@ export function MONSTER_InitStats113c(
     STATLIST_SetUnitStat113c(m, pUnit, 0x4a, hpRegen, 0)
 
     MONSTERS_ApplyClassicConversionStats113c(m, pUnit, dwExpansion, m.u8((pGame + 0x6d) >>> 0))
+
+    if (rc !== undefined && rcHostile && (rc.oneHp || rc.monHpMult !== 1)) {
+      applyRoomControlMonsterSpawnHpHook113c(m, pUnit, rc)
+    }
 
     const pModStatList =
       STATLIST_AllocList113c(
@@ -4488,6 +4532,10 @@ export function MONSTER_InitStats113c(
     }
 
     MONSTER_EquipMonEquipItems113c(m, pUnit, pGame, 0, mlvl, 1)
+
+    if (rc !== undefined && rcHostile && rc.monChaosAura !== null) {
+      applyRoomControlMonsterSpawnAuraHook113c(m, pGame, pUnit, mlvl, rc)
+    }
   } finally {
     regpopStackPtr = sp
   }

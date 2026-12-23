@@ -6,11 +6,13 @@
 
 import { createConnection } from 'node:net'
 import { describe, expect, it } from 'vitest'
+import { FakeClock } from '../../src/netproto/core/clock.ts'
 import {
   BncsCreateAccountError,
   BncsCreateAccountStatus,
   ClosedError,
   ProtocolError,
+  REALM_GAME_FRAME_FLAG_RESUME,
   REALM_GAME_FRAME_HEADER_SIZE,
   REALM_GAME_FRAME_MAGIC,
   REALM_GAME_FRAME_MAX_PAYLOAD,
@@ -26,9 +28,11 @@ import {
   decodeRealmGameFrame,
   encodeD2gsCompressedPackets,
   encodeRealmBase64,
+  encodeRealmGameAckC2s,
   encodeRealmGameControlS2c,
   encodeRealmGameFrame,
   encodeRealmGameHelloS2c,
+  encodeRealmGameResumeHelloC2s,
   encodeRealmPathSegment,
   hydrateRealmCharacterSummary,
   isMonotonicRealmGameSeq,
@@ -46,10 +50,15 @@ import {
   type ChatEvent,
   type CloseReason,
   type D2OnlineSessionLost,
+  type RealmChangePasswordRequest,
+  type RealmChangePasswordResponse,
   type RealmCharacterSummaryJson,
   type RealmFetchFn,
   type RealmFetchRequestInit,
   type RealmFetchResponseLike,
+  type RealmGameHelloS2c,
+  type RealmGameResumeEvent,
+  type RealmSessionResumeConfig,
   type RealmWebSocketCtor,
   type RealmWebSocketLike,
 } from '../../src/netproto/index.ts'
@@ -1380,6 +1389,603 @@ describe('createRealmOnlineFlow (hermetic mock fetch + WS)', () => {
     await expect(badPathFlow.joinGame('defer1')).rejects.toBeInstanceOf(ProtocolError)
     await badPathFlow.close()
   })
+
+  it('changePassword: keepCurrentSession true/default, 401 INVALID_CREDENTIALS non-loss, 401 UNAUTHENTICATED/SESSION_EXPIRED loss, 429 retryAfterMs', async () => {
+    const backend = createHermeticBackend()
+    let mode:
+      | 'ok_keep'
+      | 'ok_upgraded'
+      | 'wrong_pw'
+      | 'unauth'
+      | 'expired'
+      | 'rate_limited' = 'ok_keep'
+    const cpCalls: Array<{
+      readonly method: string
+      readonly auth?: string | undefined
+      readonly body: RealmChangePasswordRequest
+    }> = []
+
+    const fetchFn: RealmFetchFn = async (url, init) => {
+      const parsed = new URL(url)
+      if (parsed.pathname === '/api/v1/auth/change-password') {
+        const body = JSON.parse(init?.body ?? '{}') as RealmChangePasswordRequest
+        cpCalls.push({
+          method: (init?.method ?? 'GET').toUpperCase(),
+          auth: init?.headers?.Authorization,
+          body,
+        })
+        if (mode === 'wrong_pw') {
+          return makeJsonResponse(401, {
+            ok: false,
+            code: 'INVALID_CREDENTIALS',
+            message: 'Invalid current password',
+          })
+        }
+        if (mode === 'unauth') {
+          return makeJsonResponse(401, {
+            ok: false,
+            code: 'UNAUTHENTICATED',
+            message: 'Session has been revoked',
+          })
+        }
+        if (mode === 'expired') {
+          return makeJsonResponse(401, {
+            ok: false,
+            code: 'SESSION_EXPIRED',
+            message: 'Session has expired',
+          })
+        }
+        if (mode === 'rate_limited') {
+          return makeJsonResponse(429, {
+            ok: false,
+            code: 'RATE_LIMITED',
+            message: 'Too many requests, please try again later',
+            retryAfterMs: 12_500,
+          })
+        }
+        return makeJsonResponse(200, {
+          ok: true,
+          account: { username: 'alice', createdAt: 1000, lastLoginAt: 2000, banned: false },
+          revokedSessions: 2,
+          closedChatSockets: 1,
+          currentSessionRevoked: false,
+          ...(mode === 'ok_upgraded' ? { upgradedFromLegacyHash: true } : {}),
+        })
+      }
+      return backend.fetchFn(url, init)
+    }
+
+    // 0. Unauthenticated call rejects with ProtocolError without hitting HTTP
+    const unauthFlow = createRealmOnlineFlow({
+      baseUrl: 'https://realm.example.test',
+      fetchFn,
+      WebSocketCtor: backend.WebSocketCtor,
+    })
+    await expect(unauthFlow.changePassword('old1', 'new1')).rejects.toBeInstanceOf(ProtocolError)
+    expect(cpCalls).toHaveLength(0)
+
+    // 1. Authenticated flow with active /ws/chat
+    const flow = createRealmOnlineFlow({
+      baseUrl: 'https://realm.example.test',
+      fetchFn,
+      WebSocketCtor: backend.WebSocketCtor,
+    })
+    const lostEvents: D2OnlineSessionLost[] = []
+    flow.onSessionLost((ev) => lostEvents.push(ev))
+
+    await flow.loginOrRegister('alice', 'pass123', { register: true })
+    await flow.enterRealm()
+    await flow.enterChat()
+    const chatWs = backend.wsInstances[0]!
+    expect(chatWs.readyState).toBe(1)
+
+    // 2. Default (omitted keepCurrentSession) -> 200 OK keeps state, account, token, and /ws/chat
+    mode = 'ok_keep'
+    const resKeep: RealmChangePasswordResponse = await flow.changePassword('pass123', 'NewPass2')
+    expect(cpCalls[0]).toEqual({
+      method: 'POST',
+      auth: 'Bearer secret-bearer-token-xyz',
+      body: { currentPassword: 'pass123', newPassword: 'NewPass2' },
+    })
+    expect(Object.hasOwn(cpCalls[0]!.body, 'keepCurrentSession')).toBe(false)
+    expect(resKeep).toMatchObject({
+      account: { username: 'alice', createdAt: 1000, lastLoginAt: 2000, banned: false },
+      revokedSessions: 2,
+      closedChatSockets: 1,
+      currentSessionRevoked: false,
+    })
+    expect(resKeep.upgradedFromLegacyHash).toBeUndefined()
+    expect(flow.state).toBe('realm_ready')
+    expect(flow.account?.username).toBe('alice')
+    expect(flow.sessionLost).toBeNull()
+    expect(lostEvents).toHaveLength(0)
+    expect(chatWs.readyState).toBe(1)
+    // Subsequent authenticated API calls still work with existing bearer token
+    await expect(flow.listCharacters()).resolves.toEqual([])
+
+    // 3. Explicit keepCurrentSession: true with legacy upgrade flag
+    mode = 'ok_upgraded'
+    const resUpgraded = await flow.changePassword('NewPass2', 'NewPass3', {
+      keepCurrentSession: true,
+    })
+    expect(cpCalls[1]!.body).toEqual({
+      currentPassword: 'NewPass2',
+      newPassword: 'NewPass3',
+      keepCurrentSession: true,
+    })
+    expect(resUpgraded.upgradedFromLegacyHash).toBe(true)
+    expect(flow.state).toBe('realm_ready')
+    expect(lostEvents).toHaveLength(0)
+
+    // 4. 401 INVALID_CREDENTIALS (wrong currentPassword) MUST NOT trigger session loss or close /ws/chat!
+    mode = 'wrong_pw'
+    await expect(flow.changePassword('WrongPass', 'NewPass4')).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof RealmApiError &&
+        err.code === 'INVALID_CREDENTIALS' &&
+        err.status === 401,
+    )
+    expect(flow.state).toBe('realm_ready')
+    expect(flow.sessionLost).toBeNull()
+    expect(lostEvents).toHaveLength(0)
+    expect(chatWs.readyState).toBe(1)
+    await expect(flow.listCharacters()).resolves.toEqual([])
+
+    // 5. 429 RATE_LIMITED propagates retryAfterMs without tearing down session
+    mode = 'rate_limited'
+    await expect(flow.changePassword('NewPass3', 'NewPass4')).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof RealmApiError &&
+        err.code === 'RATE_LIMITED' &&
+        err.status === 429 &&
+        err.retryAfterMs === 12_500,
+    )
+    expect(flow.state).toBe('realm_ready')
+    expect(flow.sessionLost).toBeNull()
+    expect(lostEvents).toHaveLength(0)
+    expect(chatWs.readyState).toBe(1)
+
+    // 6. 401 UNAUTHENTICATED triggers onSessionLost exactly once and transitions to closed
+    mode = 'unauth'
+    await expect(flow.changePassword('NewPass3', 'NewPass4')).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof RealmApiError && err.code === 'UNAUTHENTICATED' && err.status === 401,
+    )
+    expect(lostEvents).toHaveLength(1)
+    expect(flow.sessionLost).toEqual(lostEvents[0])
+    expect(flow.state).toBe('closed')
+    expect(chatWs.readyState).toBe(3)
+
+    // 7. 401 SESSION_EXPIRED on a fresh flow ALSO triggers onSessionLost
+    const expFlow = createRealmOnlineFlow({
+      baseUrl: 'https://realm.example.test',
+      fetchFn,
+      WebSocketCtor: backend.WebSocketCtor,
+    })
+    const expLost: D2OnlineSessionLost[] = []
+    expFlow.onSessionLost((ev) => expLost.push(ev))
+    await expFlow.login('alice', 'pass123')
+    await expFlow.enterRealm()
+    mode = 'expired'
+    await expect(expFlow.changePassword('NewPass3', 'NewPass4')).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof RealmApiError && err.code === 'SESSION_EXPIRED' && err.status === 401,
+    )
+    expect(expLost).toHaveLength(1)
+    expect(expFlow.state).toBe('closed')
+  })
+
+  it('changePassword(keepCurrentSession: false): handles early /ws/chat 4001 close before HTTP 200 OK cleanly with 0 sessionLost & 0 logout calls, and replays genuine chat drops on non-revoking/failed calls', async () => {
+    // Part A: keepCurrentSession: false with active /ws/chat receiving serverClose(4001) BEFORE HTTP 200 OK resolves!
+    {
+      const backend = createHermeticBackend()
+      let resolveChangeHttp!: (res: RealmFetchResponseLike) => void
+      let notifyHttpEntered!: () => void
+      const httpEntered = new Promise<void>((res) => {
+        notifyHttpEntered = res
+      })
+
+      const fetchFn: RealmFetchFn = async (url, init) => {
+        if (new URL(url).pathname === '/api/v1/auth/change-password') {
+          notifyHttpEntered()
+          return await new Promise<RealmFetchResponseLike>((res) => {
+            resolveChangeHttp = res
+          })
+        }
+        return backend.fetchFn(url, init)
+      }
+
+      const flow = createRealmOnlineFlow({
+        baseUrl: 'https://realm.example.test',
+        fetchFn,
+        WebSocketCtor: backend.WebSocketCtor,
+      })
+      const lostEvents: D2OnlineSessionLost[] = []
+      flow.onSessionLost((ev) => lostEvents.push(ev))
+
+      await flow.loginOrRegister('alice', 'pass123', { register: true })
+      await flow.enterRealm()
+      await flow.enterChat()
+      const chatWs = backend.wsInstances[0]!
+      expect(chatWs.readyState).toBe(1)
+
+      const changePromise = flow.changePassword('pass123', 'RevokeAllPw2', {
+        keepCurrentSession: false,
+      })
+      await httpEntered
+
+      // Server pushes /ws/chat error + close(4001) BEFORE HTTP 200 OK arrives!
+      chatWs.serverSend(
+        JSON.stringify({ type: 'error', code: 'UNAUTHENTICATED', message: 'Password changed' }),
+      )
+      chatWs.serverClose(4001, 'Password changed')
+      chatWs.serverError()
+      // Must NOT have fired onSessionLost or aborted the in-flight HTTP request
+      expect(lostEvents).toHaveLength(0)
+
+      resolveChangeHttp(
+        makeJsonResponse(200, {
+          ok: true,
+          account: { username: 'alice', createdAt: 1000, lastLoginAt: 2000, banned: false },
+          revokedSessions: 1,
+          closedChatSockets: 1,
+          currentSessionRevoked: true,
+        }),
+      )
+
+      const res = await changePromise
+      expect(res.currentSessionRevoked).toBe(true)
+      expect(res.revokedSessions).toBe(1)
+      expect(res.closedChatSockets).toBe(1)
+      expect(flow.state).toBe('closed')
+      expect(flow.account).toBeNull()
+      expect(flow.sessionLost).toBeNull()
+      expect(lostEvents).toHaveLength(0)
+      expect(chatWs.readyState).toBe(3)
+      // Must NOT issue a redundant /api/v1/auth/logout call after server already revoked all sessions
+      expect(backend.getLogoutCount()).toBe(0)
+    }
+
+    // Part B: Genuine /ws/chat drop during a FAILED (401 INVALID_CREDENTIALS) or keepCurrentSession: true call
+    //         MUST be replayed to onSessionLost once changePassword settles (never swallowed!).
+    for (const outcome of ['wrong_pw', 'keep_true'] as const) {
+      const backend = createHermeticBackend()
+      let resolveChangeHttp!: (res: RealmFetchResponseLike) => void
+      let notifyHttpEntered!: () => void
+      const httpEntered = new Promise<void>((res) => {
+        notifyHttpEntered = res
+      })
+
+      const fetchFn: RealmFetchFn = async (url, init) => {
+        if (new URL(url).pathname === '/api/v1/auth/change-password') {
+          notifyHttpEntered()
+          return await new Promise<RealmFetchResponseLike>((res) => {
+            resolveChangeHttp = res
+          })
+        }
+        return backend.fetchFn(url, init)
+      }
+
+      const flow = createRealmOnlineFlow({
+        baseUrl: 'https://realm.example.test',
+        fetchFn,
+        WebSocketCtor: backend.WebSocketCtor,
+      })
+      const lostEvents: D2OnlineSessionLost[] = []
+      flow.onSessionLost((ev) => lostEvents.push(ev))
+
+      await flow.loginOrRegister('alice', 'pass123', { register: true })
+      await flow.enterRealm()
+      await flow.enterChat()
+      const chatWs = backend.wsInstances[0]!
+
+      const cpPromise = flow.changePassword('pass123', 'NewPass5', { keepCurrentSession: true })
+      await httpEntered
+
+      // Genuine mid-request chat socket drop
+      chatWs.serverClose(1006, 'network reset')
+      expect(lostEvents).toHaveLength(0)
+
+      if (outcome === 'wrong_pw') {
+        resolveChangeHttp(
+          makeJsonResponse(401, {
+            ok: false,
+            code: 'INVALID_CREDENTIALS',
+            message: 'Invalid current password',
+          }),
+        )
+        await expect(cpPromise).rejects.toSatisfy(
+          (err: unknown) => err instanceof RealmApiError && err.code === 'INVALID_CREDENTIALS',
+        )
+      } else {
+        resolveChangeHttp(
+          makeJsonResponse(200, {
+            ok: true,
+            account: { username: 'alice', createdAt: 1000, lastLoginAt: 2000, banned: false },
+            revokedSessions: 0,
+            closedChatSockets: 0,
+            currentSessionRevoked: false,
+          }),
+        )
+        const okRes = await cpPromise
+        expect(okRes.currentSessionRevoked).toBe(false)
+      }
+
+      // Deferred genuine drop MUST have been replayed once changePassword settled!
+      expect(lostEvents).toHaveLength(1)
+      expect(lostEvents[0]!.session).toBe('bncs')
+      expect(flow.state).toBe('closed')
+      expect(flow.sessionLost).toEqual(lostEvents[0])
+    }
+  })
+
+  it('changePassword (keepCurrentSession: false): concurrent 401 UNAUTHENTICATED or pre-auth chat rejection before 200 OK must not abort winning call or fire spurious sessionLost', async () => {
+    // Case 1: Double-click concurrent flow.changePassword(keepCurrentSession: false) where Call 2's
+    //         401 UNAUTHENTICATED arrives BEFORE Call 1's winning 200 OK.
+    {
+      const backend = createHermeticBackend()
+      const cpResolvers: Array<(res: RealmFetchResponseLike) => void> = []
+      const fetchFn: RealmFetchFn = async (url, init) => {
+        if (new URL(url).pathname === '/api/v1/auth/change-password') {
+          return await new Promise<RealmFetchResponseLike>((res) => {
+            cpResolvers.push(res)
+          })
+        }
+        return backend.fetchFn(url, init)
+      }
+
+      const flow = createRealmOnlineFlow({
+        baseUrl: 'https://realm.example.test',
+        fetchFn,
+        WebSocketCtor: backend.WebSocketCtor,
+      })
+      const lostEvents: D2OnlineSessionLost[] = []
+      flow.onSessionLost((ev) => lostEvents.push(ev))
+
+      await flow.loginOrRegister('alice', 'pass123', { register: true })
+      await flow.enterRealm()
+      await flow.enterChat()
+      const chatWs = backend.wsInstances[0]!
+
+      const p1 = flow.changePassword('pass123', 'RevokeAllA1!', { keepCurrentSession: false })
+      const p2 = flow.changePassword('pass123', 'RevokeAllB2!', { keepCurrentSession: false })
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(cpResolvers).toHaveLength(2)
+
+      // Server processes p1 (closes chat 4001), then p2 returns 401 UNAUTHENTICATED BEFORE p1's 200 OK arrives
+      chatWs.serverClose(4001, 'Password changed')
+      cpResolvers[1]!(
+        makeJsonResponse(401, {
+          ok: false,
+          code: 'UNAUTHENTICATED',
+          message: 'Invalid session token',
+        }),
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+      cpResolvers[0]!(
+        makeJsonResponse(200, {
+          ok: true,
+          account: { username: 'alice', createdAt: 1000, lastLoginAt: 2000, banned: false },
+          revokedSessions: 1,
+          closedChatSockets: 1,
+          currentSessionRevoked: true,
+        }),
+      )
+
+      const [r1, r2] = await Promise.allSettled([p1, p2])
+      expect(r1.status).toBe('fulfilled')
+      if (r1.status === 'fulfilled') {
+        expect(r1.value.currentSessionRevoked).toBe(true)
+      }
+      expect(r2.status).toBe('rejected')
+      expect(flow.state).toBe('closed')
+      expect(flow.account).toBeNull()
+      expect(flow.sessionLost).toBeNull()
+      expect(lostEvents).toHaveLength(0)
+    }
+
+    // Case 2: Concurrent lobby request (listGames) returns 401 UNAUTHENTICATED after server revokes
+    //         session, arriving BEFORE changePassword(keepCurrentSession: false) receives 200 OK.
+    {
+      const backend = createHermeticBackend()
+      let resolveCp!: (res: RealmFetchResponseLike) => void
+      let resolveGames!: (res: RealmFetchResponseLike) => void
+      const fetchFn: RealmFetchFn = async (url, init) => {
+        const pathname = new URL(url).pathname
+        if (pathname === '/api/v1/auth/change-password') {
+          return await new Promise<RealmFetchResponseLike>((res) => {
+            resolveCp = res
+          })
+        }
+        if (pathname === '/api/v1/games') {
+          return await new Promise<RealmFetchResponseLike>((res) => {
+            resolveGames = res
+          })
+        }
+        return backend.fetchFn(url, init)
+      }
+
+      const flow = createRealmOnlineFlow({
+        baseUrl: 'https://realm.example.test',
+        fetchFn,
+        WebSocketCtor: backend.WebSocketCtor,
+      })
+      const lostEvents: D2OnlineSessionLost[] = []
+      flow.onSessionLost((ev) => lostEvents.push(ev))
+
+      await flow.loginOrRegister('alice', 'pass123', { register: true })
+      await flow.enterRealm()
+
+      const cpPromise = flow.changePassword('pass123', 'RevokeAllC3!', {
+        keepCurrentSession: false,
+      })
+      const gamesPromise = flow.listGames()
+      await Promise.resolve()
+      await Promise.resolve()
+
+      resolveGames(
+        makeJsonResponse(401, {
+          ok: false,
+          code: 'UNAUTHENTICATED',
+          message: 'Session has been revoked',
+        }),
+      )
+      await Promise.resolve()
+      await Promise.resolve()
+      resolveCp(
+        makeJsonResponse(200, {
+          ok: true,
+          account: { username: 'alice', createdAt: 1000, lastLoginAt: 2000, banned: false },
+          revokedSessions: 1,
+          closedChatSockets: 0,
+          currentSessionRevoked: true,
+        }),
+      )
+
+      const [cpRes, gamesRes] = await Promise.allSettled([cpPromise, gamesPromise])
+      expect(cpRes.status).toBe('fulfilled')
+      if (cpRes.status === 'fulfilled') {
+        expect(cpRes.value.currentSessionRevoked).toBe(true)
+      }
+      expect(gamesRes.status).toBe('rejected')
+      expect(flow.state).toBe('closed')
+      expect(flow.sessionLost).toBeNull()
+      expect(lostEvents).toHaveLength(0)
+    }
+
+    // Case 3: Pre-auth flow.enterChat() receives UNAUTHENTICATED + 4001 close before
+    //         changePassword(keepCurrentSession: false) receives 200 OK.
+    {
+      const backend = createHermeticBackend()
+      let resolveCp!: (res: RealmFetchResponseLike) => void
+      let preAuthChatWs: FakeRealmWebSocket | null = null
+      const fetchFn: RealmFetchFn = async (url, init) => {
+        if (new URL(url).pathname === '/api/v1/auth/change-password') {
+          return await new Promise<RealmFetchResponseLike>((res) => {
+            resolveCp = res
+          })
+        }
+        return backend.fetchFn(url, init)
+      }
+      const PreAuthWsCtor: RealmWebSocketCtor = class extends FakeRealmWebSocket {
+        constructor(url: string) {
+          super(url)
+          preAuthChatWs = this
+          queueMicrotask(() => this.serverOpen())
+        }
+      } as unknown as RealmWebSocketCtor
+
+      const flow = createRealmOnlineFlow({
+        baseUrl: 'https://realm.example.test',
+        fetchFn,
+        WebSocketCtor: PreAuthWsCtor,
+      })
+      const lostEvents: D2OnlineSessionLost[] = []
+      flow.onSessionLost((ev) => lostEvents.push(ev))
+
+      await flow.loginOrRegister('alice', 'pass123', { register: true })
+      const chatPromise = flow.enterChat()
+      const cpPromise = flow.changePassword('pass123', 'RevokeAllD4!', {
+        keepCurrentSession: false,
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(preAuthChatWs).not.toBeNull()
+
+      preAuthChatWs!.serverSend(
+        JSON.stringify({
+          type: 'error',
+          code: 'UNAUTHENTICATED',
+          message: 'Invalid or expired session token',
+        }),
+      )
+      preAuthChatWs!.serverClose(4001, 'UNAUTHENTICATED')
+      await Promise.resolve()
+      await Promise.resolve()
+      resolveCp(
+        makeJsonResponse(200, {
+          ok: true,
+          account: { username: 'alice', createdAt: 1000, lastLoginAt: 2000, banned: false },
+          revokedSessions: 1,
+          closedChatSockets: 0,
+          currentSessionRevoked: true,
+        }),
+      )
+
+      const [cpRes, chatRes] = await Promise.allSettled([cpPromise, chatPromise])
+      expect(cpRes.status).toBe('fulfilled')
+      expect(chatRes.status).toBe('rejected')
+      expect(flow.state).toBe('closed')
+      expect(flow.sessionLost).toBeNull()
+      expect(lostEvents).toHaveLength(0)
+    }
+
+    // Case 4: Genuine concurrent 401 UNAUTHENTICATED during a FAILED or keepCurrentSession: true
+    //         changePassword MUST still replay onSessionLost once changePassword settles.
+    {
+      const backend = createHermeticBackend()
+      let resolveCp!: (res: RealmFetchResponseLike) => void
+      let resolveGames!: (res: RealmFetchResponseLike) => void
+      const fetchFn: RealmFetchFn = async (url, init) => {
+        const pathname = new URL(url).pathname
+        if (pathname === '/api/v1/auth/change-password') {
+          return await new Promise<RealmFetchResponseLike>((res) => {
+            resolveCp = res
+          })
+        }
+        if (pathname === '/api/v1/games') {
+          return await new Promise<RealmFetchResponseLike>((res) => {
+            resolveGames = res
+          })
+        }
+        return backend.fetchFn(url, init)
+      }
+
+      const flow = createRealmOnlineFlow({
+        baseUrl: 'https://realm.example.test',
+        fetchFn,
+        WebSocketCtor: backend.WebSocketCtor,
+      })
+      const lostEvents: D2OnlineSessionLost[] = []
+      flow.onSessionLost((ev) => lostEvents.push(ev))
+
+      await flow.loginOrRegister('alice', 'pass123', { register: true })
+      await flow.enterRealm()
+
+      const cpPromise = flow.changePassword('wrongpw', 'KeepTryE5!', { keepCurrentSession: true })
+      const gamesPromise = flow.listGames()
+      await Promise.resolve()
+      await Promise.resolve()
+
+      resolveGames(
+        makeJsonResponse(401, {
+          ok: false,
+          code: 'UNAUTHENTICATED',
+          message: 'Session has been revoked',
+        }),
+      )
+      await Promise.resolve()
+      resolveCp(
+        makeJsonResponse(401, {
+          ok: false,
+          code: 'INVALID_CREDENTIALS',
+          message: 'Invalid current password',
+        }),
+      )
+
+      await expect(gamesPromise).rejects.toSatisfy(
+        (err: unknown) => err instanceof RealmApiError && err.code === 'UNAUTHENTICATED',
+      )
+      await expect(cpPromise).rejects.toSatisfy(
+        (err: unknown) => err instanceof RealmApiError && err.code === 'INVALID_CREDENTIALS',
+      )
+      expect(lostEvents).toHaveLength(1)
+      expect(flow.state).toBe('closed')
+      expect(flow.sessionLost).toEqual(lostEvents[0])
+    }
+  })
 })
 
 // ─── 4. Standalone Mock Realm API Server Loopback Smoke Test ─────────────────
@@ -1576,4 +2182,925 @@ describe('mock-realm-api-server loopback integration', () => {
       await server.close()
     }
   }, 15_000)
+})
+
+// ─── 5. Issue #2200: Client Session Resume & 0x03 ACK Watermark ──────────────
+
+describe('Issue #2200: Client Session Resume & 0x03 ACK Watermark', () => {
+  const RESUME_SID = 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff'
+  const RESUME_SID_BYTES = uuidStringToBytes(RESUME_SID)
+
+  function createResumeMockFlowEnv(opts: {
+    readonly clock: FakeClock
+    readonly initialResumeToken?: string | undefined
+    readonly initialResumeGraceMs?: number | undefined
+    readonly sessionResume?: RealmSessionResumeConfig | undefined
+    readonly onResumeHello?: (
+      ws: FakeRealmWebSocket,
+      body: Record<string, unknown>,
+      attemptIndex: number,
+      nextServerSeq: () => number,
+    ) => void
+    readonly autoOpenReconnect?: boolean | undefined
+  }) {
+    const gameSockets: FakeRealmWebSocket[] = []
+    let serverSeq = 0
+    let resumeAttemptCounter = 0
+
+    const nextServerSeq = (): number => {
+      serverSeq = nextRealmGameSeq(serverSeq)
+      return serverSeq
+    }
+
+    const fetchFn: RealmFetchFn = async (url: string, init?: RealmFetchRequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase()
+      const path = new URL(url).pathname
+      if (method === 'POST' && path === '/api/v1/auth/login') {
+        return makeJsonResponse(200, {
+          ok: true,
+          sessionToken: 'resume-bearer-tok',
+          expiresAt: opts.clock.now() + 3_600_000,
+          account: { id: 'acc-r1', username: 'resumer' },
+        })
+      }
+      if (method === 'POST' && path === '/api/v1/auth/logout') {
+        return makeJsonResponse(200, { ok: true })
+      }
+      if (method === 'GET' && path === '/api/v1/realms') {
+        return makeJsonResponse(200, {
+          ok: true,
+          realms: [{ id: 1, title: 'Sanctuary', description: 'Primary' }],
+        })
+      }
+      if (method === 'GET' && path === '/api/v1/characters') {
+        return makeJsonResponse(200, { ok: true, characters: [] })
+      }
+      if (method === 'POST' && path === '/api/v1/characters') {
+        return makeJsonResponse(201, {
+          ok: true,
+          character: {
+            name: 'ResumeSorc',
+            charClass: 1,
+            level: 1,
+            hardcore: false,
+            dead: false,
+            expansion: true,
+            ladder: false,
+            act: 1,
+            difficulty: 0,
+            progression: 0,
+            expiresAt: 1_900_000_000,
+            equipmentGraphics: encodeRealmBase64(new Uint8Array(9)),
+            rawStatString: encodeRealmBase64(new Uint8Array([0x84, 0x80, 0x01])),
+          },
+        })
+      }
+      if (method === 'POST' && path.endsWith('/select')) {
+        return makeJsonResponse(200, {
+          ok: true,
+          character: {
+            name: 'ResumeSorc',
+            charClass: 1,
+            level: 1,
+            hardcore: false,
+            dead: false,
+            expansion: true,
+            ladder: false,
+            act: 1,
+            difficulty: 0,
+            progression: 0,
+            expiresAt: 1_900_000_000,
+            equipmentGraphics: encodeRealmBase64(new Uint8Array(9)),
+            rawStatString: encodeRealmBase64(new Uint8Array([0x84, 0x80, 0x01])),
+          },
+        })
+      }
+      if (method === 'POST' && path === '/api/v1/games') {
+        return makeJsonResponse(201, { ok: true, gameId: 101, name: 'resgame' })
+      }
+      if (method === 'POST' && path.endsWith('/join')) {
+        return makeJsonResponse(200, {
+          ok: true,
+          gameId: 101,
+          gameToken: 0x0102_0304,
+          gameSessionId: RESUME_SID,
+          wsGamePath: '/ws/game',
+          expiresAt: opts.clock.now() + 30_000,
+        })
+      }
+      return makeJsonResponse(404, { ok: false, code: 'NOT_FOUND', message: path })
+    }
+
+    const WebSocketCtor = class extends FakeRealmWebSocket {
+      constructor(url: string) {
+        super(url, (ws, data) => {
+          if (!url.endsWith('/ws/game') || !(data instanceof Uint8Array)) return
+          const frame = decodeRealmGameFrame(data)
+          if (frame.frameType === RealmGameFrameType.HELLO) {
+            const body = JSON.parse(new TextDecoder().decode(frame.payload)) as Record<string, unknown>
+            if ((frame.flags & REALM_GAME_FRAME_FLAG_RESUME) !== 0) {
+              resumeAttemptCounter++
+              opts.onResumeHello?.(ws, body, resumeAttemptCounter, nextServerSeq)
+              return
+            }
+            const helloReply: RealmGameHelloS2c = {
+              ok: true,
+              gameId: 101,
+              ...(opts.initialResumeToken !== undefined ? { resumeToken: opts.initialResumeToken } : {}),
+              ...(opts.initialResumeGraceMs !== undefined
+                ? { resumeGraceMs: opts.initialResumeGraceMs }
+                : {}),
+            }
+            ws.serverSend(encodeRealmGameHelloS2c(RESUME_SID_BYTES, helloReply))
+            ws.serverSend(
+              encodeRealmGameFrame({
+                frameType: RealmGameFrameType.DATA,
+                seq: nextServerSeq(),
+                ackSeq: 0,
+                sessionId: RESUME_SID_BYTES,
+                payload: new Uint8Array([0xaf, 0x01]),
+              }),
+            )
+            return
+          }
+          if (frame.frameType === RealmGameFrameType.DATA) {
+            const op = frame.payload[0]
+            if (op === 0x68) {
+              for (const b of encodeD2gsCompressedPackets([
+                buildS2c0x01GameFlags(0, true, false),
+                new Uint8Array([0x00]),
+                new Uint8Array([0x02]),
+              ])) {
+                ws.serverSend(
+                  encodeRealmGameFrame({
+                    frameType: RealmGameFrameType.DATA,
+                    seq: nextServerSeq(),
+                    ackSeq: frame.seq,
+                    sessionId: RESUME_SID_BYTES,
+                    payload: b,
+                  }),
+                )
+              }
+            } else if (op === 0x6b) {
+              for (const b of encodeD2gsCompressedPackets([
+                buildS2c0x03LoadAct(0, 0x1122_3344, 1, 0x5566_7788),
+                new Uint8Array([0x04]),
+              ])) {
+                ws.serverSend(
+                  encodeRealmGameFrame({
+                    frameType: RealmGameFrameType.DATA,
+                    seq: nextServerSeq(),
+                    ackSeq: frame.seq,
+                    sessionId: RESUME_SID_BYTES,
+                    payload: b,
+                  }),
+                )
+              }
+            }
+          }
+        })
+        if (url.endsWith('/ws/game')) {
+          gameSockets.push(this)
+          const isInitial = gameSockets.length === 1
+          if (isInitial || opts.autoOpenReconnect !== false) {
+            queueMicrotask(() => {
+              if (this.readyState === 0) this.serverOpen()
+            })
+          }
+        }
+      }
+    } as unknown as RealmWebSocketCtor
+
+    const flow = createRealmOnlineFlow({
+      baseUrl: 'https://realm.example.test',
+      clock: opts.clock,
+      fetchFn,
+      WebSocketCtor,
+      ...(opts.sessionResume !== undefined ? { sessionResume: opts.sessionResume } : {}),
+    })
+
+    return {
+      flow,
+      gameSockets,
+      getServerSeq: () => serverSeq,
+      nextServerSeq,
+      async enterIngame() {
+        await flow.login('resumer', 'pw')
+        await flow.enterRealm()
+        await flow.createCharacter({ name: 'ResumeSorc', classId: 1 })
+        await flow.selectCharacter('ResumeSorc')
+        await flow.createGame({ name: 'resgame', difficulty: 0 })
+        return await flow.joinGame('resgame')
+      },
+    }
+  }
+
+  it('roundtrips encodeRealmGameResumeHelloC2s, encodeRealmGameAckC2s, and encodeRealmGameHelloS2c options', () => {
+    const resumeWire = encodeRealmGameResumeHelloC2s(RESUME_SID_BYTES, {
+      sessionToken: 'sess-tok',
+      gameSessionId: RESUME_SID,
+      gameId: 42,
+      charName: 'NovaSorc',
+      version: REALM_GAME_PROTOCOL_VERSION_113C,
+      resumeToken: 'res-tok-1',
+      lastAckSeq: 0x0000_007b,
+    })
+    const decodedResume = decodeRealmGameFrame(resumeWire)
+    expect(decodedResume.frameType).toBe(RealmGameFrameType.HELLO)
+    expect(decodedResume.flags).toBe(REALM_GAME_FRAME_FLAG_RESUME)
+    expect(decodedResume.seq).toBe(0)
+    expect(decodedResume.ackSeq).toBe(0x7b)
+    expect(realmSessionIdsEqual(decodedResume.sessionId, RESUME_SID_BYTES)).toBe(true)
+    expect(JSON.parse(new TextDecoder().decode(decodedResume.payload))).toEqual({
+      sessionToken: 'sess-tok',
+      gameSessionId: RESUME_SID,
+      gameId: 42,
+      charName: 'NovaSorc',
+      version: REALM_GAME_PROTOCOL_VERSION_113C,
+      resumeToken: 'res-tok-1',
+      lastAckSeq: 0x7b,
+    })
+
+    const ackWire = encodeRealmGameAckC2s(RESUME_SID_BYTES, 0xffff_fffe)
+    const decodedAck = decodeRealmGameFrame(ackWire)
+    expect(decodedAck.frameType).toBe(RealmGameFrameType.ACK)
+    expect(decodedAck.flags).toBe(0)
+    expect(decodedAck.seq).toBe(0)
+    expect(decodedAck.ackSeq).toBe(0xffff_fffe)
+    expect(decodedAck.payload.byteLength).toBe(0)
+
+    const s2cResumed = decodeRealmGameFrame(
+      encodeRealmGameHelloS2c(
+        RESUME_SID_BYTES,
+        {
+          ok: true,
+          gameId: 42,
+          resumed: true,
+          resumeToken: 'res-tok-2',
+          resumeGraceMs: 30_000,
+          serverSeq: 99,
+          serverAckSeq: 17,
+        },
+        { flags: REALM_GAME_FRAME_FLAG_RESUME, ackSeq: 17 },
+      ),
+    )
+    expect(s2cResumed.frameType).toBe(RealmGameFrameType.HELLO)
+    expect(s2cResumed.flags).toBe(REALM_GAME_FRAME_FLAG_RESUME)
+    expect(s2cResumed.ackSeq).toBe(17)
+    expect(JSON.parse(new TextDecoder().decode(s2cResumed.payload))).toEqual({
+      ok: true,
+      gameId: 42,
+      resumed: true,
+      resumeToken: 'res-tok-2',
+      resumeGraceMs: 30_000,
+      serverSeq: 99,
+      serverAckSeq: 17,
+    })
+
+    // Backwards-compatible 2-arg call defaults to flags=0, ackSeq=0.
+    const s2cPlain = decodeRealmGameFrame(
+      encodeRealmGameHelloS2c(RESUME_SID_BYTES, { ok: true, gameId: 42 }),
+    )
+    expect(s2cPlain.flags).toBe(0)
+    expect(s2cPlain.ackSeq).toBe(0)
+  })
+
+  it('emits 0x03 ACK automatically on frame-count, byte-budget, and lazy interval thresholds and resets on piggybacked DATA writes', async () => {
+    const clock = new FakeClock(10_000)
+    let createdWs: FakeRealmWebSocket | null = null
+
+    const Ctor = class extends FakeRealmWebSocket {
+      constructor(url: string) {
+        super(url, (ws) => {
+          if (ws.sent.length === 1) {
+            ws.serverSend(
+              encodeRealmGameHelloS2c(RESUME_SID_BYTES, {
+                ok: true,
+                gameId: 7,
+                resumeToken: 'tok-ack',
+                resumeGraceMs: 10_000,
+              }),
+            )
+          }
+        })
+        createdWs = this
+        queueMicrotask(() => this.serverOpen())
+      }
+    } as unknown as RealmWebSocketCtor
+
+    const stream = await connectRealmGameWsStream({
+      url: 'ws://127.0.0.1:8787/ws/game',
+      sessionToken: 't',
+      gameSessionId: RESUME_SID,
+      gameId: 7,
+      gameToken: 1,
+      charName: 'AckSorc',
+      clock,
+      WebSocketCtor: Ctor,
+      ackThresholdFrames: 4,
+      ackThresholdBytes: 100,
+      ackIntervalMs: 500,
+    })
+    stream.onData(() => {})
+
+    const ws = createdWs!
+    const sentAcks = (): number[] =>
+      ws.sent
+        .map((raw) => decodeRealmGameFrame(raw as Uint8Array))
+        .filter((f) => f.frameType === RealmGameFrameType.ACK)
+        .map((f) => f.ackSeq)
+
+    const pushS2c = (seq: number, byteLen: number): void => {
+      ws.serverSend(
+        encodeRealmGameFrame({
+          frameType: RealmGameFrameType.DATA,
+          seq,
+          ackSeq: 0,
+          sessionId: RESUME_SID_BYTES,
+          payload: new Uint8Array(byteLen),
+        }),
+      )
+    }
+
+    // 1. Frame-count threshold (4 frames): 3 frames -> no ACK; 4th -> ACK(4).
+    pushS2c(1, 4)
+    pushS2c(2, 4)
+    pushS2c(3, 4)
+    expect(sentAcks()).toEqual([])
+    expect(stream.lastAckedRxSeq).toBe(0)
+    pushS2c(4, 4)
+    expect(sentAcks()).toEqual([4])
+    expect(stream.lastAckedRxSeq).toBe(4)
+
+    // Explicit sendAck() is a no-op when already caught up.
+    expect(stream.sendAck()).toBe(false)
+
+    // 2. Byte-budget threshold (100 bytes): single 120B frame -> immediate ACK(5).
+    pushS2c(5, 120)
+    expect(sentAcks()).toEqual([4, 5])
+    expect(stream.lastAckedRxSeq).toBe(5)
+
+    // 3. Lazy interval timer (500ms): 1 small frame -> no ACK at +499ms, emits ACK(6) at +500ms.
+    pushS2c(6, 4)
+    clock.advance(499)
+    expect(sentAcks()).toEqual([4, 5])
+    clock.advance(1)
+    expect(sentAcks()).toEqual([4, 5, 6])
+    expect(stream.lastAckedRxSeq).toBe(6)
+
+    // 4. Piggybacked DATA write resets unacked counters & cancels lazy ACK timer.
+    pushS2c(7, 4)
+    pushS2c(8, 4)
+    stream.write(new Uint8Array([0x6b]))
+    expect(stream.lastAckedRxSeq).toBe(8)
+    clock.advance(2_000)
+    expect(sentAcks()).toEqual([4, 5, 6])
+
+    // 5. Explicit sendAck() flushes pending unacked frame immediately.
+    pushS2c(9, 4)
+    expect(stream.sendAck()).toBe(true)
+    expect(sentAcks()).toEqual([4, 5, 6, 9])
+
+    stream.close()
+  })
+
+  it('auto-resumes transparently on 1006 with zero-microtask synchronous replay, FIFO queued C2S flush, and token rotation', async () => {
+    const clock = new FakeClock(50_000)
+    const resumeTokensSeen: string[] = []
+    const lastAckSeqsSeen: number[] = []
+
+    const env = createResumeMockFlowEnv({
+      clock,
+      initialResumeToken: 'tok-v1',
+      initialResumeGraceMs: 10_000,
+      sessionResume: {
+        enabled: true,
+        maxAttempts: 3,
+        retryDelaysMs: [200, 500, 1000],
+      },
+      onResumeHello: (ws, body, attemptIndex, nextServerSeq) => {
+        resumeTokensSeen.push(String(body.resumeToken))
+        lastAckSeqsSeen.push(Number(body.lastAckSeq))
+        const rotated = `tok-v${attemptIndex + 1}`
+        // Send HELLO S2C ok + TWO replayed S2C DATA frames SYNCHRONOUSLY (zero microtask gap!).
+        const replay1 = encodeD2gsCompressedPackets([new Uint8Array([0x1d, 0x04, 9])])[0]!
+        const replay2 = encodeD2gsCompressedPackets([new Uint8Array([0x1d, 0x04, 8])])[0]!
+        const seq1 = nextServerSeq()
+        const seq2 = nextServerSeq()
+        ws.serverSend(
+          encodeRealmGameHelloS2c(
+            RESUME_SID_BYTES,
+            {
+              ok: true,
+              gameId: 101,
+              resumed: true,
+              resumeToken: rotated,
+              resumeGraceMs: 10_000,
+              serverSeq: seq2,
+              serverAckSeq: 2,
+            },
+            { flags: REALM_GAME_FRAME_FLAG_RESUME, ackSeq: 2 },
+          ),
+        )
+        ws.serverSend(
+          encodeRealmGameFrame({
+            frameType: RealmGameFrameType.DATA,
+            seq: seq1,
+            ackSeq: 2,
+            sessionId: RESUME_SID_BYTES,
+            payload: replay1,
+          }),
+        )
+        ws.serverSend(
+          encodeRealmGameFrame({
+            frameType: RealmGameFrameType.DATA,
+            seq: seq2,
+            ackSeq: 2,
+            sessionId: RESUME_SID_BYTES,
+            payload: replay2,
+          }),
+        )
+      },
+    })
+
+    const resumeEvents: RealmGameResumeEvent[] = []
+    const disconnects: D2OnlineSessionLost[] = []
+    const losses: D2OnlineSessionLost[] = []
+    env.flow.onGameResume((ev) => resumeEvents.push(ev))
+    env.flow.onGameDisconnected?.((ev) => disconnects.push(ev))
+    env.flow.onSessionLost((ev) => losses.push(ev))
+
+    const adapter = await env.enterIngame()
+    const statValues: number[] = []
+    adapter.onEvent((ev) => {
+      if (ev.type === 'StatSet' && ev.stat === 4) statValues.push(ev.value)
+    })
+
+    // 1. Drop socket #1 abnormally (1006).
+    const seqBeforeDrop = env.getServerSeq()
+    env.gameSockets[0]!.serverClose(1006, 'network drop')
+    expect(env.flow.state).toBe('ingame')
+    expect(disconnects).toEqual([])
+    expect(losses).toEqual([])
+    expect(resumeEvents).toEqual([{ kind: 'reconnecting', attempt: 1, lastAckSeq: seqBeforeDrop }])
+
+    // 2. Queue a C2S command while resuming (must NOT throw ClosedError!).
+    adapter.send({ type: 'AddStatPoint', statId: 0, count: 1 })
+
+    // 3. Advance backoff (200ms) -> socket #2 opens and synchronously replays both stat packets!
+    clock.advance(200)
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(env.gameSockets.length).toBe(2)
+    expect(resumeTokensSeen).toEqual(['tok-v1'])
+    expect(lastAckSeqsSeen).toEqual([seqBeforeDrop])
+    expect(statValues).toEqual([9, 8])
+    expect(env.flow.state).toBe('ingame')
+    expect(disconnects).toEqual([])
+    expect(resumeEvents).toEqual([
+      { kind: 'reconnecting', attempt: 1, lastAckSeq: seqBeforeDrop },
+      { kind: 'resumed', attempt: 1, lastAckSeq: seqBeforeDrop },
+    ])
+
+    // Verify queued C2S 0x3A AddStatPoint flushed FIFO onto socket #2!
+    const ws2DataFrames = env.gameSockets[1]!.sent
+      .map((raw) => decodeRealmGameFrame(raw as Uint8Array))
+      .filter((f) => f.frameType === RealmGameFrameType.DATA)
+    expect(ws2DataFrames.some((f) => f.payload[0] === 0x3a)).toBe(true)
+
+    // 4. Second drop (1001) uses the rotated resumeToken 'tok-v2'!
+    const seqBeforeDrop2 = env.getServerSeq()
+    env.gameSockets[1]!.serverClose(1001, 'going away')
+    clock.advance(200)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(env.gameSockets.length).toBe(3)
+    expect(resumeTokensSeen).toEqual(['tok-v1', 'tok-v2'])
+    expect(lastAckSeqsSeen).toEqual([seqBeforeDrop, seqBeforeDrop2])
+
+    await env.flow.close()
+  })
+
+  it('aborts mid-resume immediately on leaveToLobby(), close(), and setAutoResumeEnabled(false), and guards D2gsSession 5s ping timer overflow', async () => {
+    // Case A: leaveToLobby() mid-resume resolves immediately without waiting 1.5s and spawns zero reconnect sockets.
+    const clockA = new FakeClock(1_000)
+    const envA = createResumeMockFlowEnv({
+      clock: clockA,
+      initialResumeToken: 'tok-abort-a',
+      initialResumeGraceMs: 10_000,
+      sessionResume: { enabled: true, maxAttempts: 3, retryDelaysMs: [200, 500, 1000] },
+    })
+    await envA.enterIngame()
+    envA.gameSockets[0]!.serverClose(1006, 'dropped')
+    expect(envA.flow.state).toBe('ingame')
+    await envA.flow.leaveToLobby()
+    expect(envA.flow.state).toBe('realm_ready')
+    clockA.advance(10_000)
+    await Promise.resolve()
+    expect(envA.gameSockets.length).toBe(1)
+    await envA.flow.close()
+
+    // Case B: close() mid-resume resolves immediately and spawns zero reconnect sockets.
+    const clockB = new FakeClock(1_000)
+    const envB = createResumeMockFlowEnv({
+      clock: clockB,
+      initialResumeToken: 'tok-abort-b',
+      initialResumeGraceMs: 10_000,
+      sessionResume: { enabled: true, maxAttempts: 3, retryDelaysMs: [200, 500, 1000] },
+    })
+    await envB.enterIngame()
+    envB.gameSockets[0]!.serverClose(1006, 'dropped')
+    await envB.flow.close()
+    expect(envB.flow.state).toBe('closed')
+    clockB.advance(10_000)
+    await Promise.resolve()
+    expect(envB.gameSockets.length).toBe(1)
+
+    // Case C: setAutoResumeEnabled(false) directly on RealmGameWsStream aborts in-flight resume immediately.
+    const clockC = new FakeClock(1_000)
+    const directSockets: FakeRealmWebSocket[] = []
+    const DirectCtor = class extends FakeRealmWebSocket {
+      constructor(url: string) {
+        super(url, (ws) => {
+          if (directSockets.length === 1 && ws.sent.length === 1) {
+            ws.serverSend(
+              encodeRealmGameHelloS2c(RESUME_SID_BYTES, {
+                ok: true,
+                gameId: 7,
+                resumeToken: 'tok-direct',
+                resumeGraceMs: 10_000,
+              }),
+            )
+          }
+        })
+        directSockets.push(this)
+        queueMicrotask(() => this.serverOpen())
+      }
+    } as unknown as RealmWebSocketCtor
+
+    const directStream = await connectRealmGameWsStream({
+      url: 'ws://127.0.0.1:8787/ws/game',
+      sessionToken: 't',
+      gameSessionId: RESUME_SID,
+      gameId: 7,
+      gameToken: 1,
+      charName: 'AbortSorc',
+      clock: clockC,
+      WebSocketCtor: DirectCtor,
+      autoResumeEnabled: true,
+      sessionResume: { enabled: true, maxAttempts: 3, retryDelaysMs: [500, 1000] },
+    })
+    const directCloses: CloseReason[] = []
+    directStream.onClose((r) => directCloses.push(r))
+    directSockets[0]!.serverClose(1006, 'lost')
+    expect(directStream.isResuming).toBe(true)
+    expect(directCloses.length).toBe(0)
+    directStream.setAutoResumeEnabled(false)
+    expect(directStream.isResuming).toBe(false)
+    expect(directStream.isClosed).toBe(true)
+    expect(directCloses.length).toBe(1)
+    clockC.advance(5_000)
+    expect(directSockets.length).toBe(1)
+
+    // Case D: D2gsSession 5s ping timer overflowing outbound queue while resuming NEVER throws uncaught exception!
+    const clockD = new FakeClock(1_000)
+    const envD = createResumeMockFlowEnv({
+      clock: clockD,
+      initialResumeToken: 'tok-ping',
+      initialResumeGraceMs: 600_000,
+      sessionResume: { enabled: true, maxAttempts: 1, retryDelaysMs: [500_000] },
+    })
+    const dropsD: D2OnlineSessionLost[] = []
+    envD.flow.onGameDisconnected?.((ev) => dropsD.push(ev))
+    await envD.enterIngame()
+    envD.gameSockets[0]!.serverClose(1006, 'stalled resume')
+
+    // Advance FakeClock through 70 x 5,000ms D2gsSession pings (> 64 outbound queue limit!).
+    expect(() => {
+      clockD.advance(70 * 5_000)
+    }).not.toThrow()
+    expect(dropsD.length).toBe(1)
+    expect(envD.flow.state).toBe('realm_ready')
+    await envD.flow.close()
+  })
+
+  it('handles terminal server rejections (4009/4008/4001), retry/grace exhaustion, and non-retryable closes cleanly', async () => {
+    // 1. Terminal server rejections stop retries immediately and surface exact closeCode/closeReason to onGameDisconnected.
+    const terminalCases: readonly (readonly [string, number])[] = [
+      ['RESUME_BUFFER_OVERFLOW', 4009],
+      ['RESUME_EXPIRED', 4008],
+      ['RESUME_INVALID', 4001],
+    ]
+    for (const [errCode, expectedCloseCode] of terminalCases) {
+      const clock = new FakeClock(10_000)
+      const env = createResumeMockFlowEnv({
+        clock,
+        initialResumeToken: 'tok-term',
+        initialResumeGraceMs: 10_000,
+        sessionResume: { enabled: true, maxAttempts: 3, retryDelaysMs: [100, 200, 400] },
+        onResumeHello: (ws) => {
+          ws.serverSend(
+            encodeRealmGameHelloS2c(RESUME_SID_BYTES, {
+              ok: false,
+              code: errCode,
+              message: `Server rejected ${errCode}`,
+            }),
+          )
+        },
+      })
+      const resumeEvents: RealmGameResumeEvent[] = []
+      const drops: D2OnlineSessionLost[] = []
+      env.flow.onGameResume((ev) => resumeEvents.push(ev))
+      env.flow.onGameDisconnected?.((ev) => drops.push(ev))
+
+      await env.enterIngame()
+      env.gameSockets[0]!.serverClose(1006, 'drop')
+      clock.advance(100)
+      await Promise.resolve()
+      await Promise.resolve()
+
+      // Must NOT schedule attempt #2 even after advancing clock far past retryDelaysMs!
+      clock.advance(5_000)
+      await Promise.resolve()
+      expect(env.gameSockets.length).toBe(2)
+      expect(env.flow.state).toBe('realm_ready')
+      expect(drops.length).toBe(1)
+      expect(drops[0]!.closeCode).toBe(expectedCloseCode)
+      expect(drops[0]!.closeReason).toContain(errCode)
+      expect(resumeEvents[resumeEvents.length - 1]).toMatchObject({
+        kind: 'failed',
+        attempt: 1,
+        code: errCode,
+      })
+      await env.flow.close()
+    }
+
+    // 2. Grace deadline aborts retries early when now + nextDelay >= dropStart + resumeGraceMs.
+    const deadlineClock = new FakeClock(20_000)
+    const deadlineEnv = createResumeMockFlowEnv({
+      clock: deadlineClock,
+      initialResumeToken: 'tok-grace-short',
+      initialResumeGraceMs: 350,
+      sessionResume: { enabled: true, maxAttempts: 3, retryDelaysMs: [200, 500, 1000] },
+      autoOpenReconnect: false,
+    })
+    const deadlineDrops: D2OnlineSessionLost[] = []
+    deadlineEnv.flow.onGameDisconnected?.((ev) => deadlineDrops.push(ev))
+    await deadlineEnv.enterIngame()
+    deadlineEnv.gameSockets[0]!.serverClose(1006, 'transient drop')
+    // Attempt 1 fires at +200ms and fails transiently -> next delay 500ms exceeds 350ms grace deadline!
+    deadlineClock.advance(200)
+    deadlineEnv.gameSockets[1]!.serverError()
+    deadlineEnv.gameSockets[1]!.serverClose(1006, 'connect failed')
+    expect(deadlineDrops.length).toBe(1)
+    expect(deadlineEnv.flow.state).toBe('realm_ready')
+    deadlineClock.advance(5_000)
+    expect(deadlineEnv.gameSockets.length).toBe(2)
+    await deadlineEnv.flow.close()
+
+    // 3. Non-retryable close codes & remote CLOSE (0x04) frame NEVER trigger resume.
+    const nonRetryableCodes = [1000, 1003, 1008, 1009, 1011, 4000, 4001, 4002, 4008, 4009] as const
+    for (const code of nonRetryableCodes) {
+      const clock = new FakeClock(1_000)
+      const env = createResumeMockFlowEnv({
+        clock,
+        initialResumeToken: 'tok-noretry',
+        initialResumeGraceMs: 10_000,
+        sessionResume: { enabled: true, maxAttempts: 3, retryDelaysMs: [100, 200] },
+      })
+      const drops: D2OnlineSessionLost[] = []
+      env.flow.onGameDisconnected?.((ev) => drops.push(ev))
+      await env.enterIngame()
+      env.gameSockets[0]!.serverClose(code, `non-retryable-${code}`)
+      clock.advance(2_000)
+      await Promise.resolve()
+      expect(env.gameSockets.length).toBe(1)
+      expect(drops.length).toBe(1)
+      expect(drops[0]!.closeCode).toBe(code)
+      expect(env.flow.state).toBe('realm_ready')
+      await env.flow.close()
+    }
+
+    // Remote CLOSE (0x04) frame also bypasses auto-resume immediately.
+    const closeFrameClock = new FakeClock(1_000)
+    const closeFrameEnv = createResumeMockFlowEnv({
+      clock: closeFrameClock,
+      initialResumeToken: 'tok-close-frame',
+      initialResumeGraceMs: 10_000,
+      sessionResume: { enabled: true, maxAttempts: 3, retryDelaysMs: [100, 200] },
+    })
+    const closeFrameDrops: D2OnlineSessionLost[] = []
+    closeFrameEnv.flow.onGameDisconnected?.((ev) => closeFrameDrops.push(ev))
+    await closeFrameEnv.enterIngame()
+    closeFrameEnv.gameSockets[0]!.serverSend(
+      encodeRealmGameFrame({
+        frameType: RealmGameFrameType.CLOSE,
+        seq: 0,
+        ackSeq: 0,
+        sessionId: RESUME_SID_BYTES,
+        payload: new TextEncoder().encode('server closed game'),
+      }),
+    )
+    closeFrameClock.advance(2_000)
+    expect(closeFrameEnv.gameSockets.length).toBe(1)
+    expect(closeFrameDrops.length).toBe(1)
+    expect(closeFrameEnv.flow.state).toBe('realm_ready')
+    await closeFrameEnv.flow.close()
+  })
+
+  it('transitions to realm_ready and emits onGameDisconnected when socket drops immediately on entering ingame before joinGame microtask resumes', async () => {
+    const cases: readonly {
+      readonly label: string
+      readonly initialResumeGraceMs: number
+      readonly closeCode: number
+      readonly closeReason: string
+      readonly expectResumeFailed: boolean
+    }[] = [
+      {
+        label: '1006 drop with grace <= retryDelaysMs[0] (immediate RESUME_EXPIRED)',
+        initialResumeGraceMs: 100,
+        closeCode: 1006,
+        closeReason: 'immediate drop after 0x04',
+        expectResumeFailed: true,
+      },
+      {
+        label: 'non-retryable 1011 close right after 0x04 in same tick',
+        initialResumeGraceMs: 10_000,
+        closeCode: 1011,
+        closeReason: 'worker crashed right on enter',
+        expectResumeFailed: false,
+      },
+    ]
+
+    for (const tc of cases) {
+      const clock = new FakeClock(10_000)
+      let serverSeq = 0
+      const nextServerSeq = (): number => {
+        serverSeq = nextRealmGameSeq(serverSeq)
+        return serverSeq
+      }
+
+      const fetchFn: RealmFetchFn = async (url: string, init?: RealmFetchRequestInit) => {
+        const method = (init?.method ?? 'GET').toUpperCase()
+        const path = new URL(url).pathname
+        if (method === 'POST' && path === '/api/v1/auth/login') {
+          return makeJsonResponse(200, {
+            ok: true,
+            sessionToken: 'resume-race-tok',
+            expiresAt: clock.now() + 3_600_000,
+            account: { id: 'acc-race', username: 'racer' },
+          })
+        }
+        if (method === 'POST' && path === '/api/v1/auth/logout') {
+          return makeJsonResponse(200, { ok: true })
+        }
+        if (method === 'GET' && path === '/api/v1/characters') {
+          return makeJsonResponse(200, { ok: true, characters: [] })
+        }
+        if (method === 'POST' && path === '/api/v1/characters') {
+          return makeJsonResponse(201, {
+            ok: true,
+            character: {
+              name: 'RaceSorc',
+              charClass: 1,
+              level: 1,
+              hardcore: false,
+              dead: false,
+              expansion: true,
+              ladder: false,
+              act: 1,
+              difficulty: 0,
+              progression: 0,
+              expiresAt: 1_900_000_000,
+              equipmentGraphics: encodeRealmBase64(new Uint8Array(9)),
+              rawStatString: encodeRealmBase64(new Uint8Array([0x84, 0x80, 0x01])),
+            },
+          })
+        }
+        if (method === 'POST' && path.endsWith('/select')) {
+          return makeJsonResponse(200, { ok: true })
+        }
+        if (method === 'POST' && path === '/api/v1/games') {
+          return makeJsonResponse(201, { ok: true, gameId: 101, name: 'racegame' })
+        }
+        if (method === 'POST' && path.endsWith('/join')) {
+          return makeJsonResponse(200, {
+            ok: true,
+            gameId: 101,
+            gameToken: 0x0102_0304,
+            gameSessionId: RESUME_SID,
+            wsGamePath: '/ws/game',
+            expiresAt: clock.now() + 30_000,
+          })
+        }
+        return makeJsonResponse(404, { ok: false, code: 'NOT_FOUND', message: path })
+      }
+
+      const WebSocketCtor = class extends FakeRealmWebSocket {
+        constructor(url: string) {
+          super(url, (ws, data) => {
+            if (!url.endsWith('/ws/game') || !(data instanceof Uint8Array)) return
+            const frame = decodeRealmGameFrame(data)
+            if (frame.frameType === RealmGameFrameType.HELLO) {
+              ws.serverSend(
+                encodeRealmGameHelloS2c(RESUME_SID_BYTES, {
+                  ok: true,
+                  gameId: 101,
+                  resumeToken: 'tok-race-1',
+                  resumeGraceMs: tc.initialResumeGraceMs,
+                }),
+              )
+              ws.serverSend(
+                encodeRealmGameFrame({
+                  frameType: RealmGameFrameType.DATA,
+                  seq: nextServerSeq(),
+                  ackSeq: 0,
+                  sessionId: RESUME_SID_BYTES,
+                  payload: new Uint8Array([0xaf, 0x01]),
+                }),
+              )
+              return
+            }
+            if (frame.frameType === RealmGameFrameType.DATA) {
+              const op = frame.payload[0]
+              if (op === 0x68) {
+                for (const b of encodeD2gsCompressedPackets([
+                  buildS2c0x01GameFlags(0, true, false),
+                  new Uint8Array([0x00]),
+                  new Uint8Array([0x02]),
+                ])) {
+                  ws.serverSend(
+                    encodeRealmGameFrame({
+                      frameType: RealmGameFrameType.DATA,
+                      seq: nextServerSeq(),
+                      ackSeq: frame.seq,
+                      sessionId: RESUME_SID_BYTES,
+                      payload: b,
+                    }),
+                  )
+                }
+              } else if (op === 0x6b) {
+                // Deliver S2C 0x04 (entering ingame) followed immediately by WS close in the
+                // same turn (before joinGame()'s post-await microtask runs watchGameConnection).
+                queueMicrotask(() => {
+                  for (const b of encodeD2gsCompressedPackets([
+                    buildS2c0x03LoadAct(0, 0x1122_3344, 1, 0x5566_7788),
+                    new Uint8Array([0x04]),
+                  ])) {
+                    ws.serverSend(
+                      encodeRealmGameFrame({
+                        frameType: RealmGameFrameType.DATA,
+                        seq: nextServerSeq(),
+                        ackSeq: frame.seq,
+                        sessionId: RESUME_SID_BYTES,
+                        payload: b,
+                      }),
+                    )
+                  }
+                  ws.serverClose(tc.closeCode, tc.closeReason)
+                })
+              }
+            }
+          })
+          queueMicrotask(() => {
+            if (this.readyState === 0) this.serverOpen()
+          })
+        }
+      } as unknown as RealmWebSocketCtor
+
+      const flow = createRealmOnlineFlow({
+        baseUrl: 'https://realm.example.test',
+        clock,
+        fetchFn,
+        WebSocketCtor,
+        sessionResume: { enabled: true, maxAttempts: 3, retryDelaysMs: [200, 500, 1000] },
+      })
+      const resumeEvents: RealmGameResumeEvent[] = []
+      const drops: D2OnlineSessionLost[] = []
+      flow.onGameResume((ev) => resumeEvents.push(ev))
+      flow.onGameDisconnected?.((ev) => drops.push(ev))
+
+      await flow.login('racer', 'pw')
+      await flow.enterRealm()
+      await flow.createCharacter({ name: 'RaceSorc', classId: 1 })
+      await flow.selectCharacter('RaceSorc')
+      await flow.createGame({ name: 'racegame', difficulty: 0 })
+      await flow.joinGame('racegame')
+
+      if (tc.expectResumeFailed) {
+        expect(resumeEvents, tc.label).toHaveLength(1)
+        expect(resumeEvents[0], tc.label).toMatchObject({
+          kind: 'failed',
+          attempt: 1,
+          code: 'RESUME_EXPIRED',
+        })
+      }
+      expect(flow.state, tc.label).toBe('realm_ready')
+      expect(drops, tc.label).toHaveLength(1)
+      expect(drops[0]!.closeCode, tc.label).toBe(tc.closeCode)
+
+      await flow.close()
+    }
+  })
 })

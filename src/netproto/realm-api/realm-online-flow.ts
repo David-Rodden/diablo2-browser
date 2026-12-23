@@ -36,6 +36,7 @@ import type { CloseReason } from '../transport/byte-stream.ts'
 import {
   REALM_GAME_PROTOCOL_VERSION_113C,
   connectRealmGameWsStream,
+  type RealmGameWsStream,
 } from './game-frame.ts'
 import {
   RealmApiError,
@@ -44,7 +45,13 @@ import {
   realmHttpBaseToWsUrl,
   validateRealmWsPath,
   type RealmAccountInfo,
+  type RealmAddFriendRequest,
+  type RealmAddFriendResponse,
+  type RealmAddSquelchRequest,
+  type RealmAddSquelchResponse,
   type RealmApiErrorResponse,
+  type RealmChangePasswordRequest,
+  type RealmChangePasswordResponse,
   type RealmCharacterResponse,
   type RealmChatC2sMessage,
   type RealmChatS2cMessage,
@@ -54,25 +61,44 @@ import {
   type RealmDeleteCharacterResponse,
   type RealmFetchFn,
   type RealmFetchRequestInit,
+  type RealmGameResumeEvent,
   type RealmGetGameInfoResponse,
   type RealmJoinGameRequest,
   type RealmJoinGameTicket,
   type RealmLadderQuery,
   type RealmLadderResponse,
   type RealmListCharactersResponse,
+  type RealmListFriendsResponse,
   type RealmListGamesResponse,
   type RealmListRealmsResponse,
+  type RealmListSquelchResponse,
   type RealmLoginResponse,
+  type RealmMotdResponse,
   type RealmOnlineFlowConfig,
   type RealmRegisterResponse,
+  type RealmRemoveFriendResponse,
+  type RealmRemoveSquelchResponse,
   type RealmWebSocketCtor,
   type RealmWebSocketLike,
 } from './types.ts'
 
 export interface RealmOnlineFlow extends D2OnlineFlow {
   readonly account: RealmAccountInfo | null
+  onGameResume(cb: (ev: RealmGameResumeEvent) => void): () => void
   logout(): Promise<void>
+  changePassword(
+    currentPassword: string,
+    newPassword: string,
+    options?: { readonly keepCurrentSession?: boolean | undefined },
+  ): Promise<RealmChangePasswordResponse>
   getLadder(query?: RealmLadderQuery): Promise<RealmLadderResponse>
+  listFriends(): Promise<RealmListFriendsResponse>
+  addFriend(username: string): Promise<RealmAddFriendResponse>
+  removeFriend(username: string): Promise<RealmRemoveFriendResponse>
+  listSquelched(): Promise<RealmListSquelchResponse>
+  squelchUser(username: string): Promise<RealmAddSquelchResponse>
+  unsquelchUser(username: string): Promise<RealmRemoveSquelchResponse>
+  getMotd(): Promise<RealmMotdResponse>
 }
 
 /** 1.13c `SID_CREATEACCOUNT2` status codes matched by `applyCreateAccountServerError` (decoupled from legacy `../bncs/`). */
@@ -208,6 +234,7 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
   const chatEmitter = new Emitter<ChatEvent>()
   const lostEmitter = new Emitter<D2OnlineSessionLost>()
   const gameDisconnectedEmitter = new Emitter<D2OnlineSessionLost>()
+  const gameResumeEmitter = new Emitter<RealmGameResumeEvent>()
 
   let currentState: D2OnlineState = 'idle'
   let sessionToken: string | null = null
@@ -218,8 +245,14 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
   let abortPendingChatConnect: ((err: Error) => void) | null = null
   let abortPendingGameConnect: ((err: Error) => void) | null = null
   let inFlightLogoutPromise: Promise<void> | null = null
+  let passwordChangeEpoch = -1
+  let passwordChangeInFlight = 0
+  let currentSessionRevokedDuringPasswordChange = false
+  let pendingLossDuringPasswordChange: SessionLostInfo | null = null
   const pendingRequestAborters = new Set<(err: Error) => void>()
   let d2gsSession: D2gsSession | undefined
+  let activeGameStream: RealmGameWsStream | null = null
+  let unsubActiveGameResume: (() => void) | null = null
   let selectedCharName = ''
   let selectedCharClass: CharClassId = 0
   let selectedCharHardcore = false
@@ -281,6 +314,19 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
     }
   }
 
+  function detachActiveGameStream(disableAutoResume: boolean): void {
+    const unsub = unsubActiveGameResume
+    unsubActiveGameResume = null
+    if (unsub) {
+      unsub()
+    }
+    const stream = activeGameStream
+    activeGameStream = null
+    if (disableAutoResume && stream) {
+      stream.setAutoResumeEnabled(false)
+    }
+  }
+
   function closeGameSessionOnly(): void {
     const abortGame = abortPendingGameConnect
     abortPendingGameConnect = null
@@ -289,6 +335,7 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
     }
     const game = d2gsSession
     d2gsSession = undefined
+    detachActiveGameStream(true)
     if (game) {
       try {
         game.leaveAndClose()
@@ -300,6 +347,7 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
 
   function teardownConnections(): void {
     epoch++
+    pendingLossDuringPasswordChange = null
     const aborters = [...pendingRequestAborters]
     pendingRequestAborters.clear()
     for (const abortReq of aborters) {
@@ -351,6 +399,15 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
       return
     }
     declareLost(info)
+  }
+
+  function reportOrDeferSessionLoss(info: SessionLostInfo): void {
+    if (lost) return
+    if (passwordChangeInFlight > 0 && passwordChangeEpoch === epoch) {
+      pendingLossDuringPasswordChange ??= info
+      return
+    }
+    onConnectionLost(info)
   }
 
   function requireToken(kind: 'bncs' | 'mcp', op: string): string {
@@ -560,14 +617,14 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
     } catch (err) {
       if (startEpoch === epoch) {
         if (err instanceof TimeoutError) {
-          onConnectionLost({
+          reportOrDeferSessionLoss({
             session: opts.kind,
             cause: 'timeout',
             message: `${SESSION_LABEL[opts.kind]} ${errorText(err)}`,
             error: err,
           })
         } else {
-          onConnectionLost({
+          reportOrDeferSessionLoss({
             session: opts.kind,
             cause: opts.isConnectAttempt ? 'connect_failed' : 'error',
             message: `${SESSION_LABEL[opts.kind]} ${method} ${path} failed: ${errorText(err)}`,
@@ -626,14 +683,12 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
         endpoint: path,
       })
 
-      if (
-        opts.auth === 'required' &&
-        (res.status === 401 ||
-          errEnv.code === 'UNAUTHENTICATED' ||
-          errEnv.code === 'SESSION_EXPIRED') &&
-        startEpoch === epoch
-      ) {
-        onConnectionLost({
+      const isSessionInvalidError =
+        errEnv.code === 'UNAUTHENTICATED' ||
+        errEnv.code === 'SESSION_EXPIRED' ||
+        (res.status === 401 && errEnv.code !== 'INVALID_CREDENTIALS')
+      if (opts.auth === 'required' && isSessionInvalidError && startEpoch === epoch) {
+        reportOrDeferSessionLoss({
           session: opts.kind,
           cause: 'closed',
           closeCode: 4001,
@@ -670,7 +725,7 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
     const ws = chatWs
     if (!ws || !chatAuthed) {
       const err = new ClosedError('bncs', 'Chat WebSocket is not connected')
-      onConnectionLost({
+      reportOrDeferSessionLoss({
         session: 'bncs',
         cause: 'not_connected',
         message: 'Realm auth/chat WebSocket is not connected',
@@ -682,7 +737,7 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
       ws.send(JSON.stringify(msg))
     } catch (err) {
       const wrapped = err instanceof Error ? err : new ClosedError('bncs', String(err))
-      onConnectionLost({
+      reportOrDeferSessionLoss({
         session: 'bncs',
         cause: 'error',
         message: `Realm auth/chat send failed: ${errorText(wrapped)}`,
@@ -692,11 +747,13 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
     }
   }
 
-  function watchGameConnection(session: D2gsSession): void {
+  function watchGameConnection(session: D2gsSession, onDropped?: () => void): void {
     const handleGameDrop = (info: SessionLostInfo): void => {
       if (lost || d2gsSession !== session) return
       const prevState = currentState
       d2gsSession = undefined
+      detachActiveGameStream(false)
+      onDropped?.()
       const earlier = pendingLost
       if (earlier) {
         declareLost({ ...info, message: `${info.message}; earlier: ${earlier.message}` })
@@ -765,6 +822,10 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
 
     onGameDisconnected(cb: (ev: D2OnlineSessionLost) => void): () => void {
       return gameDisconnectedEmitter.on(cb)
+    },
+
+    onGameResume(cb: (ev: RealmGameResumeEvent) => void): () => void {
+      return gameResumeEmitter.on(cb)
     },
 
     async connectBnet(): Promise<void> {
@@ -871,6 +932,81 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
 
     async logout(): Promise<void> {
       await bestEffortLogoutAndClose()
+    },
+
+    async changePassword(
+      currentPassword: string,
+      newPassword: string,
+      options?: { readonly keepCurrentSession?: boolean | undefined },
+    ): Promise<RealmChangePasswordResponse> {
+      requireToken('bncs', 'changePassword')
+      const startEpoch = epoch
+      if (passwordChangeEpoch !== startEpoch) {
+        passwordChangeEpoch = startEpoch
+        passwordChangeInFlight = 0
+        currentSessionRevokedDuringPasswordChange = false
+        pendingLossDuringPasswordChange = null
+      }
+      passwordChangeInFlight++
+      try {
+        const body: RealmChangePasswordRequest = {
+          currentPassword,
+          newPassword,
+          ...(options?.keepCurrentSession !== undefined
+            ? { keepCurrentSession: options.keepCurrentSession }
+            : {}),
+        }
+        const res = await apiRequest<RealmChangePasswordResponse>(
+          'POST',
+          '/api/v1/auth/change-password',
+          {
+            auth: 'required',
+            kind: 'bncs',
+            op: 'changePassword',
+            body,
+          },
+        )
+        assertEpoch(startEpoch, 'bncs', 'changePassword')
+        const currentSessionRevoked =
+          res.currentSessionRevoked === true || options?.keepCurrentSession === false
+        const resolvedAccount = res.account ?? accountInfo ?? { username: '' }
+        if (currentSessionRevoked) {
+          if (passwordChangeEpoch === startEpoch) {
+            currentSessionRevokedDuringPasswordChange = true
+          }
+          pendingLossDuringPasswordChange = null
+          sessionToken = null
+          accountInfo = null
+          pendingLost = null
+          resetSelectedChar()
+          teardownConnections()
+          setState('closed')
+        } else if (res.account !== undefined) {
+          accountInfo = res.account
+        }
+        return {
+          account: resolvedAccount,
+          revokedSessions: typeof res.revokedSessions === 'number' ? res.revokedSessions : 0,
+          closedChatSockets: typeof res.closedChatSockets === 'number' ? res.closedChatSockets : 0,
+          currentSessionRevoked,
+          ...(res.upgradedFromLegacyHash !== undefined
+            ? { upgradedFromLegacyHash: Boolean(res.upgradedFromLegacyHash) }
+            : {}),
+        }
+      } finally {
+        if (passwordChangeEpoch === startEpoch) {
+          passwordChangeInFlight = Math.max(0, passwordChangeInFlight - 1)
+          if (passwordChangeInFlight === 0) {
+            const suppressed = currentSessionRevokedDuringPasswordChange
+            currentSessionRevokedDuringPasswordChange = false
+            const deferred = pendingLossDuringPasswordChange
+            pendingLossDuringPasswordChange = null
+            if (!suppressed && deferred !== null && !lost && startEpoch === epoch) {
+              onConnectionLost(deferred)
+            }
+          }
+        }
+      }
     },
 
     async listRealms(): Promise<readonly RealmInfo[]> {
@@ -1172,7 +1308,7 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
       const wsUrl = realmHttpBaseToWsUrl(baseUrl, validatedWsGamePath)
       setState('connecting_game')
 
-      let gameStream
+      let gameStream: RealmGameWsStream
       let cancelWsConnect: ((err: Error) => void) | null = null
       try {
         gameStream = await connectRealmGameWsStream({
@@ -1187,6 +1323,8 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
           timeoutMs: wsConnectTimeoutMs,
           clock,
           WebSocketCtor: getWsCtor(),
+          autoResumeEnabled: false,
+          ...(config.sessionResume !== undefined ? { sessionResume: config.sessionResume } : {}),
           onCancelRegister: (cancel) => {
             cancelWsConnect = cancel
             abortPendingGameConnect = cancel
@@ -1233,7 +1371,14 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
         controlSource: gameStream,
       })
       d2gsSession = session
+      activeGameStream = gameStream
+      unsubActiveGameResume = gameStream.onResume((ev) => {
+        if (activeGameStream === gameStream && !lost) {
+          gameResumeEmitter.emit(ev)
+        }
+      })
 
+      let gameDroppedAfterIngame = false
       let cancelHandshake: ((err: Error) => void) | null = null
       try {
         await new Promise<void>((resolve, reject) => {
@@ -1279,6 +1424,10 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
                 reject(new ClosedError('d2gs', 'RealmOnlineFlow was closed during D2GS handshake'))
                 return
               }
+              watchGameConnection(session, () => {
+                gameDroppedAfterIngame = true
+              })
+              gameStream.setAutoResumeEnabled(config.sessionResume?.enabled !== false)
               setState('ingame')
               resolve()
             } else if (s === 'closed') {
@@ -1304,17 +1453,23 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
       } catch (err) {
         if (d2gsSession === session) {
           d2gsSession = undefined
+          detachActiveGameStream(true)
           try {
             session.leaveAndClose()
           } catch {
             // Already closed.
           }
           if (startEpoch === epoch && !lost) setState(sessionToken ? 'realm_ready' : 'idle')
+        } else if (activeGameStream === gameStream) {
+          detachActiveGameStream(true)
         }
         throw err
       }
 
-      if (startEpoch !== epoch || d2gsSession !== session) {
+      if (startEpoch !== epoch || (!gameDroppedAfterIngame && d2gsSession !== session)) {
+        if (activeGameStream === gameStream) {
+          detachActiveGameStream(true)
+        }
         try {
           session.leaveAndClose()
         } catch {
@@ -1323,7 +1478,6 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
         throw new ClosedError('d2gs', 'RealmOnlineFlow was closed during D2GS join')
       }
 
-      watchGameConnection(session)
       return adapter
     },
 
@@ -1351,7 +1505,7 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
           ws = new Ctor(wsUrl)
         } catch (err) {
           const e = err instanceof Error ? err : new Error(String(err))
-          onConnectionLost({
+          reportOrDeferSessionLoss({
             session: 'bncs',
             cause: 'connect_failed',
             message: `Realm auth/chat connect failed: ${errorText(e)}`,
@@ -1404,7 +1558,7 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
           }
           clearSocket()
           if (startEpoch === epoch && !lost) {
-            onConnectionLost({
+            reportOrDeferSessionLoss({
               session: 'bncs',
               cause,
               message: `Realm auth/chat handshake failed: ${errorText(err)}`,
@@ -1485,13 +1639,12 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
           }
           if (lost || chatWs !== ws) return
           if (ws.readyState >= WS_READY_STATE_CLOSED) {
+            const closeInfo = describeClose('bncs', {
+              kind: 'error',
+              error: new ProtocolError(`Chat WebSocket error (${wsUrl})`, { proto: 'bncs' }),
+            })
             closeChatSocket()
-            onConnectionLost(
-              describeClose('bncs', {
-                kind: 'error',
-                error: new ProtocolError(`Chat WebSocket error (${wsUrl})`, { proto: 'bncs' }),
-              }),
-            )
+            reportOrDeferSessionLoss(closeInfo)
           } else {
             chatSocketError = true
           }
@@ -1509,26 +1662,21 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
             return
           }
           if (lost || chatWs !== ws) return
-          closeChatSocket()
-          if (chatSocketError) {
-            onConnectionLost(
-              describeClose('bncs', {
+          const closeInfo = chatSocketError
+            ? describeClose('bncs', {
                 kind: 'error',
                 error: new ProtocolError(
                   `Chat WebSocket error (${wsUrl}, code=${String(ev.code ?? 'unknown')}${ev.reason ? `, reason="${ev.reason}"` : ''})`,
                   { proto: 'bncs' },
                 ),
-              }),
-            )
-            return
-          }
-          onConnectionLost(
-            describeClose('bncs', {
-              kind: 'remote',
-              ...(ev.code !== undefined ? { code: ev.code } : {}),
-              ...(ev.reason ? { reason: ev.reason } : {}),
-            }),
-          )
+              })
+            : describeClose('bncs', {
+                kind: 'remote',
+                ...(ev.code !== undefined ? { code: ev.code } : {}),
+                ...(ev.reason ? { reason: ev.reason } : {}),
+              })
+          closeChatSocket()
+          reportOrDeferSessionLoss(closeInfo)
         }
       })
 
@@ -1584,6 +1732,7 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
       const startEpoch = epoch
       const game = d2gsSession
       d2gsSession = undefined
+      detachActiveGameStream(true)
       if (game) {
         try {
           await game.leaveGracefully()
@@ -1621,6 +1770,128 @@ export function createRealmOnlineFlow(config: RealmOnlineFlowConfig): RealmOnlin
       return {
         entries: Array.isArray(res.entries) ? res.entries : [],
         total: typeof res.total === 'number' ? res.total : 0,
+      }
+    },
+
+    async listFriends(): Promise<RealmListFriendsResponse> {
+      const startEpoch = epoch
+      const res = await apiRequest<RealmListFriendsResponse>('GET', '/api/v1/friends', {
+        auth: 'required',
+        kind: 'bncs',
+        op: 'listFriends',
+      })
+      assertEpoch(startEpoch, 'bncs', 'listFriends')
+      return {
+        friends: Array.isArray(res.friends) ? res.friends : [],
+        maxFriends: typeof res.maxFriends === 'number' ? res.maxFriends : 25,
+      }
+    },
+
+    async addFriend(username: string): Promise<RealmAddFriendResponse> {
+      const startEpoch = epoch
+      const body: RealmAddFriendRequest = { username }
+      const res = await apiRequest<RealmAddFriendResponse>('POST', '/api/v1/friends', {
+        auth: 'required',
+        kind: 'bncs',
+        op: 'addFriend',
+        body,
+      })
+      assertEpoch(startEpoch, 'bncs', 'addFriend')
+      if (!res.friend || typeof res.friend !== 'object') {
+        throw new RealmApiError('PROTOCOL_ERROR', 'Add friend response missing friend entry', 502, {
+          endpoint: '/api/v1/friends',
+        })
+      }
+      return {
+        friend: res.friend,
+        friends: Array.isArray(res.friends) ? res.friends : [],
+        maxFriends: typeof res.maxFriends === 'number' ? res.maxFriends : 25,
+      }
+    },
+
+    async removeFriend(username: string): Promise<RealmRemoveFriendResponse> {
+      const startEpoch = epoch
+      const encoded = encodeRealmPathSegment(username, 'friend username')
+      const res = await apiRequest<RealmRemoveFriendResponse>(
+        'DELETE',
+        `/api/v1/friends/${encoded}`,
+        {
+          auth: 'required',
+          kind: 'bncs',
+          op: 'removeFriend',
+        },
+      )
+      assertEpoch(startEpoch, 'bncs', 'removeFriend')
+      return {
+        removed: typeof res.removed === 'string' ? res.removed : username,
+        friends: Array.isArray(res.friends) ? res.friends : [],
+        maxFriends: typeof res.maxFriends === 'number' ? res.maxFriends : 25,
+      }
+    },
+
+    async listSquelched(): Promise<RealmListSquelchResponse> {
+      const startEpoch = epoch
+      const res = await apiRequest<RealmListSquelchResponse>('GET', '/api/v1/squelch', {
+        auth: 'required',
+        kind: 'bncs',
+        op: 'listSquelched',
+      })
+      assertEpoch(startEpoch, 'bncs', 'listSquelched')
+      return {
+        squelched: Array.isArray(res.squelched) ? res.squelched : [],
+        maxSquelched: typeof res.maxSquelched === 'number' ? res.maxSquelched : 50,
+      }
+    },
+
+    async squelchUser(username: string): Promise<RealmAddSquelchResponse> {
+      const startEpoch = epoch
+      const body: RealmAddSquelchRequest = { username }
+      const res = await apiRequest<RealmAddSquelchResponse>('POST', '/api/v1/squelch', {
+        auth: 'required',
+        kind: 'bncs',
+        op: 'squelchUser',
+        body,
+      })
+      assertEpoch(startEpoch, 'bncs', 'squelchUser')
+      return {
+        squelchedAccount: typeof res.squelchedAccount === 'string' ? res.squelchedAccount : username,
+        squelched: Array.isArray(res.squelched) ? res.squelched : [],
+        maxSquelched: typeof res.maxSquelched === 'number' ? res.maxSquelched : 50,
+      }
+    },
+
+    async unsquelchUser(username: string): Promise<RealmRemoveSquelchResponse> {
+      const startEpoch = epoch
+      const encoded = encodeRealmPathSegment(username, 'squelched username')
+      const res = await apiRequest<RealmRemoveSquelchResponse>(
+        'DELETE',
+        `/api/v1/squelch/${encoded}`,
+        {
+          auth: 'required',
+          kind: 'bncs',
+          op: 'unsquelchUser',
+        },
+      )
+      assertEpoch(startEpoch, 'bncs', 'unsquelchUser')
+      return {
+        removed: typeof res.removed === 'string' ? res.removed : username,
+        squelched: Array.isArray(res.squelched) ? res.squelched : [],
+        maxSquelched: typeof res.maxSquelched === 'number' ? res.maxSquelched : 50,
+      }
+    },
+
+    async getMotd(): Promise<RealmMotdResponse> {
+      const startEpoch = epoch
+      const res = await apiRequest<RealmMotdResponse>('GET', '/api/v1/motd', {
+        auth: 'required',
+        kind: 'bncs',
+        op: 'getMotd',
+      })
+      assertEpoch(startEpoch, 'bncs', 'getMotd')
+      return {
+        motd: typeof res.motd === 'string' ? res.motd : '',
+        lines: Array.isArray(res.lines) ? res.lines : [],
+        updatedAt: typeof res.updatedAt === 'number' ? res.updatedAt : null,
       }
     },
   }

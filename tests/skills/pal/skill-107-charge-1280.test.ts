@@ -146,8 +146,9 @@ describe('Issue #1280: Paladin Charge (#107) dash displacement, state 18 (skill_
       isSelf: true,
       unit: { unitType: 0, id: 1, classId: 3, name: 'Paladin', x: 5000, y: 5000 },
     })
-    // Block sub-tile (5002, 5000)
-    world.setCollisionChecker((x, y) => Math.round(x) === 5002 && Math.round(y) === 5000)
+    // Block sub-tile (5003, 5000): player sizeX=2 `+` pattern at 5001 spans 5000..5002 (clear),
+    // and hits (5003, 5000) when stepping into 5002 on tick 2
+    world.setCollisionChecker((x, y) => Math.floor(x) === 5003 && Math.floor(y) === 5000)
 
     const pal = world.getUnit('player', 1)!
     ;(world as any).applySkillCastToUnit(pal, 107, 5010, 5000, 1, true, 3000)
@@ -158,8 +159,9 @@ describe('Issue #1280: Paladin Charge (#107) dash displacement, state 18 (skill_
     expect(pal.x).toBeCloseTo(5001.125, 5)
     expect(pal.states.has(18)).toBe(true)
 
-    // Tick 2: next step would hit 5002.25 which is blocked -> 0x6FADB830 clears state 18 & truncates dwFrameRemain=0x100
+    // Tick 2: stepping into 5002 hits obstacle (5003, 5000) via `+` pattern -> 0x6FADB830 clears state 18 & truncates dwFrameRemain=0x100
     world.tick(40, 3080)
+    expect(pal.x).toBeLessThan(5002)
     expect(pal.states.has(18)).toBe(false)
     expect(world.self.states.has(18)).toBe(false)
     expect(pal.castState?.chargeStopped).toBe(true)

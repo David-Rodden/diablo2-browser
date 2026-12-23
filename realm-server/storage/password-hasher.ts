@@ -39,17 +39,27 @@ const MAX_SCRYPT_SALT_BYTES = 64
 const HEX_40_RE = /^[0-9a-fA-F]{40}$/
 const HEX_EVEN_RE = /^[0-9a-fA-F]+$/
 
+/** Lowercases ASCII uppercase letters (`A`–`Z`) only; never folds non-ASCII code points (e.g. U+212A). */
+function asciiLower(input: string): string {
+  let out = ''
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i)
+    out += code >= 0x41 && code <= 0x5a ? String.fromCharCode(code + 0x20) : input[i]!
+  }
+  return out
+}
+
 /**
  * Formats a plaintext password into canonical PvPGN `bnetd` `BNET\\acct\\passhash1` hex:
- * ASCII-lowercased, hashed via Broken SHA-1 (`xsha1Words`), printed as 5 big-endian `%08x` words.
+ * ASCII-lowercased (`A`–`Z` only) and UTF-8 encoded (byte-identical for ASCII `0x00..0x7f`
+ * while preventing non-ASCII UTF-16 mod-256 truncation collisions), hashed via Broken SHA-1
+ * (`xsha1Words`), printed as 5 big-endian `%08x` words.
  */
 export function formatPvpgnPasshash1(password: string): string {
-  const lower = password.toLowerCase()
-  const ascii = new Uint8Array(lower.length)
-  for (let i = 0; i < lower.length; i++) {
-    ascii[i] = lower.charCodeAt(i) & 0xff
-  }
-  const words = xsha1Words(ascii)
+  const lower = asciiLower(password)
+  const buf = Buffer.from(lower, 'utf8')
+  const bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+  const words = xsha1Words(bytes)
   return Array.from(words, (w) => (w >>> 0).toString(16).padStart(8, '0')).join('')
 }
 
@@ -204,7 +214,7 @@ export class NodeRealmPasswordHasher implements RealmPasswordHasher {
         return { ok: false, needsUpgrade: false }
       }
       const effectivePassword =
-        stored.caseInsensitiveLegacy === true ? password.toLowerCase() : password
+        stored.caseInsensitiveLegacy === true ? asciiLower(password) : password
       try {
         const derived = await scryptAsync(
           effectivePassword,

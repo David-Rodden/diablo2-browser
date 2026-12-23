@@ -9,7 +9,7 @@
  * - Strict 64 KiB JSON body cap (`413 PAYLOAD_TOO_LARGE` + `Connection: close` + socket destroy).
  * - Exact-match CORS allowlist (`[]` default); emits `Vary: Origin` unconditionally whenever
  *   the allowlist is non-empty, handles `OPTIONS /api/v1/*` preflight.
- * - Per-IP token-bucket rate limiting (`register`, `login`, `api`) with `Retry-After` on `429`.
+ * - Per-IP token-bucket rate limiting (`register`, `login`, `changePassword`, `api`) with `Retry-After` on `429`.
  * - Rejects new game create/join with `503 SERVER_DOWN` during graceful shutdown.
  * - Never returns password hashes, bearer tokens (except newly minted login token), or stack
  *   traces / filesystem paths in HTTP responses.
@@ -22,6 +22,7 @@ import {
   tryReadD2sSave113c,
   type CharClassId,
   type RealmApiErrorCode,
+  type RealmFriendEntry,
   type RealmInfo,
   type RealmLadderMode,
 } from '../src/netproto/index.ts'
@@ -31,11 +32,14 @@ import {
   canonicalRealmKey,
   type AccountService,
   type CharacterService,
+  type ChatChannelService,
   type GameDirectoryService,
   type LadderService,
+  type MotdService,
   type RealmSessionRecord,
   type RealmStorage,
   type SessionService,
+  type SocialService,
 } from '../src/server-host/index.ts'
 import type { RealmLogger } from './logger.ts'
 import {
@@ -58,10 +62,16 @@ export interface HttpRouterDeps {
   readonly sessions: SessionService
   readonly games: GameDirectoryService
   readonly ladder: LadderService
+  readonly chat?: ChatChannelService | undefined
+  readonly social?: SocialService | undefined
+  readonly motd?: MotdService | undefined
   readonly gameManager: GameManager
   readonly logger: RealmLogger
   readonly isShuttingDown: () => boolean
+  readonly isDraining?: (() => boolean) | undefined
+  readonly getDrainReason?: (() => string | null) | undefined
   readonly onSessionLogout: (token: string) => void
+  readonly onPasswordChanged?: ((accountName: string, keepToken?: string) => number) | undefined
   readonly onCharacterSelected: (accountName: string, charName: string) => void
   readonly onCharacterDeleted?: ((accountName: string, charName: string) => void) | undefined
 }
@@ -421,6 +431,7 @@ function resolveRateBucket(method: string, pathname: string): RateLimitBucketNam
   if (method === 'GET' && pathname === '/api/v1/health') return null
   if (method === 'POST' && pathname === '/api/v1/auth/register') return 'register'
   if (method === 'POST' && pathname === '/api/v1/auth/login') return 'login'
+  if (method === 'POST' && pathname === '/api/v1/auth/change-password') return 'changePassword'
   return 'api'
 }
 
@@ -474,6 +485,60 @@ export function createRealmHttpRequestHandler(
       entries: result.entries,
       total: result.total,
     })
+  }
+
+  function buildFriendEntry(item: {
+    readonly username: string
+    readonly slot: number
+    readonly mutual: boolean
+  }): RealmFriendEntry {
+    if (!item.mutual) {
+      return {
+        slot: item.slot,
+        username: item.username,
+        mutual: false,
+        status: 'offline',
+      }
+    }
+    const gamePresence = deps.games.findPlayerGame(`*${item.username}`)
+    if (gamePresence !== null) {
+      if (gamePresence.hasPassword) {
+        return {
+          slot: item.slot,
+          username: item.username,
+          mutual: true,
+          status: 'in_game',
+          charName: gamePresence.charName,
+          isPrivateGame: true,
+        }
+      }
+      return {
+        slot: item.slot,
+        username: item.username,
+        mutual: true,
+        status: 'in_game',
+        charName: gamePresence.charName,
+        gameName: gamePresence.gameName,
+        isPrivateGame: false,
+      }
+    }
+    const chatInfo = deps.chat?.getUserInfo(item.username) ?? null
+    if (chatInfo !== null) {
+      return {
+        slot: item.slot,
+        username: item.username,
+        mutual: true,
+        status: 'online',
+        ...(chatInfo.charName !== undefined ? { charName: chatInfo.charName } : {}),
+        channel: chatInfo.channel,
+      }
+    }
+    return {
+      slot: item.slot,
+      username: item.username,
+      mutual: true,
+      status: 'offline',
+    }
   }
 
   async function dispatch(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -568,6 +633,71 @@ export function createRealmHttpRequestHandler(
         await deps.accounts.logout(token)
         deps.onSessionLogout(token)
         sendJson(req, res, 200, { ok: true })
+        return
+      }
+
+      if (method === 'POST' && pathname === '/api/v1/auth/change-password') {
+        const body = await readJsonObjectBody(req, deps.maxHttpBodyBytes)
+        const { token, session } = await requireAuth(req)
+        const accountRateKey = `acct:${canonicalRealmKey(session.accountName)}`
+        const acctRl = deps.rateLimiter.consume('changePassword', accountRateKey)
+        if (!acctRl.allowed) {
+          const retrySec = String(Math.max(1, Math.ceil(acctRl.retryAfterMs / 1000)))
+          deps.logger.warn('http', 'Account rate limit exceeded', {
+            reqId,
+            bucket: 'changePassword',
+            username: session.accountName,
+            pathname,
+            retryAfterMs: acctRl.retryAfterMs,
+          })
+          sendError(req, res, 429, 'RATE_LIMITED', 'Too many requests, please try again later', {
+            retryAfterMs: acctRl.retryAfterMs,
+            extraHeaders: { 'Retry-After': retrySec },
+          })
+          return
+        }
+        if (typeof body.currentPassword !== 'string' || typeof body.newPassword !== 'string') {
+          throw new RealmDomainError(
+            'BAD_REQUEST',
+            'currentPassword and newPassword strings are required',
+            400,
+          )
+        }
+        if (body.keepCurrentSession !== undefined && typeof body.keepCurrentSession !== 'boolean') {
+          throw new RealmDomainError('BAD_REQUEST', 'keepCurrentSession must be a boolean', 400)
+        }
+        const keepCurrentSession = body.keepCurrentSession !== false
+        const result = await deps.accounts.changePassword({
+          username: session.accountName,
+          currentPassword: body.currentPassword,
+          newPassword: body.newPassword,
+          currentSessionToken: token,
+          keepCurrentSession,
+        })
+        const closedChatSockets =
+          deps.onPasswordChanged?.(
+            result.account.username,
+            result.currentSessionRevoked ? undefined : token,
+          ) ?? 0
+        if (result.currentSessionRevoked) {
+          await deps.gameManager.cancelPendingTicketsForAccount(result.account.username)
+        }
+        deps.logger.info('http', 'Account password changed', {
+          reqId,
+          username: result.account.username,
+          upgradedFromLegacyHash: result.upgradedFromLegacyHash,
+          revokedSessions: result.revokedSessions,
+          closedChatSockets,
+          currentSessionRevoked: result.currentSessionRevoked,
+        })
+        sendJson(req, res, 200, {
+          ok: true,
+          account: result.account,
+          revokedSessions: result.revokedSessions,
+          closedChatSockets,
+          currentSessionRevoked: result.currentSessionRevoked,
+          ...(result.upgradedFromLegacyHash ? { upgradedFromLegacyHash: true } : {}),
+        })
         return
       }
 
@@ -731,6 +861,149 @@ export function createRealmHttpRequestHandler(
         }
       }
 
+      // ── Friends, Squelch & MOTD ──────────────────────────────────────────
+      if (pathname === '/api/v1/friends') {
+        if (method === 'GET') {
+          const { session } = await requireAuth(req)
+          if (deps.social === undefined) {
+            throw new RealmDomainError('INTERNAL_ERROR', 'Social service is unavailable', 503)
+          }
+          const list = await deps.social.listFriendsWithMutuality(session.accountName)
+          sendJson(req, res, 200, {
+            ok: true,
+            friends: list.map((item) => buildFriendEntry(item)),
+            maxFriends: deps.social.maxFriends,
+          })
+          return
+        }
+        if (method === 'POST') {
+          const body = await readJsonObjectBody(req, deps.maxHttpBodyBytes)
+          const { session } = await requireAuth(req)
+          if (deps.social === undefined) {
+            throw new RealmDomainError('INTERNAL_ERROR', 'Social service is unavailable', 503)
+          }
+          if (typeof body.username !== 'string') {
+            throw new RealmDomainError('BAD_REQUEST', 'username string is required', 400)
+          }
+          const added = await deps.social.addFriend(session.accountName, body.username)
+          const list = await deps.social.listFriendsWithMutuality(session.accountName)
+          const friends = list.map((item) => buildFriendEntry(item))
+          const friend =
+            friends.find(
+              (entry) => canonicalRealmKey(entry.username) === canonicalRealmKey(added.added),
+            ) ??
+            buildFriendEntry({
+              username: added.added,
+              slot: added.slot,
+              mutual: added.mutual,
+            })
+          sendJson(req, res, 201, {
+            ok: true,
+            friend,
+            friends,
+            maxFriends: deps.social.maxFriends,
+          })
+          return
+        }
+      }
+
+      if (pathname.startsWith('/api/v1/friends/')) {
+        const parts = pathname.slice('/api/v1/friends/'.length).split('/')
+        if (parts.length === 1 && method === 'DELETE') {
+          const { session } = await requireAuth(req)
+          if (deps.social === undefined) {
+            throw new RealmDomainError('INTERNAL_ERROR', 'Social service is unavailable', 503)
+          }
+          const username = decodePathParam(parts[0]!, 'username')
+          const result = await deps.social.removeFriend(session.accountName, username)
+          const list = await deps.social.listFriendsWithMutuality(session.accountName)
+          sendJson(req, res, 200, {
+            ok: true,
+            removed: result.removed,
+            friends: list.map((item) => buildFriendEntry(item)),
+            maxFriends: deps.social.maxFriends,
+          })
+          return
+        }
+      }
+
+      if (pathname === '/api/v1/squelch') {
+        if (method === 'GET') {
+          const { session } = await requireAuth(req)
+          if (deps.social === undefined) {
+            throw new RealmDomainError('INTERNAL_ERROR', 'Social service is unavailable', 503)
+          }
+          const squelched = await deps.social.listSquelched(session.accountName)
+          sendJson(req, res, 200, {
+            ok: true,
+            squelched,
+            maxSquelched: deps.social.maxSquelched,
+          })
+          return
+        }
+        if (method === 'POST') {
+          const body = await readJsonObjectBody(req, deps.maxHttpBodyBytes)
+          const { session } = await requireAuth(req)
+          if (deps.social === undefined) {
+            throw new RealmDomainError('INTERNAL_ERROR', 'Social service is unavailable', 503)
+          }
+          if (typeof body.username !== 'string') {
+            throw new RealmDomainError('BAD_REQUEST', 'username string is required', 400)
+          }
+          const result = await deps.social.squelch(session.accountName, body.username)
+          if (result.alreadySquelched) {
+            throw new RealmDomainError(
+              'SQUELCH_ALREADY_ADDED',
+              `${result.squelchedAccount} is already squelched.`,
+              409,
+            )
+          }
+          sendJson(req, res, 201, {
+            ok: true,
+            squelchedAccount: result.squelchedAccount,
+            squelched: result.squelched,
+            maxSquelched: deps.social.maxSquelched,
+          })
+          return
+        }
+      }
+
+      if (pathname.startsWith('/api/v1/squelch/')) {
+        const parts = pathname.slice('/api/v1/squelch/'.length).split('/')
+        if (parts.length === 1 && method === 'DELETE') {
+          const { session } = await requireAuth(req)
+          if (deps.social === undefined) {
+            throw new RealmDomainError('INTERNAL_ERROR', 'Social service is unavailable', 503)
+          }
+          const username = decodePathParam(parts[0]!, 'username')
+          const result = await deps.social.unsquelch(session.accountName, username)
+          sendJson(req, res, 200, {
+            ok: true,
+            removed: result.removed,
+            squelched: result.squelched,
+            maxSquelched: deps.social.maxSquelched,
+          })
+          return
+        }
+      }
+
+      if (method === 'GET' && pathname === '/api/v1/motd') {
+        await requireAuth(req)
+        const snap = deps.motd?.getMotd() ?? {
+          text: '',
+          lines: [],
+          source: 'default' as const,
+          updatedAt: null,
+        }
+        sendJson(req, res, 200, {
+          ok: true,
+          motd: snap.text,
+          lines: snap.lines,
+          updatedAt: snap.updatedAt,
+        })
+        return
+      }
+
       // ── Games ────────────────────────────────────────────────────────────
       if (pathname === '/api/v1/games') {
         if (method === 'GET') {
@@ -765,6 +1038,21 @@ export function createRealmHttpRequestHandler(
             return
           }
           const { session } = await requireAuth(req)
+          if (deps.isShuttingDown()) {
+            sendError(req, res, 503, 'SERVER_DOWN', 'Realm server is shutting down', {
+              closeAfterEnd: true,
+            })
+            return
+          }
+          if (deps.isDraining?.() === true) {
+            const drainReason = deps.getDrainReason?.()
+            const msg =
+              typeof drainReason === 'string' && drainReason.trim().length > 0
+                ? `Realm server is draining: ${drainReason.trim()}`
+                : 'Realm server is draining and not accepting new games'
+            sendError(req, res, 503, 'SERVER_DRAINING', msg)
+            return
+          }
           if (typeof body.name !== 'string') {
             throw new RealmDomainError('INVALID_GAME_NAME', 'Game name must be a string', 400)
           }
@@ -891,8 +1179,9 @@ export function createRealmHttpRequestHandler(
         const overrideCode =
           typeof err.details?.apiCode === 'string' ? err.details.apiCode : undefined
         const code =
-          overrideCode ??
-          (err.httpStatus === 503 && deps.isShuttingDown() ? 'SERVER_DOWN' : err.code)
+          err.httpStatus === 503 && deps.isShuttingDown()
+            ? 'SERVER_DOWN'
+            : (overrideCode ?? err.code)
         sendError(req, res, err.httpStatus, code, err.message)
         return
       }

@@ -36,6 +36,7 @@ export interface TickLatencyHistogramSnapshot {
   readonly counts: readonly number[]
   readonly tickCount: number
   readonly overrunCount: number
+  readonly totalDurationMs?: number | undefined
   readonly avgMs: number
   readonly p50Ms: number
   readonly p95Ms: number
@@ -62,8 +63,34 @@ export interface WorkerGameRuntimeInfo {
   readonly hasFullDrlg: boolean
   readonly sandbox: boolean
   readonly paused: boolean
+  readonly locked: boolean
+  readonly maxPlayers: number
+  readonly slowMo: boolean
   readonly activeModifierCount: number
+  readonly diabloWalks?: boolean | undefined
+  readonly dcloneSpawned?: boolean | undefined
   readonly players: readonly WorkerPlayerRuntimeInfo[]
+}
+
+export interface WorkerWorldEventSojNotifyResult {
+  readonly accepted: boolean
+  readonly deliveredClients: number
+}
+
+export interface WorkerWorldEventTriggerDcloneResult {
+  readonly armed: boolean
+  readonly alreadyWalked: boolean
+  readonly alreadySpawned: boolean
+  readonly deliveredClients: number
+}
+
+export interface WorkerSojSoldEvent {
+  readonly workerId: number
+  readonly gameId: number
+  readonly clientId: number
+  readonly charName: string
+  readonly accountName: string
+  readonly itemId: number
 }
 
 export interface WorkerStatsSnapshot {
@@ -164,6 +191,7 @@ export type MainToWorkerMessage =
       readonly type: 'end_game'
       readonly reqId: number
       readonly gameId: number
+      readonly saveReason?: RealmSaveReason | undefined
     }
   | {
       readonly type: 'broadcast_chat'
@@ -190,6 +218,22 @@ export type MainToWorkerMessage =
       readonly reqId: number
       readonly gameId: number
       readonly command: RoomControlCommand
+    }
+  | {
+      readonly type: 'world_event_soj_notify'
+      readonly reqId: number
+      readonly gameId: number
+      readonly sojCount: number
+      readonly emitS2c0x26: boolean
+    }
+  | {
+      readonly type: 'world_event_trigger_dclone'
+      readonly reqId: number
+      readonly gameId: number
+      readonly sojCount?: number | undefined
+      readonly forceRearm?: boolean | undefined
+      readonly emitS2c0x26: boolean
+      readonly allowSandbox?: boolean | undefined
     }
   | {
       readonly type: 'stats_req'
@@ -312,6 +356,18 @@ export type WorkerToMainMessage =
       readonly gameId: number
       readonly paused: boolean
       readonly sandbox: boolean
+      readonly locked?: boolean | undefined
+      readonly maxPlayers?: number | undefined
+      readonly slowMo?: boolean | undefined
+    }
+  | {
+      readonly type: 'world_event_soj_sold'
+      readonly workerId: number
+      readonly gameId: number
+      readonly clientId: number
+      readonly charName: string
+      readonly accountName: string
+      readonly itemId: number
     }
   | {
       readonly type: 'game_closed'

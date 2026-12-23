@@ -330,7 +330,7 @@ df -i "$OUT_DATA"
 | `backups/<safeKey>/<ts15>-<seq6>-<reason>.d2s` | Bounded backup ring (`DEFAULT_MAX_BACKUPS_PER_CHAR = 20`, written via exclusive hardlink before overwrite, pruned **after** live replace succeeds, sequence monotonic across restarts). |
 | `locks/<safeKey>.lock.json` | Exclusive lock acquired via `fs.open(..., 'wx', 0o600)` (`O_CREAT\|O_EXCL`, never rename). States: `pending`, `ingame`, `admin_maintenance`; supports TOCTOU-free `pendingAdminHold` handoff. |
 | `ladder/ladder.json` | `{ schemaVersion: 1, entries: [...] }` (note singular `ladder/` directory). |
-| `sessions/sessions.json` | Persistent bearer sessions when `persistSessions: true` (default is `false`, in-memory). |
+| `sessions/<xx>/<sha256>.json` | Sharded atomic per-session bearer records (256 `00`–`ff` hex shards, mode `0o600`, schema v2; raw bearer tokens never appear in filenames) when `persistSessions: true` (default is `false`, in-memory). Legacy `sessions/sessions.json` snapshots are automatically and idempotently migrated on startup and unlinked once persisted. |
 | `audit/admin-audit.ndjson` | Append-only JSONL admin audit log (dir `0o700`, file `0o600`, `O_NOFOLLOW`, `fsync` before HTTP response). |
 
 ---

@@ -29,6 +29,7 @@ import {
   compareOracleWithRecording,
   importPlayRecording,
 } from '../../../tools/oracle/import-play-recording.ts'
+import { readGzipBufferSync } from '../../../tools/oracle/lib/ndjson-gzip-lines.ts'
 import {
   BOT_PLAY_RECORDINGS_DIR,
   MANUAL_PLAY_RECORDINGS_DIR,
@@ -234,10 +235,10 @@ describe('[K9-3] #2097 Frame-2 join-burst parity, 0x9C/0x9D order & player init 
       const bundle = parsePlayRecordingBundle113c(
         JSON.parse(readFileSync(join(target.dir, `${target.name}.d2play.json`), 'utf8')),
       )
-      const oracleText = gunzipSync(
-        readFileSync(join(target.dir, `${target.name}.dll-trace.ndjson.gz`)),
-      ).toString('utf8')
-      const report = compareOracleWithRecording(oracleText, bundle.d2cap, bundle.scenario.frames)
+      const oracleBuf = readGzipBufferSync(
+        join(target.dir, `${target.name}.dll-trace.ndjson.gz`),
+      )
+      const report = compareOracleWithRecording(oracleBuf, bundle.d2cap, bundle.scenario.frames)
       expect(report.firstDivergence, `${target.name} F3+ divergence`).toBeNull()
       expect(report.joinOraclePackets, `${target.name} F2 packet count`).toBeGreaterThan(0)
       expect(
@@ -257,7 +258,7 @@ describe('[K9-3] #2097 Frame-2 join-burst parity, 0x9C/0x9D order & player init 
       totalF2Packets += report.joinOraclePackets
     }
     expect(totalF2Packets).toBeGreaterThan(8000)
-  })
+  }, 180_000)
 
   it('strict F2 exact-suffix gate rejects dropped, swapped, duplicated, interleaved, trailing, and pre-0x03-shadowed F2 packets', async () => {
     const bundlePath = resolve(PLAY_FIXTURES_DIR, 'play-town-walk.d2play.json')

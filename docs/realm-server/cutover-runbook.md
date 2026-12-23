@@ -162,7 +162,7 @@ Resolution order (highest precedence last):
 | `maxCharsPerAccount` | `8` | `1..64`. |
 | `maxBackupsPerChar` | `20` | `1..500`. |
 | `enforceClassicClassRestriction` | `false` | When `true`, blocks Druid/Assassin in Classic. |
-| `persistSessions` | `false` | When `true`, stores bearer sessions in `<dataDir>/sessions/sessions.json`. |
+| `persistSessions` | `false` | When `true`, stores bearer sessions as sharded atomic files in `<dataDir>/sessions/<xx>/<sha256>.json` (256 `00`–`ff` shards, mode `0o600`; automatically and idempotently migrates and unlinks any legacy `<dataDir>/sessions/sessions.json` on startup). |
 | `sessionTtlMs` | `86400000` (24 h) | `1,000..2,592,000,000` (30 d). |
 | `slidingSessionExpiration` | `false` | Refreshes expiry on use if `true`. |
 | `joinTokenTtlMs` | `30000` (30 s) | `500..600,000`. |

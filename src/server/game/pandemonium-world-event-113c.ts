@@ -1285,12 +1285,50 @@ export function resolveSuperUniqueSpawnClassId113c(
   }
 }
 
+/**
+ * Per-memory set of active `pGame` pointers where opt-in Battle.net SoJ merchant resell
+ * suppression (`bCanResell = 0` in `D2Game_6FCDF990_113c`) is enabled.
+ * Populated ONLY when `enableBattleNetEvents === true && expansion === true`.
+ */
+const battleNetNoResellSojGames113c = new WeakMap<PandemoniumGameMemory113c, Set<number>>()
+
+/**
+ * O(1) kernel-internal gate checked by `D2Game_6FCDF990_113c` BEFORE reading any item attributes,
+ * ensuring zero extra `hitD2CommonVa113c` calls and bit-exact stock 1.13c parity when disabled
+ * or running in Classic (`!expansion`).
+ */
+export function hasBattleNetNoResellSoj113c(
+  m: PandemoniumGameMemory113c,
+  pGame: number,
+): boolean {
+  const games = battleNetNoResellSojGames113c.get(m)
+  return games !== undefined && games.has(pGame >>> 0)
+}
+
+/**
+ * Returns `true` when the sold item matches `UniqueItems #122` ("The Stone of Jordan":
+ * little-endian 4CC `'rin '` = `0x206e6972`, `quality === 7`, `uniqueItemId === 122`).
+ */
+export function isBattleNetSojResellSuppressed113c(
+  baseCodeU32: number,
+  quality: number,
+  uniqueItemId: number,
+): boolean {
+  return (
+    (baseCodeU32 >>> 0) === 0x206e6972 &&
+    quality === PANDEMONIUM_ITEMS_113C.ITEM_QUALITY_UNIQUE &&
+    uniqueItemId === PANDEMONIUM_ITEMS_113C.UNIQUE_ID_SOJ
+  )
+}
+
 // ─── 5. Unified Opt-In Controller (for `D2gsKernelBridge113c` wiring) ─────────
 
 export interface BattleNetEventsConfig113c {
   /** Strictly opt-in; defaults to `false` so client-DLL parity is untouched. */
   readonly enableBattleNetEvents?: boolean | undefined
   readonly difficulty: number
+  /** Expansion (`pGame+0x70 !== 0`); defaults to `true` when omitted for K9 compatibility. */
+  readonly expansion?: boolean | undefined
   readonly gameInitSeed: number
   readonly rollLimited?: RollLimitedFn113c | undefined
   readonly worldEvent?: WorldEventInitOptions113c | undefined
@@ -1303,6 +1341,7 @@ export interface BattleNetEventsConfig113c {
 export class BattleNetEventsController113c {
   readonly enabled: boolean
   readonly difficulty: number
+  readonly expansion: boolean
   readonly gameInitSeed: number
   readonly portals: PandemoniumPortalState113c
   readonly anchors: PandemoniumAnchorTrackerState113c
@@ -1315,6 +1354,7 @@ export class BattleNetEventsController113c {
   constructor(config: BattleNetEventsConfig113c) {
     this.enabled = config.enableBattleNetEvents === true
     this.difficulty = config.difficulty
+    this.expansion = config.expansion !== false
     this.gameInitSeed = config.gameInitSeed >>> 0
     this.rollLimited =
       config.rollLimited ?? createSeedRoller113c({ low: this.gameInitSeed || 1, high: 0x29a })
@@ -1405,12 +1445,149 @@ export class BattleNetEventsController113c {
     return action
   }
 
+  /** Registers `(memory, pGame)` for SoJ vendor no-resell suppression when enabled in Expansion. */
+  bindKernelNoResellSoj(memory: PandemoniumGameMemory113c, pGame: number): void {
+    const gamePtr = pGame >>> 0
+    if (!this.enabled || !this.expansion || gamePtr === 0) return
+    let games = battleNetNoResellSojGames113c.get(memory)
+    if (games === undefined) {
+      games = new Set<number>()
+      battleNetNoResellSojGames113c.set(memory, games)
+    }
+    games.add(gamePtr)
+  }
+
+  /** Unregisters `(memory, pGame)` from SoJ vendor no-resell suppression on game teardown. */
+  unbindKernelNoResellSoj(memory: PandemoniumGameMemory113c, pGame: number): void {
+    const gamePtr = pGame >>> 0
+    if (gamePtr === 0) return
+    const games = battleNetNoResellSojGames113c.get(memory)
+    if (games === undefined) return
+    games.delete(gamePtr)
+    if (games.size === 0) {
+      battleNetNoResellSojGames113c.delete(memory)
+    }
+  }
+
+  /** Checks whether `item` is `UniqueItems #122` ("The Stone of Jordan"). */
+  isStoneOfJordan(item: {
+    readonly code: string
+    readonly quality?: number | undefined
+    readonly uniqueItemId?: number | undefined
+  }): boolean {
+    return isStoneOfJordanItem113c(item)
+  }
+
+  /**
+   * Applies an externally coordinated Realm-wide SoJ counter update to this Expansion game,
+   * syncing `pGame+0x1DCC` and encoding a 40B `S2C 0x5A (0x11)` notification without touching
+   * `diabloWalks` or `walkThreshold`.
+   */
+  applyExternalSojCount(
+    sojCount: number,
+    memory?: PandemoniumGameMemory113c,
+    pGame?: number,
+    color?: number,
+  ): { readonly accepted: boolean; readonly packet: Uint8Array | null } {
+    if (!this.enabled || !this.expansion) {
+      return { accepted: false, packet: null }
+    }
+    const normalized =
+      (Number.isFinite(sojCount)
+        ? Math.min(0xffffffff, Math.max(0, Math.trunc(sojCount)))
+        : 0) >>> 0
+    this.worldEvent.sojCount = normalized
+    if (memory !== undefined && pGame !== undefined && (pGame >>> 0) !== 0) {
+      memory.setU32(
+        (pGame + PGAME_OFFSETS_PANDEMONIUM_113C.WORLD_EVENT_SOJ_COUNT) >>> 0,
+        normalized,
+      )
+    }
+    return {
+      accepted: true,
+      packet: encodeWorldEventS2c0x5A113c(
+        WORLD_EVENT_CONSTANTS_113C.EVENT_TYPE_SOJ_SOLD,
+        normalized,
+        color,
+      ),
+    }
+  }
+
+  /**
+   * Arms `"Diablo Walks the Earth"` from an external Realm-wide trigger in a Hell Expansion game,
+   * enforcing authentic 1.13c one-shot protection unless `forceRearm: true` is explicitly supplied.
+   */
+  armExternalDiabloWalks(options?: {
+    readonly sojCount?: number | undefined
+    readonly forceRearm?: boolean | undefined
+    readonly memory?: PandemoniumGameMemory113c | undefined
+    readonly pGame?: number | undefined
+    readonly color?: number | undefined
+  }): {
+    readonly armed: boolean
+    readonly alreadyWalked: boolean
+    readonly alreadySpawned: boolean
+    readonly packet: Uint8Array | null
+  } {
+    if (!this.enabled || !this.expansion || this.difficulty !== DIFFICULTY_HELL_113C) {
+      return {
+        armed: false,
+        alreadyWalked: this.worldEvent.diabloWalks,
+        alreadySpawned: this.worldEvent.dcloneSpawned,
+        packet: null,
+      }
+    }
+    if (options?.sojCount !== undefined) {
+      const normalized =
+        (Number.isFinite(options.sojCount)
+          ? Math.min(0xffffffff, Math.max(0, Math.trunc(options.sojCount)))
+          : 0) >>> 0
+      this.worldEvent.sojCount = normalized
+      if (options.memory !== undefined && options.pGame !== undefined && (options.pGame >>> 0) !== 0) {
+        options.memory.setU32(
+          (options.pGame + PGAME_OFFSETS_PANDEMONIUM_113C.WORLD_EVENT_SOJ_COUNT) >>> 0,
+          normalized,
+        )
+      }
+    }
+    if (this.worldEvent.diabloWalks && options?.forceRearm !== true) {
+      return {
+        armed: false,
+        alreadyWalked: true,
+        alreadySpawned: this.worldEvent.dcloneSpawned,
+        packet: null,
+      }
+    }
+    const wasWalked = this.worldEvent.diabloWalks
+    if (options?.forceRearm === true) {
+      this.worldEvent.dcloneSpawned = false
+      this.worldEvent.replacedSuperUniqueId = null
+    }
+    this.worldEvent.diabloWalks = true
+    if (options?.memory !== undefined && options.pGame !== undefined && (options.pGame >>> 0) !== 0) {
+      options.memory.setU32(
+        (options.pGame + PGAME_OFFSETS_PANDEMONIUM_113C.WORLD_EVENT_STATE) >>> 0,
+        1,
+      )
+    }
+    return {
+      armed: true,
+      alreadyWalked: wasWalked,
+      alreadySpawned: false,
+      packet: encodeWorldEventS2c0x5A113c(
+        WORLD_EVENT_CONSTANTS_113C.EVENT_TYPE_DIABLO_WALKS,
+        0,
+        options?.color,
+      ),
+    }
+  }
+
   onItemSoldToMerchant(
     item: { readonly code: string; readonly quality?: number | undefined; readonly uniqueItemId?: number | undefined },
     memory?: PandemoniumGameMemory113c,
     pGame?: number,
   ): WorldEventSaleResult113c {
-    if (!this.enabled || !isStoneOfJordanItem113c(item)) {
+    if (!this.enabled || !this.expansion || !isStoneOfJordanItem113c(item)) {
       return { accepted: false, sojCount: this.worldEvent.sojCount, triggeredWalk: false, packets: [] }
     }
     return this.recordSojSale(1, memory, pGame)
@@ -1421,6 +1598,9 @@ export class BattleNetEventsController113c {
     memory?: PandemoniumGameMemory113c,
     pGame?: number,
   ): WorldEventSaleResult113c {
+    if (!this.enabled || !this.expansion) {
+      return { accepted: false, sojCount: this.worldEvent.sojCount, triggeredWalk: false, packets: [] }
+    }
     return recordSojSale113c({
       enabled: this.enabled,
       difficulty: this.difficulty,
@@ -1435,6 +1615,9 @@ export class BattleNetEventsController113c {
   }
 
   resolveSuperUniqueSpawn(baseClassId: number, superUniqueId: number): SuperUniqueResolution113c {
+    if (!this.expansion) {
+      return { replaced: false, classId: baseClassId }
+    }
     return resolveSuperUniqueSpawnClassId113c(
       this.enabled,
       this.difficulty,

@@ -34,6 +34,24 @@ export interface RealmGamePlayer {
   readonly joinedAt: number
 }
 
+/**
+ * Read-only snapshot of a player's active game room presence (for `/whois` & `/where`).
+ * Strictly omits game passwords; callers must also withhold `gameName` whenever `hasPassword` is true.
+ */
+export interface RealmPlayerGamePresence {
+  readonly charName: string
+  readonly accountName: string
+  readonly charClass: CharClassId
+  readonly level: number
+  readonly gameId: number
+  readonly gameName: string
+  readonly hasPassword: boolean
+  readonly difficulty: 0 | 1 | 2
+  readonly expansion: boolean
+  readonly hardcore: boolean
+  readonly ladder: boolean
+}
+
 export interface RealmGameCharacterDescriptor {
   readonly charName: string
   readonly accountName: string
@@ -56,6 +74,7 @@ export interface RealmGameRecord {
   readonly hardcore: boolean
   readonly ladder: boolean
   readonly maxPlayers: number
+  readonly locked: boolean
   readonly levelDiff?: number | undefined
   readonly creatorName: string
   readonly creatorAccount: string
@@ -75,7 +94,8 @@ interface InternalGameEntry {
   readonly expansion: boolean
   readonly hardcore: boolean
   readonly ladder: boolean
-  readonly maxPlayers: number
+  maxPlayers: number
+  locked: boolean
   readonly levelDiff?: number | undefined
   readonly creatorName: string
   readonly creatorAccount: string
@@ -234,6 +254,7 @@ export class GameDirectoryService {
       hardcore: entry.hardcore,
       ladder: entry.ladder,
       maxPlayers: entry.maxPlayers,
+      locked: entry.locked,
       ...(entry.levelDiff !== undefined ? { levelDiff: entry.levelDiff } : {}),
       creatorName: entry.creatorName,
       creatorAccount: entry.creatorAccount,
@@ -365,6 +386,7 @@ export class GameDirectoryService {
       hardcore,
       ladder,
       maxPlayers,
+      locked: false,
       ...(levelDiff !== undefined ? { levelDiff } : {}),
       creatorName: creator.charName,
       creatorAccount: creator.accountName,
@@ -461,6 +483,14 @@ export class GameDirectoryService {
     if (entry === undefined) {
       throw new RealmDomainError('GAME_NOT_FOUND', `Game "${name}" does not exist`, 404)
     }
+    if (entry.locked) {
+      throw new RealmDomainError(
+        'BAD_REQUEST',
+        `Game "${entry.name}" is locked by administrator`,
+        409,
+        { apiCode: 'ROOM_LOCKED' },
+      )
+    }
     if (entry.password !== undefined) {
       const supplied = typeof input.password === 'string' ? input.password : ''
       if (!constantTimeStringEquals(supplied, entry.password)) {
@@ -513,6 +543,28 @@ export class GameDirectoryService {
     if (entry !== undefined) {
       entry.workerId = workerId
     }
+  }
+
+  /** Locks or unlocks a game room against new player joins (admin `ctrl_lock_room`). */
+  setLocked(gameIdOrName: number | string, locked: boolean): RealmGameRecord | null {
+    const entry = this.resolveEntry(gameIdOrName)
+    if (entry === undefined) return null
+    entry.locked = Boolean(locked)
+    return this.toPublicRecord(entry)
+  }
+
+  /**
+   * Updates the room player capacity (`1..8`, admin `ctrl_max_players`).
+   * Never kicks already-joined players if lowered below `entry.players.size`.
+   */
+  setMaxPlayers(gameIdOrName: number | string, maxPlayers: number): RealmGameRecord | null {
+    if (typeof maxPlayers !== 'number' || !Number.isFinite(maxPlayers)) {
+      throw new RealmDomainError('BAD_REQUEST', 'maxPlayers must be a finite number in [1, 8]', 400)
+    }
+    const entry = this.resolveEntry(gameIdOrName)
+    if (entry === undefined) return null
+    entry.maxPlayers = Math.max(1, Math.min(MAX_PLAYERS_PER_GAME, Math.trunc(maxPlayers)))
+    return this.toPublicRecord(entry)
   }
 
   /** Adds a player to a game's active roster (enforces `maxPlayers`). */
@@ -571,6 +623,58 @@ export class GameDirectoryService {
     this.byName.delete(canonicalRealmKey(entry.name))
     this.byId.delete(entry.gameId)
     return true
+  }
+
+  private toPlayerPresence(
+    entry: InternalGameEntry,
+    player: RealmGamePlayer,
+  ): RealmPlayerGamePresence {
+    return {
+      charName: player.name,
+      accountName: player.accountName,
+      charClass: player.charClass,
+      level: player.level,
+      gameId: entry.gameId,
+      gameName: entry.name,
+      hasPassword: entry.password !== undefined && entry.password.length > 0,
+      difficulty: entry.difficulty,
+      expansion: entry.expansion,
+      hardcore: entry.hardcore,
+      ladder: entry.ladder,
+    }
+  }
+
+  /**
+   * Read-only lookup of a player currently entered in any active game.
+   * Supports `*accountName` (strict account match) or `charName` / `accountName`
+   * (case-insensitive; exact character name match takes precedence over account match).
+   * NEVER exposes game passwords.
+   */
+  findPlayerGame(targetQuery: string): RealmPlayerGamePresence | null {
+    const trimmed = targetQuery.trim()
+    const isAccountStrict = trimmed.startsWith('*')
+    const stripped = isAccountStrict ? trimmed.slice(1) : trimmed
+    const key = canonicalRealmKey(stripped)
+    if (key.length === 0) return null
+
+    let accountFallback: RealmPlayerGamePresence | null = null
+    for (const entry of this.byId.values()) {
+      for (const player of entry.players.values()) {
+        if (isAccountStrict) {
+          if (canonicalRealmKey(player.accountName) === key) {
+            return this.toPlayerPresence(entry, player)
+          }
+          continue
+        }
+        if (canonicalRealmKey(player.name) === key) {
+          return this.toPlayerPresence(entry, player)
+        }
+        if (accountFallback === null && canonicalRealmKey(player.accountName) === key) {
+          accountFallback = this.toPlayerPresence(entry, player)
+        }
+      }
+    }
+    return accountFallback
   }
 
   /** Total active games currently registered. */

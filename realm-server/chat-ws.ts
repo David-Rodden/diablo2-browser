@@ -25,9 +25,30 @@ import {
   type AccountService,
   type ChatChannelService,
   type ChatDispatch,
+  type MotdService,
+  type RealmClock,
+  type RealmSessionRecord,
   type SessionService,
+  type SocialService,
 } from '../src/server-host/index.ts'
+import type { RealmRateBucketConfig } from './config.ts'
+import type { GamePresenceChangeEvent } from './game-manager.ts'
 import type { RealmLogger } from './logger.ts'
+import { normalizeIpAddress } from './rate-limit.ts'
+
+export const MAX_PENDING_CHAT_COMMANDS = 16
+const MAX_RATE_KEYS = 50_000
+const MIN_RATE_STALE_EVICT_MS = 120_000
+const DEFAULT_STATS_RATE_LIMIT: RealmRateBucketConfig = {
+  maxRequests: 10,
+  windowMs: 10_000,
+  burst: 5,
+}
+const DEFAULT_SOCIAL_RATE_LIMIT: RealmRateBucketConfig = {
+  maxRequests: 20,
+  windowMs: 10_000,
+  burst: 10,
+}
 
 export interface ChatWsServerOptions {
   readonly chat: ChatChannelService
@@ -38,6 +59,40 @@ export interface ChatWsServerOptions {
   readonly authTimeoutMs: number
   readonly maxFrameBytes: number
   readonly maxOutboundBufferBytes: number
+  readonly statsRateLimit?: RealmRateBucketConfig | undefined
+  readonly socialRateLimit?: RealmRateBucketConfig | undefined
+  readonly social?: SocialService | undefined
+  readonly motd?: MotdService | undefined
+  readonly isAccountInGame?: ((accountName: string) => boolean) | undefined
+  readonly isShuttingDown?: (() => boolean) | undefined
+  readonly clock?: RealmClock | undefined
+}
+
+interface ChatRateBucketState {
+  tokens: number
+  lastRefillMs: number
+  lastSeenMs: number
+}
+
+function normalizeRateLimitConfig(
+  raw: RealmRateBucketConfig | undefined,
+  defaults: RealmRateBucketConfig,
+): RealmRateBucketConfig {
+  const src = raw ?? defaults
+  return {
+    maxRequests: Number.isFinite(src.maxRequests)
+      ? Math.max(1, Math.trunc(src.maxRequests))
+      : defaults.maxRequests,
+    windowMs: Number.isFinite(src.windowMs)
+      ? Math.max(1, Math.trunc(src.windowMs))
+      : defaults.windowMs,
+    burst: Number.isFinite(src.burst) ? Math.max(1, Math.trunc(src.burst)) : defaults.burst,
+  }
+}
+
+function formatFriendIdentity(accountName: string, charName?: string): string {
+  const trimmedChar = charName !== undefined ? charName.trim() : ''
+  return trimmedChar.length > 0 ? `${trimmedChar} (*${accountName})` : accountName
 }
 
 interface ChatConnection {
@@ -48,7 +103,12 @@ interface ChatConnection {
   closed: boolean
   accountName: string | null
   sessionToken: string | null
+  pendingToken: string | null
+  pendingAccountKey: string | null
+  authDirty: boolean
   authTimer: ReturnType<typeof setTimeout> | null
+  pendingCommands: number
+  commandQueueTail: Promise<void> | null
 }
 
 function rawDataToUtf8(data: RawData): string {
@@ -61,6 +121,8 @@ function rawDataToUtf8(data: RawData): string {
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
+
+const MAX_AUTH_RECHECK_ATTEMPTS = 8
 
 const FORBIDDEN_QUERY_TOKEN_KEYS = new Set<string>([
   'token',
@@ -89,10 +151,27 @@ export class ChatWsServer {
   private readonly defaultChannel: string
   private readonly authTimeoutMs: number
   private readonly maxOutboundBufferBytes: number
+  private readonly statsRateLimit: RealmRateBucketConfig
+  private readonly socialRateLimit: RealmRateBucketConfig
+  private readonly social?: SocialService | undefined
+  private readonly motd?: MotdService | undefined
+  private readonly isAccountInGame?: ((accountName: string) => boolean) | undefined
+  private readonly isShuttingDown?: (() => boolean) | undefined
+  private readonly clock: RealmClock
 
   private readonly allConns = new Set<ChatConnection>()
   private readonly connsByAccount = new Map<string, Set<ChatConnection>>()
   private readonly connsByToken = new Map<string, Set<ChatConnection>>()
+  private readonly pendingAuthConns = new Set<ChatConnection>()
+  private readonly statsAccountBuckets = new Map<string, ChatRateBucketState>()
+  private readonly statsIpBuckets = new Map<string, ChatRateBucketState>()
+  private readonly socialAccountBuckets = new Map<string, ChatRateBucketState>()
+  private readonly socialIpBuckets = new Map<string, ChatRateBucketState>()
+  private readonly presenceQueueByActor = new Map<string, Promise<void>>()
+  private readonly activeGamesByActor = new Map<string, Set<number>>()
+  private readonly emittedEnteredGameByActor = new Map<string, Set<number>>()
+  private readonly deferredOfflineByActor = new Map<string, string | undefined>()
+  private closingAll = false
 
   constructor(options: ChatWsServerOptions) {
     this.chat = options.chat
@@ -102,6 +181,16 @@ export class ChatWsServer {
     this.defaultChannel = options.defaultChannel
     this.authTimeoutMs = options.authTimeoutMs
     this.maxOutboundBufferBytes = options.maxOutboundBufferBytes
+    this.statsRateLimit = normalizeRateLimitConfig(options.statsRateLimit, DEFAULT_STATS_RATE_LIMIT)
+    this.socialRateLimit = normalizeRateLimitConfig(
+      options.socialRateLimit,
+      DEFAULT_SOCIAL_RATE_LIMIT,
+    )
+    this.social = options.social
+    this.motd = options.motd
+    this.isAccountInGame = options.isAccountInGame
+    this.isShuttingDown = options.isShuttingDown
+    this.clock = options.clock ?? { nowMs: () => Date.now() }
     this.wss = new WebSocketServer({
       noServer: true,
       maxPayload: options.maxFrameBytes,
@@ -151,7 +240,12 @@ export class ChatWsServer {
       closed: false,
       accountName: null,
       sessionToken: null,
+      pendingToken: null,
+      pendingAccountKey: null,
+      authDirty: false,
       authTimer: null,
+      pendingCommands: 0,
+      commandQueueTail: null,
     }
     this.allConns.add(conn)
 
@@ -233,34 +327,66 @@ export class ChatWsServer {
   }
 
   private async completeAuth(conn: ChatConnection, token: string): Promise<void> {
+    conn.pendingToken = token
+    conn.pendingAccountKey = null
+    conn.authDirty = false
+    this.pendingAuthConns.add(conn)
     try {
-      const session = await this.sessions.verifySession(token)
-      if (conn.closed) return
-      if (session === null) {
-        this.sendToConn(conn, {
-          type: 'error',
-          code: 'UNAUTHENTICATED',
-          message: 'Invalid or expired session token',
-        })
-        this.closeConn(conn, 4001, 'UNAUTHENTICATED')
-        return
+      let verifiedSession: RealmSessionRecord | null = null
+      let verifiedSquelched: readonly string[] | undefined
+      let attempts = 0
+      while (true) {
+        conn.authDirty = false
+        const session = await this.sessions.verifySession(token)
+        if (conn.closed) return
+        if (session === null) {
+          this.sendToConn(conn, {
+            type: 'error',
+            code: 'UNAUTHENTICATED',
+            message: 'Invalid or expired session token',
+          })
+          this.closeConn(conn, 4001, 'UNAUTHENTICATED')
+          return
+        }
+        conn.pendingAccountKey = canonicalRealmKey(session.accountName)
+        const acct = await this.accounts.getAccount(session.accountName)
+        if (conn.closed) return
+        if (acct === null || acct.banned) {
+          this.sendToConn(conn, {
+            type: 'error',
+            code: acct?.banned ? 'ACCOUNT_BANNED' : 'UNAUTHENTICATED',
+            message: acct?.banned ? 'Account is banned' : 'Account not found',
+          })
+          this.closeConn(conn, 4001, acct?.banned ? 'ACCOUNT_BANNED' : 'UNAUTHENTICATED')
+          return
+        }
+        let squelchedAccounts: readonly string[] | undefined
+        if (this.social !== undefined) {
+          const socialRecord = await this.social.getSocialRecord(session.accountName)
+          if (conn.closed) return
+          squelchedAccounts = socialRecord.squelched
+        }
+        if (!conn.authDirty) {
+          verifiedSession = session
+          verifiedSquelched = squelchedAccounts
+          break
+        }
+        attempts++
+        if (attempts >= MAX_AUTH_RECHECK_ATTEMPTS) {
+          this.closeConn(conn, 1011, 'Authentication contention')
+          return
+        }
       }
-      const acct = await this.accounts.getAccount(session.accountName)
-      if (conn.closed) return
-      if (acct === null || acct.banned) {
-        this.sendToConn(conn, {
-          type: 'error',
-          code: acct?.banned ? 'ACCOUNT_BANNED' : 'UNAUTHENTICATED',
-          message: acct?.banned ? 'Account is banned' : 'Account not found',
-        })
-        this.closeConn(conn, 4001, acct?.banned ? 'ACCOUNT_BANNED' : 'UNAUTHENTICATED')
-        return
-      }
+      const session = verifiedSession
 
       if (conn.authTimer !== null) {
         clearTimeout(conn.authTimer)
         conn.authTimer = null
       }
+      this.pendingAuthConns.delete(conn)
+      conn.pendingToken = null
+      conn.pendingAccountKey = null
+      conn.authDirty = false
       conn.authed = true
       conn.authInProgress = false
       conn.accountName = session.accountName
@@ -283,29 +409,35 @@ export class ChatWsServer {
       tokSet.add(conn)
 
       if (!alreadyConnected) {
+        this.deferredOfflineByActor.delete(acctKey)
         const dispatches = this.chat.connect(session.accountName, {
           channel: this.defaultChannel,
           ...(session.selectedCharName !== undefined ? { charName: session.selectedCharName } : {}),
+          ...(verifiedSquelched !== undefined ? { squelchedAccounts: verifiedSquelched } : {}),
         })
         const channel = this.chat.getUserChannel(session.accountName) ?? this.defaultChannel
         // Strictly send `auth_ok` BEFORE any `chat_event` frames!
         this.sendToConn(conn, { type: 'auth_ok', account: session.accountName, channel })
         this.flushDispatches(dispatches)
+        this.sendMotdToConn(conn)
+        this.notifyFriendsOnline(session.accountName, session.selectedCharName)
       } else {
+        // Multi-socket tab: preserve live authoritative squelch state (never overwrite with stale snapshot).
         if (session.selectedCharName !== undefined) {
           this.chat.setActiveCharacter(session.accountName, session.selectedCharName)
         }
         const channel = this.chat.getUserChannel(session.accountName) ?? this.defaultChannel
         this.sendToConn(conn, { type: 'auth_ok', account: session.accountName, channel })
-        const roster = this.chat.listUsers(channel)
-        const display = session.selectedCharName ?? session.accountName
+        const selfInfo = this.chat.getUserInfo(session.accountName)
+        const roster = this.chat.listUsersForViewer(channel, session.accountName)
+        const display = selfInfo?.charName ?? session.selectedCharName ?? session.accountName
         this.sendToConn(conn, {
           type: 'chat_event',
           event: {
             eventId: CHAT_EVENT_IDS.channel,
             kind: 'channel',
-            userFlags: 0,
-            ping: 0,
+            userFlags: selfInfo?.userFlags ?? 0,
+            ping: selfInfo?.ping ?? 0,
             username: display,
             text: channel,
           },
@@ -323,6 +455,7 @@ export class ChatWsServer {
             },
           })
         }
+        this.sendMotdToConn(conn)
       }
     } catch (err) {
       this.logger.warn('chat-ws', 'Error during /ws/chat auth', {
@@ -330,7 +463,375 @@ export class ChatWsServer {
         error: err instanceof Error ? err.message : String(err),
       })
       this.closeConn(conn, 1011, 'Authentication error')
+    } finally {
+      this.pendingAuthConns.delete(conn)
+      conn.pendingToken = null
+      conn.pendingAccountKey = null
+      conn.authDirty = false
     }
+  }
+
+  private sendMotdToConn(conn: ChatConnection): void {
+    if (this.motd === undefined || conn.closed || conn.accountName === null) return
+    const snap = this.motd.getMotd()
+    if (snap.lines.length === 0) return
+    const dispatches = this.chat.buildMotdDispatches(conn.accountName, snap.lines)
+    for (const d of dispatches) {
+      this.sendToConn(conn, { type: 'chat_event', event: d.event })
+    }
+  }
+
+  private isNotificationSuppressed(): boolean {
+    return this.closingAll || this.isShuttingDown?.() === true
+  }
+
+  private isActorInAnyGame(accountName: string, acctKey: string): boolean {
+    if (this.isAccountInGame?.(accountName) === true) return true
+    const activeSet = this.activeGamesByActor.get(acctKey)
+    return activeSet !== undefined && activeSet.size > 0
+  }
+
+  private enqueueActorPresence(actorAccount: string, task: () => Promise<void>): void {
+    if (this.social === undefined || this.isNotificationSuppressed()) return
+    const actorKey = canonicalRealmKey(actorAccount)
+    const prev = this.presenceQueueByActor.get(actorKey)
+    const run = async (): Promise<void> => {
+      if (this.isNotificationSuppressed()) return
+      try {
+        await task()
+      } catch (err) {
+        this.logger.warn('chat-ws', 'Error delivering friend presence notification', {
+          accountName: actorAccount,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+    }
+    const next: Promise<void> = (prev !== undefined ? prev.then(run, run) : run()).finally(() => {
+      if (this.presenceQueueByActor.get(actorKey) === next) {
+        this.presenceQueueByActor.delete(actorKey)
+      }
+    })
+    this.presenceQueueByActor.set(actorKey, next)
+  }
+
+  private notifyFriendsOnline(accountName: string, fallbackCharName?: string): void {
+    if (this.social === undefined || this.isNotificationSuppressed()) return
+    const acctKey = canonicalRealmKey(accountName)
+    this.enqueueActorPresence(accountName, async () => {
+      if (!this.connsByAccount.has(acctKey)) return
+      const mutuals = await this.social!.getMutualFriendsFor(accountName)
+      if (this.isNotificationSuppressed() || !this.connsByAccount.has(acctKey) || mutuals.length === 0) {
+        return
+      }
+      const charName = this.chat.getUserInfo(accountName)?.charName ?? fallbackCharName
+      const identity = formatFriendIdentity(accountName, charName)
+      const dispatches = this.chat.buildFriendNotificationDispatches(
+        accountName,
+        mutuals,
+        `Your friend ${identity} has entered Battle.net.`,
+      )
+      this.flushDispatches(dispatches)
+    })
+  }
+
+  private notifyFriendsOffline(accountName: string, charName?: string): void {
+    if (this.social === undefined || this.isNotificationSuppressed()) return
+    const acctKey = canonicalRealmKey(accountName)
+    this.enqueueActorPresence(accountName, async () => {
+      if (this.connsByAccount.has(acctKey) || this.isActorInAnyGame(accountName, acctKey)) return
+      const mutuals = await this.social!.getMutualFriendsFor(accountName)
+      if (
+        this.isNotificationSuppressed() ||
+        this.connsByAccount.has(acctKey) ||
+        this.isActorInAnyGame(accountName, acctKey) ||
+        mutuals.length === 0
+      ) {
+        return
+      }
+      const identity = formatFriendIdentity(accountName, charName)
+      const dispatches = this.chat.buildFriendNotificationDispatches(
+        accountName,
+        mutuals,
+        `Your friend ${identity} has left Battle.net.`,
+      )
+      this.flushDispatches(dispatches)
+    })
+  }
+
+  /**
+   * Synchronously applies a persisted squelch/unsquelch mutation to live `/ws/chat` state
+   * and marks any concurrent in-flight auth for `ownerAccount` dirty so it reloads fresh state.
+   */
+  applySquelchChanged(
+    ownerAccount: string,
+    action: 'add' | 'remove',
+    targetAccount: string,
+  ): void {
+    const ownerKey = canonicalRealmKey(ownerAccount)
+    for (const pending of this.pendingAuthConns) {
+      if (pending.pendingAccountKey === null || pending.pendingAccountKey === ownerKey) {
+        pending.authDirty = true
+      }
+    }
+    const dispatches =
+      action === 'add'
+        ? this.chat.addUserSquelch(ownerAccount, targetAccount)
+        : this.chat.removeUserSquelch(ownerAccount, targetAccount)
+    if (dispatches.length > 0) {
+      this.flushDispatches(dispatches)
+    }
+  }
+
+  /** Notifies online mutual friends when a player enters a game room (masks private game names). */
+  notifyFriendsEnteredGame(ev: GamePresenceChangeEvent): void {
+    if (this.social === undefined || this.isNotificationSuppressed()) return
+    const acctKey = canonicalRealmKey(ev.accountName)
+    let activeSet = this.activeGamesByActor.get(acctKey)
+    if (activeSet === undefined) {
+      activeSet = new Set()
+      this.activeGamesByActor.set(acctKey, activeSet)
+    }
+    activeSet.add(ev.gameId)
+
+    this.enqueueActorPresence(ev.accountName, async () => {
+      if (!this.activeGamesByActor.get(acctKey)?.has(ev.gameId)) return
+      if (this.isAccountInGame !== undefined && !this.isAccountInGame(ev.accountName)) return
+      const mutuals = await this.social!.getMutualFriendsFor(ev.accountName)
+      if (this.isNotificationSuppressed()) return
+      if (!this.activeGamesByActor.get(acctKey)?.has(ev.gameId)) return
+      if (this.isAccountInGame !== undefined && !this.isAccountInGame(ev.accountName)) return
+      let emittedSet = this.emittedEnteredGameByActor.get(acctKey)
+      if (emittedSet === undefined) {
+        emittedSet = new Set()
+        this.emittedEnteredGameByActor.set(acctKey, emittedSet)
+      }
+      emittedSet.add(ev.gameId)
+      if (mutuals.length === 0) return
+      const identity = formatFriendIdentity(ev.accountName, ev.charName)
+      const productLabel = ev.expansion === false ? 'Diablo II' : 'Diablo II Lord of Destruction'
+      const text = ev.hasPassword
+        ? `Your friend ${identity} entered a private ${productLabel} game.`
+        : `Your friend ${identity} entered a ${productLabel} game called ${ev.gameName}.`
+      const dispatches = this.chat.buildFriendNotificationDispatches(ev.accountName, mutuals, text)
+      this.flushDispatches(dispatches)
+    })
+  }
+
+  /**
+   * Notifies online mutual friends when a player leaves a game room (only if enter-game was
+   * emitted for that `(actor, gameId)`), and closes Battle.net offline presence when neither
+   * `/ws/chat` nor any other game remains active.
+   */
+  notifyFriendsLeftGame(ev: GamePresenceChangeEvent): void {
+    const acctKey = canonicalRealmKey(ev.accountName)
+    const activeSet = this.activeGamesByActor.get(acctKey)
+    if (activeSet !== undefined) {
+      activeSet.delete(ev.gameId)
+      if (activeSet.size === 0) {
+        this.activeGamesByActor.delete(acctKey)
+      }
+    }
+
+    if (this.social === undefined || this.isNotificationSuppressed()) return
+    this.enqueueActorPresence(ev.accountName, async () => {
+      const emittedSet = this.emittedEnteredGameByActor.get(acctKey)
+      const hadEmittedEnter = emittedSet?.delete(ev.gameId) === true
+      if (emittedSet !== undefined && emittedSet.size === 0) {
+        this.emittedEnteredGameByActor.delete(acctKey)
+      }
+      const hadDeferredOffline = this.deferredOfflineByActor.has(acctKey)
+      const isNowFullyOffline =
+        !this.connsByAccount.has(acctKey) && !this.isActorInAnyGame(ev.accountName, acctKey)
+      if (!hadEmittedEnter && !(hadDeferredOffline && isNowFullyOffline)) {
+        return
+      }
+      const mutuals = await this.social!.getMutualFriendsFor(ev.accountName)
+      if (this.isNotificationSuppressed()) return
+      const identity = formatFriendIdentity(ev.accountName, ev.charName)
+      if (hadEmittedEnter && mutuals.length > 0) {
+        const text = ev.hasPassword
+          ? `Your friend ${identity} left a private game.`
+          : `Your friend ${identity} left game ${ev.gameName}.`
+        const dispatches = this.chat.buildFriendNotificationDispatches(
+          ev.accountName,
+          mutuals,
+          text,
+        )
+        this.flushDispatches(dispatches)
+      }
+      if (!this.connsByAccount.has(acctKey) && !this.isActorInAnyGame(ev.accountName, acctKey)) {
+        if (hadEmittedEnter || this.deferredOfflineByActor.has(acctKey)) {
+          this.deferredOfflineByActor.delete(acctKey)
+          if (mutuals.length > 0) {
+            const offlineDispatches = this.chat.buildFriendNotificationDispatches(
+              ev.accountName,
+              mutuals,
+              `Your friend ${identity} has left Battle.net.`,
+            )
+            this.flushDispatches(offlineDispatches)
+          }
+        }
+      }
+    })
+  }
+
+  private getOrRefillBucket(
+    map: Map<string, ChatRateBucketState>,
+    key: string,
+    cfg: RealmRateBucketConfig,
+    nowMs: number,
+  ): ChatRateBucketState {
+    const refillPerMs = cfg.maxRequests / cfg.windowMs
+    let state = map.get(key)
+    if (state === undefined) {
+      if (map.size >= MAX_RATE_KEYS) {
+        this.pruneBucketMap(map, cfg, nowMs)
+        if (map.size >= MAX_RATE_KEYS) {
+          const oldest = map.keys().next()
+          if (!oldest.done) map.delete(oldest.value)
+        }
+      }
+      state = {
+        tokens: cfg.burst,
+        lastRefillMs: nowMs,
+        lastSeenMs: nowMs,
+      }
+      map.set(key, state)
+    } else {
+      const elapsed = Math.max(0, nowMs - state.lastRefillMs)
+      if (elapsed > 0) {
+        state.tokens = Math.min(cfg.burst, state.tokens + elapsed * refillPerMs)
+        state.lastRefillMs = nowMs
+      }
+      state.lastSeenMs = nowMs
+      // Refresh Map insertion order so cap eviction is true LRU rather than FIFO.
+      map.delete(key)
+      map.set(key, state)
+    }
+    return state
+  }
+
+  private consumeRateLimit(
+    accountBuckets: Map<string, ChatRateBucketState>,
+    ipBuckets: Map<string, ChatRateBucketState>,
+    cfg: RealmRateBucketConfig,
+    accountName: string,
+    rawIp: string,
+  ): boolean {
+    const nowMs = this.clock.nowMs()
+    const acctKey = canonicalRealmKey(accountName)
+    const ipKey = normalizeIpAddress(rawIp)
+    const acctState = this.getOrRefillBucket(accountBuckets, acctKey, cfg, nowMs)
+    const ipState = this.getOrRefillBucket(ipBuckets, ipKey, cfg, nowMs)
+    if (acctState.tokens >= 1 && ipState.tokens >= 1) {
+      acctState.tokens -= 1
+      ipState.tokens -= 1
+      return true
+    }
+    return false
+  }
+
+  private consumeStatsRateLimit(accountName: string, rawIp: string): boolean {
+    return this.consumeRateLimit(
+      this.statsAccountBuckets,
+      this.statsIpBuckets,
+      this.statsRateLimit,
+      accountName,
+      rawIp,
+    )
+  }
+
+  private consumeSocialRateLimit(accountName: string, rawIp: string): boolean {
+    return this.consumeRateLimit(
+      this.socialAccountBuckets,
+      this.socialIpBuckets,
+      this.socialRateLimit,
+      accountName,
+      rawIp,
+    )
+  }
+
+  private pruneBucketMap(
+    map: Map<string, ChatRateBucketState>,
+    cfg: RealmRateBucketConfig,
+    nowMs: number,
+  ): number {
+    const staleAfterMs = Math.max(MIN_RATE_STALE_EVICT_MS, cfg.windowMs * 2)
+    let removed = 0
+    for (const [key, state] of map.entries()) {
+      if (nowMs - state.lastSeenMs >= staleAfterMs) {
+        map.delete(key)
+        removed++
+      }
+    }
+    return removed
+  }
+
+  /** Evicts stale per-account and per-IP `/stats` and social rate-limit buckets; returns total entries removed. */
+  pruneRateBuckets(nowMs = this.clock.nowMs()): number {
+    return (
+      this.pruneBucketMap(this.statsAccountBuckets, this.statsRateLimit, nowMs) +
+      this.pruneBucketMap(this.statsIpBuckets, this.statsRateLimit, nowMs) +
+      this.pruneBucketMap(this.socialAccountBuckets, this.socialRateLimit, nowMs) +
+      this.pruneBucketMap(this.socialIpBuckets, this.socialRateLimit, nowMs)
+    )
+  }
+
+  private sendChatError(conn: ChatConnection, text: string): void {
+    this.sendToConn(conn, {
+      type: 'chat_event',
+      event: {
+        eventId: CHAT_EVENT_IDS.error,
+        kind: 'error',
+        userFlags: 0,
+        ping: 0,
+        username: '',
+        text,
+      },
+    })
+  }
+
+  private dispatchChatAction(
+    conn: ChatConnection,
+    isAsync: boolean,
+    syncFn: () => readonly ChatDispatch[],
+    asyncFn: () => Promise<readonly ChatDispatch[]>,
+  ): void {
+    if (conn.commandQueueTail === null && !isAsync) {
+      this.flushDispatches(syncFn())
+      return
+    }
+    if (conn.pendingCommands >= MAX_PENDING_CHAT_COMMANDS) {
+      this.sendChatError(conn, 'Too many pending chat commands; please wait.')
+      return
+    }
+    conn.pendingCommands++
+    const prev = conn.commandQueueTail
+    const runTask = async (): Promise<void> => {
+      if (conn.closed) return
+      try {
+        const dispatches = await asyncFn()
+        if (conn.closed) return
+        this.flushDispatches(dispatches)
+      } catch (err) {
+        this.logger.warn('chat-ws', 'Error executing chat command', {
+          accountName: conn.accountName,
+          error: err instanceof Error ? err.message : String(err),
+        })
+        if (!conn.closed) {
+          this.sendChatError(conn, 'Unable to process chat command.')
+        }
+      }
+    }
+    const tail: Promise<void> = (prev !== null ? prev.then(runTask, runTask) : runTask()).finally(
+      () => {
+        conn.pendingCommands = Math.max(0, conn.pendingCommands - 1)
+        if (conn.commandQueueTail === tail) {
+          conn.commandQueueTail = null
+        }
+      },
+    )
+    conn.commandQueueTail = tail
   }
 
   private handleAuthenticatedMessage(conn: ChatConnection, msg: Record<string, unknown>): void {
@@ -347,7 +848,13 @@ export class ChatWsServer {
           })
           return
         }
-        this.flushDispatches(this.chat.joinChannel(accountName, msg.channel))
+        const channel = msg.channel
+        this.dispatchChatAction(
+          conn,
+          false,
+          () => this.chat.joinChannel(accountName, channel),
+          async () => this.chat.joinChannel(accountName, channel),
+        )
         break
       }
       case 'say': {
@@ -359,7 +866,23 @@ export class ChatWsServer {
           })
           return
         }
-        this.flushDispatches(this.chat.say(accountName, msg.text))
+        const text = msg.text
+        const asyncCategory = this.chat.getAsyncCommandCategory(text)
+        if (asyncCategory === 'stats' && !this.consumeStatsRateLimit(accountName, conn.ip)) {
+          this.sendChatError(conn, 'You are querying /stats too quickly; please wait.')
+          return
+        }
+        if (asyncCategory === 'social' && !this.consumeSocialRateLimit(accountName, conn.ip)) {
+          this.sendChatError(conn, 'You are using social commands too quickly; please wait.')
+          return
+        }
+        const isAsync = asyncCategory !== null
+        this.dispatchChatAction(
+          conn,
+          isAsync,
+          () => this.chat.say(accountName, text),
+          () => (isAsync ? this.chat.sayAsync(accountName, text) : Promise.resolve(this.chat.say(accountName, text))),
+        )
         break
       }
       case 'whisper': {
@@ -371,7 +894,14 @@ export class ChatWsServer {
           })
           return
         }
-        this.flushDispatches(this.chat.whisper(accountName, msg.to, msg.text))
+        const to = msg.to
+        const text = msg.text
+        this.dispatchChatAction(
+          conn,
+          false,
+          () => this.chat.whisper(accountName, to, text),
+          async () => this.chat.whisper(accountName, to, text),
+        )
         break
       }
       case 'command': {
@@ -383,7 +913,26 @@ export class ChatWsServer {
           })
           return
         }
-        this.flushDispatches(this.chat.handleCommand(accountName, msg.text))
+        const text = msg.text
+        const asyncCategory = this.chat.getAsyncCommandCategory(text)
+        if (asyncCategory === 'stats' && !this.consumeStatsRateLimit(accountName, conn.ip)) {
+          this.sendChatError(conn, 'You are querying /stats too quickly; please wait.')
+          return
+        }
+        if (asyncCategory === 'social' && !this.consumeSocialRateLimit(accountName, conn.ip)) {
+          this.sendChatError(conn, 'You are using social commands too quickly; please wait.')
+          return
+        }
+        const isAsync = asyncCategory !== null
+        this.dispatchChatAction(
+          conn,
+          isAsync,
+          () => this.chat.handleCommand(accountName, text),
+          () =>
+            isAsync
+              ? this.chat.handleCommandAsync(accountName, text)
+              : Promise.resolve(this.chat.handleCommand(accountName, text)),
+        )
         break
       }
       case 'ping': {
@@ -480,6 +1029,10 @@ export class ChatWsServer {
       conn.authTimer = null
     }
     this.allConns.delete(conn)
+    this.pendingAuthConns.delete(conn)
+    conn.pendingToken = null
+    conn.pendingAccountKey = null
+    conn.authDirty = false
     if (conn.sessionToken !== null) {
       const tokSet = this.connsByToken.get(conn.sessionToken)
       if (tokSet !== undefined) {
@@ -488,14 +1041,25 @@ export class ChatWsServer {
       }
     }
     if (conn.accountName !== null) {
-      const acctKey = canonicalRealmKey(conn.accountName)
+      const accountName = conn.accountName
+      const acctKey = canonicalRealmKey(accountName)
       const acctSet = this.connsByAccount.get(acctKey)
       if (acctSet !== undefined) {
         acctSet.delete(conn)
         if (acctSet.size === 0) {
           this.connsByAccount.delete(acctKey)
-          const leaveDispatches = this.chat.disconnect(conn.accountName)
+          // Capture active display character name BEFORE chat.disconnect() clears user state.
+          const charName = this.chat.getUserInfo(accountName)?.charName
+          const leaveDispatches = this.chat.disconnect(accountName)
           this.flushDispatches(leaveDispatches)
+          if (this.social !== undefined && !this.isNotificationSuppressed()) {
+            if (this.isActorInAnyGame(accountName, acctKey)) {
+              this.deferredOfflineByActor.set(acctKey, charName)
+            } else {
+              this.deferredOfflineByActor.delete(acctKey)
+              this.notifyFriendsOffline(accountName, charName)
+            }
+          }
         }
       }
     }
@@ -545,7 +1109,13 @@ export class ChatWsServer {
     code = 4001,
     errorCode = 'ACCOUNT_BANNED',
   ): number {
-    const set = this.connsByAccount.get(canonicalRealmKey(accountName))
+    const acctKey = canonicalRealmKey(accountName)
+    for (const pending of this.pendingAuthConns) {
+      if (pending.pendingAccountKey === null || pending.pendingAccountKey === acctKey) {
+        pending.authDirty = true
+      }
+    }
+    const set = this.connsByAccount.get(acctKey)
     if (set === undefined) return 0
     const list = Array.from(set)
     for (const conn of list) {
@@ -555,8 +1125,44 @@ export class ChatWsServer {
     return list.length
   }
 
+  /** Closes active `/ws/chat` sockets for `accountName` except those bound to `exceptToken`. */
+  disconnectAccountExceptToken(
+    accountName: string,
+    exceptToken: string | undefined,
+    reason = 'Password changed',
+    code = 4001,
+    errorCode = 'UNAUTHENTICATED',
+  ): number {
+    const acctKey = canonicalRealmKey(accountName)
+    for (const pending of this.pendingAuthConns) {
+      if (
+        (pending.pendingAccountKey === null || pending.pendingAccountKey === acctKey) &&
+        (exceptToken === undefined || pending.pendingToken !== exceptToken)
+      ) {
+        pending.authDirty = true
+      }
+    }
+    const set = this.connsByAccount.get(acctKey)
+    if (set === undefined) return 0
+    let closed = 0
+    for (const conn of Array.from(set)) {
+      if (exceptToken !== undefined && conn.sessionToken === exceptToken) {
+        continue
+      }
+      this.sendToConn(conn, { type: 'error', code: errorCode, message: reason })
+      this.closeConn(conn, code, reason)
+      closed++
+    }
+    return closed
+  }
+
   /** Closes all active `/ws/chat` sockets bound to a revoked bearer `sessionToken` (e.g. logout). */
   disconnectToken(token: string, reason = 'Session logged out', code = 4001): number {
+    for (const pending of this.pendingAuthConns) {
+      if (pending.pendingToken === token) {
+        pending.authDirty = true
+      }
+    }
     const set = this.connsByToken.get(token)
     if (set === undefined) return 0
     const list = Array.from(set)
@@ -575,9 +1181,13 @@ export class ChatWsServer {
   }
 
   async closeAll(): Promise<void> {
+    this.closingAll = true
     for (const conn of Array.from(this.allConns)) {
       this.closeConn(conn, 1001, 'Server shutting down')
     }
+    this.activeGamesByActor.clear()
+    this.emittedEnteredGameByActor.clear()
+    this.deferredOfflineByActor.clear()
     await new Promise<void>((resolveClose) => {
       this.wss.close(() => resolveClose())
     })

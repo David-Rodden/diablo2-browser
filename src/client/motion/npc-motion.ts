@@ -60,9 +60,11 @@ import {
   MONSTATSFLAGINDEX_NPC,
   PATHTYPE_KNOCKBACK_CLIENT,
   PATHTYPE_TOWARD,
+  PATH_AddCollisionFootprintForUnit,
   PATH_AllocDynamicPath,
   PATH_FreeDynamicPath,
   PATH_GetDirection,
+  PATH_RemoveCollisionFootprintForUnit,
   PATH_GetNewDirection,
   PATH_GetNumberOfPathPoints,
   PATH_GetTargetTypeAndGUID,
@@ -1051,15 +1053,24 @@ export class NpcMotion {
   syncSkillDisplacement(unitId: number, x: number, y: number, direction?: number): void {
     const unit = this.units.get(unitId >>> 0)
     if (!unit || !unit.pDynamicPath) return
+    const oldSx = unit.pDynamicPath.dwPrecisionX >>> 16
+    const oldSy = unit.pDynamicPath.dwPrecisionY >>> 16
     const px = u32(Math.round(x * 65536) + 0x8000)
     const py = u32(Math.round(y * 65536) + 0x8000)
-    const sx = Math.floor(x)
-    const sy = Math.floor(y)
+    const sx = px >>> 16
+    const sy = py >>> 16
+    const movedSubTile = sx !== oldSx || sy !== oldSy
+    const hadFootprint = movedSubTile && unit.pDynamicPath.pRoom !== null
+      ? PATH_RemoveCollisionFootprintForUnit(unit, true)
+      : false
     unit.pDynamicPath.dwPrecisionX = px
     unit.pDynamicPath.dwPrecisionY = py
     const room = this.roomStore.findOrCreateRoomAt(sx, sy, UNITS_GetRoom(unit))
     if (room) {
       unit.pDynamicPath.pRoom = room
+    }
+    if (hadFootprint && unit.pDynamicPath.pRoom !== null) {
+      PATH_AddCollisionFootprintForUnit(unit)
     }
     unit.lastServerX = sx
     unit.lastServerY = sy

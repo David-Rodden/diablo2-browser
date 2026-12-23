@@ -75,6 +75,7 @@ import {
   computeJoystickWorldSubTileTarget,
   hitTestCompactD2rHud,
   hitTestTouchGroundLabels,
+  MOUSE_JOYSTICK_POINTER_ID,
   triggerMobileHaptic,
   type ConeInteractableCandidate,
   type ConeMonsterCandidate,
@@ -355,8 +356,7 @@ export interface DispatchedCommandRecord {
   readonly path: readonly SubTilePoint[]
 }
 
-/** Pointer id reserved for the desktop mouse-emulated joystick; touch ids are offset above it. */
-export const MOUSE_JOYSTICK_POINTER_ID = 1
+export { MOUSE_JOYSTICK_POINTER_ID }
 /** Touch `identifier`s are shifted by this offset so they never collide with the mouse pointer id. */
 export const TOUCH_POINTER_ID_OFFSET = 1000
 /** Joystick hold loop: re-issue a forward `Move` at least this often while the stick is held (#1966). */
@@ -610,9 +610,13 @@ export class CommandMapper {
       predSnap && (predSnap.x !== 0 || predSnap.y !== 0) ? predSnap.x : (this.world.self?.x ?? 0)
     const selfY =
       predSnap && (predSnap.x !== 0 || predSnap.y !== 0) ? predSnap.y : (this.world.self?.y ?? 0)
+    const isGroundTeleport = slot.skillId === 54
+    if (!isGroundTeleport && tc?.enabled) {
+      this.refreshTouchTargets(tc)
+    }
     const lockedId = tc?.lockedMonster?.candidate.unitId
     const lockedUnit =
-      slot.skillId === 54
+      isGroundTeleport
         ? null
         : lockedId !== undefined
           ? (this.world.getUnit?.('monster', lockedId) ?? null)
@@ -5742,6 +5746,21 @@ export class CommandMapper {
     return false
   }
 
+  private isHoldingActiveTouchSkillCast(): boolean {
+    for (const entry of this.activeTouches.values()) {
+      if (
+        entry.kind === 'skillWheel' &&
+        !entry.isSatellite &&
+        entry.slot &&
+        entry.slot.skillId >= 0 &&
+        !isAuraSkill(entry.slot.skillId)
+      ) {
+        return true
+      }
+    }
+    return false
+  }
+
   private selectTouchWheelSkill(slot: SkillWheelSlotDescriptor): void {
     const hotkeys = this.hudManager.hotkeys
     if (slot.hand === 'left') {
@@ -5787,6 +5806,7 @@ export class CommandMapper {
   private emitJoystickMove(nowMs: number): boolean {
     const tc = this.touchControls
     if (!tc?.joystick.active || tc.joystick.magnitude <= 0) return false
+    if (this.isHoldingActiveTouchSkillCast()) return false
     if (nowMs - this.lastJoystickMoveMs < TOUCH_JOYSTICK_REPEAT_MS) return false
     if (this.isPlayerBusyCasting(nowMs, 0)) return false
     const self = this.selfSubtile()
@@ -5831,35 +5851,9 @@ export class CommandMapper {
     return this.triggerPrimaryWorldAction(unit.x, unit.y, unit, nowMs, false)
   }
 
-  /** Per-tick touch upkeep: joystick hold loop, skill hold repeat, cone targets, loot queue, auto-pickup. */
-  private tickTouchControls(nowMs: number): void {
-    const tc = this.touchControls
-    if (!tc?.enabled) return
-    if (tc.joystick.active && tc.joystick.pointerId !== MOUSE_JOYSTICK_POINTER_ID) {
-      this.emitJoystickMove(nowMs)
-    }
-    for (const entry of this.activeTouches.values()) {
-      if (entry.kind !== 'skillWheel' || !entry.slot) continue
-      if (entry.isSatellite) {
-        if (!entry.longPressTriggered && !entry.aiming && nowMs - entry.startMs >= TOUCH_SATELLITE_LONG_PRESS_MS) {
-          entry.longPressTriggered = true
-          tc.openWheelSkillPicker(entry.slot.hotkeyIndex)
-          triggerMobileHaptic('tap', tc.hapticsEnabled)
-          this.hudManager.syncPublishedState()
-        }
-        continue
-      }
-      if (nowMs - entry.lastRepeatMs < TOUCH_SKILL_REPEAT_MS) continue
-      if (this.isPlayerBusyCasting(nowMs, entry.slot.skillId)) continue
-      entry.lastRepeatMs = nowMs
-      entry.castDuringHold = true
-      if (entry.aiming && tc.vectorAim?.active) {
-        this.castTouchSkillAtScreen(entry.slot, tc.vectorAim.targetScreenX, tc.vectorAim.targetScreenY, nowMs)
-      } else {
-        this.castTouchWheelSkill(entry.slot, nowMs)
-      }
-    }
-    if (typeof this.world.listUnits !== 'function') return
+  private refreshTouchTargets(tc: TouchControlsHud): GroundLootCandidateInput[] {
+    if (typeof this.world.listUnits !== 'function') return []
+    this.syncCameraState()
     const ps = this.selfScreen()
     const monsters: ConeMonsterCandidate[] = []
     const interactables: ConeInteractableCandidate[] = []
@@ -5902,6 +5896,41 @@ export class CommandMapper {
       }
     }
     tc.updateTargets(ps.x, ps.y, monsters, interactables)
+    return groundItems
+  }
+
+  /** Per-tick touch upkeep: cone targets, skill hold repeat, joystick hold loop, loot queue, auto-pickup. */
+  private tickTouchControls(nowMs: number): void {
+    const tc = this.touchControls
+    if (!tc?.enabled) return
+    const hasListUnits = typeof this.world.listUnits === 'function'
+    const groundItems = hasListUnits ? this.refreshTouchTargets(tc) : []
+    for (const entry of this.activeTouches.values()) {
+      if (entry.kind !== 'skillWheel' || !entry.slot) continue
+      if (entry.isSatellite) {
+        if (!entry.longPressTriggered && !entry.aiming && nowMs - entry.startMs >= TOUCH_SATELLITE_LONG_PRESS_MS) {
+          entry.longPressTriggered = true
+          tc.openWheelSkillPicker(entry.slot.hotkeyIndex)
+          triggerMobileHaptic('tap', tc.hapticsEnabled)
+          this.hudManager.syncPublishedState()
+        }
+        continue
+      }
+      if (nowMs - entry.lastRepeatMs < TOUCH_SKILL_REPEAT_MS) continue
+      if (this.isPlayerBusyCasting(nowMs, entry.slot.skillId)) continue
+      entry.lastRepeatMs = nowMs
+      entry.castDuringHold = true
+      if (entry.aiming && tc.vectorAim?.active) {
+        this.castTouchSkillAtScreen(entry.slot, tc.vectorAim.targetScreenX, tc.vectorAim.targetScreenY, nowMs)
+      } else {
+        this.castTouchWheelSkill(entry.slot, nowMs)
+      }
+    }
+    if (tc.joystick.active && tc.joystick.pointerId !== MOUSE_JOYSTICK_POINTER_ID) {
+      this.emitJoystickMove(nowMs)
+    }
+    if (!hasListUnits) return
+    const ps = this.selfScreen()
     tc.updateFootLootQueue(ps.x, ps.y, groundItems)
     if (!tc.autoPickupGoldAndPotions || this.pendingItemPickupId !== null) return
     const belt = this.hudManager.belt

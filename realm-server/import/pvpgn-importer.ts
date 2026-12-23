@@ -55,28 +55,34 @@ export const PVPGN_CHARINFO_VERSION = 0x00010000
 export const PVPGN_CHARINFO_MIN_HEADER_SIZE = 0x70
 export const PVPGN_CHARINFO_SUMMARY_OFFSET = 0xb0
 export const PVPGN_CHARINFO_FULL_SIZE = 0xc0
+const PVPGN_CHARINFO_PORTRAIT_OFFSET = 0x70
+const PVPGN_CHARINFO_PORTRAIT_END = 0x92
 
 /** Authentic PvPGN `d2cs` unplayed `newbie.save` stub (`d2cs/d2charfile.h`). */
+export const PVPGN_CHARSAVE_MAGIC = 0xaa55aa55
 export const PVPGN_NEWBIE_SAVE_SIZE = 130
 export const PVPGN_NEWBIE_SAVE_VERSION = 0x59
-const PVPGN_CHARSAVE_MAGIC = 0xaa55aa55
 const PVPGN_NEWBIE_CHARNAME_OFFSET = 0x08
 const PVPGN_NEWBIE_STATUS_OFFSET = 0x18
 const PVPGN_NEWBIE_CLASS_OFFSET = 0x22
-const PVPGN_NEWBIE_STATUS_INIT = 0x01
-const PVPGN_NEWBIE_STATUS_HARDCORE = 0x04
-const PVPGN_NEWBIE_STATUS_DEAD = 0x08
-const PVPGN_NEWBIE_STATUS_EXPANSION = 0x20
-const PVPGN_NEWBIE_STATUS_LADDER = 0x40
+const PVPGN_MAX_CHAR_CLASS_ID = 6
+const PVPGN_MAX_CLASSIC_CHAR_CLASS_ID = 4
+const PVPGN_STATUS_INIT = 0x01
+const PVPGN_STATUS_HARDCORE = 0x04
+const PVPGN_STATUS_DEAD = 0x08
+const PVPGN_STATUS_EXPANSION = 0x20
+const PVPGN_STATUS_LADDER = 0x40
 const PVPGN_NEWBIE_STATUS_INIT_MASK =
-  PVPGN_NEWBIE_STATUS_INIT |
-  PVPGN_NEWBIE_STATUS_HARDCORE |
-  PVPGN_NEWBIE_STATUS_EXPANSION |
-  PVPGN_NEWBIE_STATUS_LADDER
+  PVPGN_STATUS_INIT | PVPGN_STATUS_HARDCORE | PVPGN_STATUS_EXPANSION | PVPGN_STATUS_LADDER
 
 /** Authentic PvPGN `t_d2ladderfile_header` (`{ bn_int maxtype; bn_int checksum; }`, 8 bytes). */
 export const PVPGN_LADDER_HEADER_SIZE = 8
 export const PVPGN_LADDER_CHECKSUM_OFFSET = 4
+const PVPGN_LADDER_MAX_TYPES = 64
+const PVPGN_LADDER_INDEX_ENTRY_SIZE = 12
+const PVPGN_LADDER_RECORD_SIZE = 24
+const PVPGN_LADDER_EXP_TYPE_MIN = 0x13
+const PVPGN_LADDER_EXP_TYPE_MAX = 0x22
 
 export const MAX_PVPGN_USER_FILE_BYTES = 256 * 1024 // 256 KiB
 export const MAX_PVPGN_CHARINFO_BYTES = 4 * 1024 // 4 KiB (standard 192B)
@@ -342,7 +348,10 @@ export function parsePvpgnCharInfo(bytes: Uint8Array): ParsedPvpgnCharInfo | nul
   const charName = readFixedCString(bytes, 0x30, 16)
   const accountName = readFixedCString(bytes, 0x40, 16)
   const realmName = readFixedCString(bytes, 0x50, 32)
-  const portrait = bytes.byteLength >= 0x92 ? bytes.slice(0x70, 0x92) : undefined
+  const portrait =
+    bytes.byteLength >= PVPGN_CHARINFO_PORTRAIT_END
+      ? bytes.slice(PVPGN_CHARINFO_PORTRAIT_OFFSET, PVPGN_CHARINFO_PORTRAIT_END)
+      : undefined
   const summary: ParsedPvpgnCharInfoSummary | undefined =
     bytes.byteLength >= PVPGN_CHARINFO_FULL_SIZE
       ? {
@@ -365,42 +374,152 @@ export function parsePvpgnCharInfo(bytes: Uint8Array): ParsedPvpgnCharInfo | nul
   }
 }
 
+type InspectPvpgnNewbieSaveV89Result =
+  | { readonly kind: 'not_v89' }
+  | { readonly kind: 'invalid'; readonly reason: string }
+  | { readonly kind: 'ok'; readonly stub: ParsedPvpgnNewbieSaveV89 }
+
+function inspectPvpgnNewbieSaveV89(bytes: Uint8Array): InspectPvpgnNewbieSaveV89Result {
+  if (bytes.byteLength !== PVPGN_NEWBIE_SAVE_SIZE) {
+    return { kind: 'not_v89' }
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const magic = view.getUint32(0x00, true) >>> 0
+  const version = view.getUint32(0x04, true) >>> 0
+  if (magic !== PVPGN_CHARSAVE_MAGIC || version !== PVPGN_NEWBIE_SAVE_VERSION) {
+    return { kind: 'not_v89' }
+  }
+  const status = view.getUint16(PVPGN_NEWBIE_STATUS_OFFSET, true) & 0xffff
+  if ((status & PVPGN_STATUS_DEAD) !== 0) {
+    return {
+      kind: 'invalid',
+      reason: `v89 newbie.save has dead flag (0x08) set (status=0x${status.toString(16)})`,
+    }
+  }
+  if ((status & PVPGN_STATUS_INIT) === 0) {
+    return {
+      kind: 'invalid',
+      reason: `v89 newbie.save missing INIT flag (0x01) (status=0x${status.toString(16)})`,
+    }
+  }
+  if ((status & ~PVPGN_NEWBIE_STATUS_INIT_MASK) !== 0) {
+    return {
+      kind: 'invalid',
+      reason: `v89 newbie.save has unsupported status bits (status=0x${status.toString(16)})`,
+    }
+  }
+  const classByte = bytes[PVPGN_NEWBIE_CLASS_OFFSET]! & 0xff
+  if (classByte > PVPGN_MAX_CHAR_CLASS_ID) {
+    return {
+      kind: 'invalid',
+      reason: `v89 newbie.save has out-of-range classId=${classByte} (expected 0..${PVPGN_MAX_CHAR_CLASS_ID})`,
+    }
+  }
+  const expansion = (status & PVPGN_STATUS_EXPANSION) !== 0
+  // Druid (5) and Assassin (6) are Expansion-only classes.
+  if (!expansion && classByte > PVPGN_MAX_CLASSIC_CHAR_CLASS_ID) {
+    return {
+      kind: 'invalid',
+      reason: `v89 newbie.save has illegal Classic Expansion-only classId=${classByte} (Druid/Assassin require Expansion)`,
+    }
+  }
+  const charName = readFixedCString(bytes, PVPGN_NEWBIE_CHARNAME_OFFSET, 16).trim()
+  if (charName.length === 0) {
+    return {
+      kind: 'invalid',
+      reason: 'v89 newbie.save has empty character name at offset 0x08',
+    }
+  }
+  return {
+    kind: 'ok',
+    stub: {
+      charName,
+      classId: classByte as CharClassId,
+      status,
+      expansion,
+      hardcore: (status & PVPGN_STATUS_HARDCORE) !== 0,
+      ladder: (status & PVPGN_STATUS_LADDER) !== 0,
+    },
+  }
+}
+
 /**
  * Parses an authentic 130-byte PvPGN `d2cs` unplayed `newbie.save` stub (`version = 0x59` / 89,
  * per `pvpgn/src/d2cs/d2charfile.h` & `d2charsave_init`). Returns `null` if size, magic, version,
  * init/status flags, class bounds, or Classic class eligibility do not strictly match.
  */
 export function parsePvpgnNewbieSaveV89(bytes: Uint8Array): ParsedPvpgnNewbieSaveV89 | null {
-  if (bytes.byteLength !== PVPGN_NEWBIE_SAVE_SIZE) return null
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const magic = view.getUint32(0x00, true) >>> 0
-  const version = view.getUint32(0x04, true) >>> 0
-  if (magic !== PVPGN_CHARSAVE_MAGIC || version !== PVPGN_NEWBIE_SAVE_VERSION) {
-    return null
+  const inspected = inspectPvpgnNewbieSaveV89(bytes)
+  return inspected.kind === 'ok' ? inspected.stub : null
+}
+
+type TryConvertPvpgnNewbieSaveV89Result =
+  | { readonly kind: 'not_v89' }
+  | { readonly kind: 'converted'; readonly d2sBytes: Uint8Array }
+  | { readonly kind: 'invalid_char_name'; readonly reason: string }
+  | { readonly kind: 'corrupt'; readonly reason: string }
+
+function tryConvertPvpgnNewbieSaveV89(params: {
+  readonly rawSaveBytes: Uint8Array
+  readonly rawChar: string
+  readonly parsedInfo: ParsedPvpgnCharInfo
+  readonly nowSec: number
+  readonly tables: ItemDataTables
+}): TryConvertPvpgnNewbieSaveV89Result {
+  const inspected = inspectPvpgnNewbieSaveV89(params.rawSaveBytes)
+  if (inspected.kind === 'not_v89') {
+    return { kind: 'not_v89' }
   }
-  const status = view.getUint16(PVPGN_NEWBIE_STATUS_OFFSET, true) & 0xffff
-  if (
-    (status & PVPGN_NEWBIE_STATUS_INIT) === 0 ||
-    (status & PVPGN_NEWBIE_STATUS_DEAD) !== 0 ||
-    (status & ~PVPGN_NEWBIE_STATUS_INIT_MASK) !== 0
-  ) {
-    return null
+  if (inspected.kind === 'invalid') {
+    return { kind: 'corrupt', reason: inspected.reason }
   }
-  const classByte = bytes[PVPGN_NEWBIE_CLASS_OFFSET]! & 0xff
-  if (classByte > 6) return null
-  const expansion = (status & PVPGN_NEWBIE_STATUS_EXPANSION) !== 0
-  // Druid (5) and Assassin (6) are Expansion-only classes.
-  if (!expansion && classByte > 4) return null
-  const charName = readFixedCString(bytes, PVPGN_NEWBIE_CHARNAME_OFFSET, 16).trim()
-  if (charName.length === 0) return null
-  return {
-    charName,
-    classId: classByte as CharClassId,
-    status,
-    expansion,
-    hardcore: (status & PVPGN_NEWBIE_STATUS_HARDCORE) !== 0,
-    ladder: (status & PVPGN_NEWBIE_STATUS_LADDER) !== 0,
+  const { stub } = inspected
+  const { rawChar, parsedInfo, nowSec, tables } = params
+
+  if (stub.charName.toLowerCase() !== rawChar.toLowerCase()) {
+    return {
+      kind: 'corrupt',
+      reason: `v89 newbie.save name "${stub.charName}" does not match charinfo "${rawChar}"`,
+    }
   }
+
+  const ciSummary = parsedInfo.summary
+  const summaryMatches =
+    ciSummary !== undefined &&
+    ciSummary.experience === 0 &&
+    ciSummary.charLevel === 1 &&
+    ciSummary.charClass === stub.classId &&
+    (ciSummary.charStatus & PVPGN_STATUS_DEAD) === 0 &&
+    (ciSummary.charStatus & PVPGN_NEWBIE_STATUS_INIT_MASK) === stub.status
+  if (!summaryMatches) {
+    return {
+      kind: 'corrupt',
+      reason:
+        ciSummary === undefined
+          ? 'v89 newbie.save requires full 192-byte charinfo summary for verification'
+          : `v89 newbie.save metadata mismatch with charinfo summary (stub class=${stub.classId} status=0x${stub.status.toString(16)}, charinfo class=${ciSummary.charClass} status=0x${ciSummary.charStatus.toString(16)} level=${ciSummary.charLevel} exp=${ciSummary.experience})`,
+    }
+  }
+
+  if (!validateRealmCharName_6FC4A110_113c(rawChar)) {
+    return {
+      kind: 'invalid_char_name',
+      reason: `Character name "${rawChar}" violates 1.13c 0x6FC4A110 naming rules`,
+    }
+  }
+
+  const stubTsSec = parsedInfo.createTime > 0 ? parsedInfo.createTime : nowSec
+  const d2sBytes = buildStarterRealmD2s113c({
+    name: rawChar,
+    classId: stub.classId,
+    expansion: stub.expansion,
+    hardcore: stub.hardcore,
+    ladder: stub.ladder,
+    mapSeed: deterministicNewbieSeed(rawChar, stubTsSec),
+    timestampSec: stubTsSec,
+    tables,
+  })
+  return { kind: 'converted', d2sBytes }
 }
 
 function deterministicNewbieSeed(charName: string, timestampSec: number): number {
@@ -527,8 +646,8 @@ function parseXmlLadderLinear(
     const rawStatus =
       rawStatusStr === undefined
         ? defaultExpansion
-          ? 0x60
-          : 0x40
+          ? PVPGN_STATUS_EXPANSION | PVPGN_STATUS_LADDER
+          : PVPGN_STATUS_LADDER
         : parseOptionalUint(rawStatusStr)
     if (
       level === undefined ||
@@ -537,13 +656,14 @@ function parseXmlLadderLinear(
       experience === undefined ||
       experience > 0xffffffff ||
       rawClass === undefined ||
-      rawClass > 6 ||
+      rawClass > PVPGN_MAX_CHAR_CLASS_ID ||
       rawStatus === undefined
     ) {
       continue
     }
 
-    const status = (rawStatus | (defaultExpansion ? 0x20 : 0) | 0x40) & 0xffff
+    const status =
+      (rawStatus | (defaultExpansion ? PVPGN_STATUS_EXPANSION : 0) | PVPGN_STATUS_LADDER) & 0xffff
     const mode = resolveLadderModeFromStatus(status)
     mergeLadderMap(dedup, {
       mode,
@@ -551,9 +671,9 @@ function parseXmlLadderLinear(
       charClass: rawClass as CharClassId,
       level,
       experience: experience >>> 0,
-      hardcore: (status & 0x04) !== 0,
-      dead: (status & 0x08) !== 0,
-      expansion: (status & 0x20) !== 0,
+      hardcore: (status & PVPGN_STATUS_HARDCORE) !== 0,
+      dead: (status & PVPGN_STATUS_DEAD) !== 0,
+      expansion: (status & PVPGN_STATUS_EXPANSION) !== 0,
       ladder: true,
       progression: (status >>> 8) & 0x1f,
       updatedAt: updatedAtMs,
@@ -568,6 +688,16 @@ function parseXmlLadderLinear(
     format: 'xml',
     entries: Array.from(dedup.values()).sort(compareLadderStoredEntries),
   }
+}
+
+function isXmlStarterByte(byte: number): boolean {
+  return (
+    byte === 0x3f /* '?' */ ||
+    byte === 0x21 /* '!' */ ||
+    (byte >= 0x41 && byte <= 0x5a) /* 'A'..'Z' */ ||
+    (byte >= 0x61 && byte <= 0x7a) /* 'a'..'z' */ ||
+    byte === 0x5f /* '_' */
+  )
 }
 
 /**
@@ -593,6 +723,8 @@ export function parsePvpgnLadderFile(
   }
 
   // Detect XML ladder snapshot (skipping optional UTF-8 BOM + ASCII whitespace).
+  // Require a valid XML starter byte after '<' (0x3c) so a binary ladder with
+  // maxType === 60 (LE u32 [0x3c, 0x00, 0x00, 0x00]) is never misclassified as XML.
   let firstNonWs =
     bytes.byteLength >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0
   while (
@@ -604,7 +736,11 @@ export function parsePvpgnLadderFile(
   ) {
     firstNonWs++
   }
-  if (firstNonWs < bytes.byteLength && bytes[firstNonWs] === 0x3c /* '<' */) {
+  if (
+    firstNonWs + 1 < bytes.byteLength &&
+    bytes[firstNonWs] === 0x3c /* '<' */ &&
+    isXmlStarterByte(bytes[firstNonWs + 1]!)
+  ) {
     const text = Buffer.from(
       bytes.buffer,
       bytes.byteOffset + firstNonWs,
@@ -628,12 +764,21 @@ export function parsePvpgnLadderFile(
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const maxType = view.getUint32(0, true) >>> 0
   const storedChecksum = view.getUint32(PVPGN_LADDER_CHECKSUM_OFFSET, true) >>> 0
-  if (maxType === 0 || maxType > 64) {
+  if (maxType === 0 || maxType > PVPGN_LADDER_MAX_TYPES) {
     return {
       ok: false,
       format: 'invalid',
       entries: [],
       error: `Invalid binary ladder maxtype=${maxType}`,
+    }
+  }
+  const indexEnd = PVPGN_LADDER_HEADER_SIZE + maxType * PVPGN_LADDER_INDEX_ENTRY_SIZE
+  if (bytes.byteLength < indexEnd) {
+    return {
+      ok: false,
+      format: 'invalid',
+      entries: [],
+      error: `Truncated binary ladder index table (need ${indexEnd}, have ${bytes.byteLength})`,
     }
   }
   const computedChecksum = computePvpgnLadderChecksum(bytes)
@@ -643,15 +788,6 @@ export function parsePvpgnLadderFile(
       format: 'invalid',
       entries: [],
       error: `Binary ladder checksum mismatch (stored=0x${storedChecksum.toString(16).padStart(8, '0')}, computed=0x${computedChecksum.toString(16).padStart(8, '0')})`,
-    }
-  }
-  const indexEnd = PVPGN_LADDER_HEADER_SIZE + maxType * 12
-  if (bytes.byteLength < indexEnd) {
-    return {
-      ok: false,
-      format: 'invalid',
-      entries: [],
-      error: `Truncated binary ladder index table (need ${indexEnd}, have ${bytes.byteLength})`,
     }
   }
 
@@ -665,7 +801,7 @@ export function parsePvpgnLadderFile(
   }> = []
   let totalRecords = 0
   for (let i = 0; i < maxType; i++) {
-    const base = PVPGN_LADDER_HEADER_SIZE + i * 12
+    const base = PVPGN_LADDER_HEADER_SIZE + i * PVPGN_LADDER_INDEX_ENTRY_SIZE
     const type = view.getUint32(base, true) >>> 0
     const offset = view.getUint32(base + 4, true) >>> 0
     const count = view.getUint32(base + 8, true) >>> 0
@@ -679,7 +815,7 @@ export function parsePvpgnLadderFile(
         error: `Binary ladder record count exceeds cap (${maxRecords})`,
       }
     }
-    const end = offset + count * 24
+    const end = offset + count * PVPGN_LADDER_RECORD_SIZE
     if (offset < indexEnd || end > bytes.byteLength || end < offset) {
       return {
         ok: false,
@@ -708,18 +844,28 @@ export function parsePvpgnLadderFile(
   const dedup = new Map<string, RealmLadderStoredEntry>()
   for (const range of ranges) {
     // PvPGN `ladder.D2DV` stores all 35 ladder types: 0x00..0x12 Classic, 0x13..0x22 Expansion.
-    const isExpansionType = range.type >= 0x13 && range.type <= 0x22
+    const isExpansionType =
+      range.type >= PVPGN_LADDER_EXP_TYPE_MIN && range.type <= PVPGN_LADDER_EXP_TYPE_MAX
     for (let r = 0; r < range.count; r++) {
-      const recOff = range.offset + r * 24
+      const recOff = range.offset + r * PVPGN_LADDER_RECORD_SIZE
       const experience = view.getUint32(recOff, true) >>> 0
       const rawStatus = view.getUint16(recOff + 4, true) & 0xffff
       const level = bytes[recOff + 6]! & 0xff
       const chclass = bytes[recOff + 7]! & 0xff
       const charName = readFixedCString(bytes, recOff + 8, 16)
-      if (!validateRealmCharName_6FC4A110_113c(charName) || level === 0 || level > 99 || chclass > 6) {
+      if (
+        !validateRealmCharName_6FC4A110_113c(charName) ||
+        level === 0 ||
+        level > 99 ||
+        chclass > PVPGN_MAX_CHAR_CLASS_ID
+      ) {
         continue
       }
-      const status = (rawStatus | (defaultExpansion || isExpansionType ? 0x20 : 0) | 0x40) & 0xffff
+      const status =
+        (rawStatus |
+          (defaultExpansion || isExpansionType ? PVPGN_STATUS_EXPANSION : 0) |
+          PVPGN_STATUS_LADDER) &
+        0xffff
       const mode = resolveLadderModeFromStatus(status)
       mergeLadderMap(dedup, {
         mode,
@@ -727,9 +873,9 @@ export function parsePvpgnLadderFile(
         charClass: chclass as CharClassId,
         level,
         experience,
-        hardcore: (status & 0x04) !== 0,
-        dead: (status & 0x08) !== 0,
-        expansion: (status & 0x20) !== 0,
+        hardcore: (status & PVPGN_STATUS_HARDCORE) !== 0,
+        dead: (status & PVPGN_STATUS_DEAD) !== 0,
+        expansion: (status & PVPGN_STATUS_EXPANSION) !== 0,
         ladder: true,
         progression: (status >>> 8) & 0x1f,
         updatedAt: updatedAtMs,
@@ -829,7 +975,7 @@ export async function importPvpgnDirectory(
         tables,
       })
   if (storage !== null) {
-    await storage.init(`pvpgn-import-${process.pid}-${nowMs}`)
+    await storage.init(`pvpgn-import-${process.pid}-${nowMs}`, { hydrateSessions: false })
   }
 
   const issues: PvpgnImportIssue[] = []
@@ -1094,62 +1240,47 @@ export async function importPvpgnDirectory(
     const rawSaveBytes = new Uint8Array(saveBuf.buffer, saveBuf.byteOffset, saveBuf.byteLength).slice()
     let d2sBytes: Uint8Array = rawSaveBytes
     let wasNewbieStub = false
-    let newbieRejectReason: string | undefined
 
     // Convert authentic 130-byte PvPGN `d2cs` v89 `newbie.save` stubs (created in lobby, never
     // entered D2GS) into complete Level-1 1.13c v96 `.d2s` saves after cross-checking `charinfo`.
-    if (rawSaveBytes.byteLength === PVPGN_NEWBIE_SAVE_SIZE) {
-      const stub = parsePvpgnNewbieSaveV89(rawSaveBytes)
-      if (stub !== null) {
-        const nameMatches = stub.charName.toLowerCase() === rawChar.toLowerCase()
-        const ciSummary = parsedInfo.summary
-        const summaryMatches =
-          ciSummary !== undefined &&
-          ciSummary.experience === 0 &&
-          ciSummary.charLevel === 1 &&
-          ciSummary.charClass === stub.classId &&
-          (ciSummary.charStatus & PVPGN_NEWBIE_STATUS_DEAD) === 0 &&
-          (ciSummary.charStatus & PVPGN_NEWBIE_STATUS_INIT_MASK) === stub.status
-        if (!nameMatches) {
-          newbieRejectReason = `v89 newbie.save name "${stub.charName}" does not match charinfo "${rawChar}"`
-        } else if (!summaryMatches) {
-          newbieRejectReason =
-            ciSummary === undefined
-              ? 'v89 newbie.save requires full 192-byte charinfo summary for verification'
-              : `v89 newbie.save metadata mismatch with charinfo summary (stub class=${stub.classId} status=0x${stub.status.toString(16)}, charinfo class=${ciSummary.charClass} status=0x${ciSummary.charStatus.toString(16)} level=${ciSummary.charLevel} exp=${ciSummary.experience})`
-        } else if (!validateRealmCharName_6FC4A110_113c(rawChar)) {
-          invalidCharNamesSkipped++
-          issues.push({
-            category: 'invalid_char_name',
-            file: saveRef.fileName,
-            account: canonicalAcct,
-            charName: rawChar,
-            reason: `Character name "${rawChar}" violates 1.13c 0x6FC4A110 naming rules`,
-          })
-          continue
-        } else {
-          const stubTsSec = parsedInfo.createTime > 0 ? parsedInfo.createTime : nowSec
-          d2sBytes = buildStarterRealmD2s113c({
-            name: rawChar,
-            classId: stub.classId,
-            expansion: stub.expansion,
-            hardcore: stub.hardcore,
-            ladder: stub.ladder,
-            mapSeed: deterministicNewbieSeed(rawChar, stubTsSec),
-            timestampSec: stubTsSec,
-            tables,
-          })
-          wasNewbieStub = true
-        }
-      }
+    const newbieResult = tryConvertPvpgnNewbieSaveV89({
+      rawSaveBytes,
+      rawChar,
+      parsedInfo,
+      nowSec,
+      tables,
+    })
+    if (newbieResult.kind === 'invalid_char_name') {
+      invalidCharNamesSkipped++
+      issues.push({
+        category: 'invalid_char_name',
+        file: saveRef.fileName,
+        account: canonicalAcct,
+        charName: rawChar,
+        reason: newbieResult.reason,
+      })
+      continue
+    }
+    if (newbieResult.kind === 'corrupt') {
+      corruptSavesSkipped++
+      corruptSaves.push(saveRef.fileName)
+      issues.push({
+        category: 'corrupt_save',
+        file: saveRef.fileName,
+        account: canonicalAcct,
+        charName: rawChar,
+        reason: newbieResult.reason,
+      })
+      continue
+    }
+    if (newbieResult.kind === 'converted') {
+      d2sBytes = newbieResult.d2sBytes
+      wasNewbieStub = true
     }
 
     // Use the exact same validator as `FileCharacterStore.create` so `--dry-run` and real run agree.
     let decoded: D2sDecodedCharacterSave
     try {
-      if (newbieRejectReason !== undefined) {
-        throw new Error(newbieRejectReason)
-      }
       decoded = validateRealmD2sBytes(d2sBytes, tables, MAX_PVPGN_CHARSAVE_BYTES)
     } catch (err) {
       corruptSavesSkipped++
@@ -1241,7 +1372,7 @@ export async function importPvpgnDirectory(
 
     // Backfill ladder for active ladder characters.
     if (
-      (decoded.statusFlags & 0x40) !== 0 &&
+      (decoded.statusFlags & PVPGN_STATUS_LADDER) !== 0 &&
       compareFileTime113c(playerInfoFileTime, seasonStart) > 0
     ) {
       mergeLadderMap(ladderMap, {

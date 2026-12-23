@@ -43,6 +43,13 @@ import {
   MONSTER_ChooseMonsterClass113c,
 } from './regpop-spawn-113c.ts'
 import { EVENT_SetEventFull113c } from './timer-wheel.ts'
+import {
+  getRoomControlKernelState113c,
+  hasAnyUberPrimeEvilInGame113c,
+  invokeRoomControlPostSpawnSync113c,
+  pruneRoomControlKernelStateIfDefault113c,
+  spawnUberTristramBossesAtAnchorForRoomControl113c,
+} from './room-controls-hooks-113c.ts'
 import { hitD2GameVa113c } from '../va-trace-113c.ts'
 
 const PRESET_OFF_MODE = 0x00
@@ -585,9 +592,41 @@ export function ROOM_SpawnPresetUnits113c(
       }
       if (nClassId() === 0x1a) {
         DUNGEON_GetLevelIdFromRoom113c(m, pRoom)
-        if (pandemoniumAnchorObs !== undefined && nType === 2) {
-          const [ax, ay] = readPresetWorldCoords113c(m, pRoom, pPreset)
-          pandemoniumAnchorObs(m, pGame, pRoom, 0x88, 2, 0x1a, ax, ay)
+        if (nType === 2) {
+          let ax = 0
+          let ay = 0
+          let haveCoords = false
+          if (pandemoniumAnchorObs !== undefined) {
+            const coords = readPresetWorldCoords113c(m, pRoom, pPreset)
+            ax = coords[0]
+            ay = coords[1]
+            haveCoords = true
+            pandemoniumAnchorObs(m, pGame, pRoom, 0x88, 2, 0x1a, ax, ay)
+          }
+          const rc = getRoomControlKernelState113c(m, pGame)
+          if (rc !== undefined && rc.uberTristramBossesArmed) {
+            rc.uberTristramBossesArmed = false
+            if (!hasAnyUberPrimeEvilInGame113c(m, pGame)) {
+              if (!haveCoords) {
+                const coords = readPresetWorldCoords113c(m, pRoom, pPreset)
+                ax = coords[0]
+                ay = coords[1]
+              }
+              const spawned = spawnUberTristramBossesAtAnchorForRoomControl113c(
+                m,
+                pGame,
+                pRoom,
+                ax,
+                ay,
+              )
+              if (spawned === 0) {
+                rc.uberTristramBossesArmed = true
+              } else {
+                invokeRoomControlPostSpawnSync113c(m, pGame)
+              }
+            }
+            pruneRoomControlKernelStateIfDefault113c(m, pGame)
+          }
         }
       }
     } else if (nLevelId === 0x85 || nLevelId === 0x87) {
