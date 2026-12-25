@@ -1534,10 +1534,10 @@ function dispatchMonUModCallback113c(
       MONSTER_OnDeathSpawnPoisonCloud_6FC46230_113c(sm, pGame, pEdxUnit, uModId, isUnique)
       break
     case 0x6fc462d0:
-      MONUMOD_SpawnColdEnchantedFrostNova_6FC462D0_113c(sm, pGame, pEdxUnit)
+      MONUMOD_SpawnColdEnchantedFrostNova_6FC462D0_113c(sm, pGame, pEdxUnit, undefined, isUnique)
       break
     case 0x6fc46320:
-      MONUMOD_SpawnScarabChargedBolts_6FC46320_113c(sm, pGame, pEdxUnit)
+      MONUMOD_SpawnScarabChargedBolts_6FC46320_113c(sm, pGame, pEdxUnit, undefined, isUnique)
       break
     case 0x6fc46520:
       MONUMOD_SpawnDeathNova_6FC46520_113c(sm, pGame, pEdxUnit, 0, uModId, isUnique)

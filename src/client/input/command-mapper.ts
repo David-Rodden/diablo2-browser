@@ -479,6 +479,7 @@ export class CommandMapper {
   /** 1.13c D2Client 0x6fbd34c0: 0 = none, 1 = pressed on ground, 2 = pressed on a unit. */
   private pressKind: PressKind113c = 0
   private pendingItemPickupId: number | null = null
+  private pendingItemPickupToInventory = false
   private pendingNpcInteractId: number | null = null
   private pendingObjectInteractId: number | null = null
   /** 1.13c D2Client pPlayerData+0x150..+0x15c (`0x6fac9ef0` / `0x6fadafb0`): deferred player (type 0) 0x13 interaction. */
@@ -708,7 +709,7 @@ export class CommandMapper {
       levelViewAt: (sx, sy) => this.levelViewAt(sx, sy),
       walkableWith: (view, sx, sy, objects) =>
         this.applyDynamicCollisionsToGrid(view.walkable, view.subOriginX ?? 0, view.subOriginY ?? 0, view.subWidth, view.subHeight, sx, sy, view.levelId === 102 || this.world.areaId === 102, objects, true),
-      triggerPrimaryWorldAction: (x, y, unit, nowMs, isHold) => this.triggerPrimaryWorldAction(x, y, unit, nowMs, isHold),
+      triggerPrimaryWorldAction: (x, y, unit, nowMs, isHold, forceToInventory) => this.triggerPrimaryWorldAction(x, y, unit, nowMs, isHold, forceToInventory),
       triggerSecondaryWorldAction: (x, y, unit, nowMs) => this.triggerSecondaryWorldAction(x, y, unit, nowMs),
       selectSkill: (hand, skillId, nowMs) => this.dispatchSkillSelectForQuickCast(hand, skillId, 0xffffffff, nowMs),
       canCastSkill: (skillId, nowMs) =>
@@ -1176,6 +1177,11 @@ export class CommandMapper {
     }
   }
 
+  private clearPendingItemPickup(): void {
+    this.pendingItemPickupId = null
+    this.pendingItemPickupToInventory = false
+  }
+
   /**
    * Clears all deferred unit interactions and queued client-side action fields, matching
    * `D2Client.dll 0x6fafb8ee..0x6fafb922` (zeroing `pPlayerData+0x150..+0x15C` on S2C 0x28 miss).
@@ -1192,7 +1198,7 @@ export class CommandMapper {
     this.pendingNpcInteractId = null
     this.pendingObjectInteractId = null
     this.pendingPlayerInteractId = null
-    this.pendingItemPickupId = null
+    this.clearPendingItemPickup()
     this.pendingWarpInteractId = null
     this.lastMeleeChaseTargetPos = null
     this.pendingQuickCastRestoreSkillId = null
@@ -2808,10 +2814,11 @@ export class CommandMapper {
     if (!Number.isFinite(selfX) || !Number.isFinite(selfY) || !Number.isFinite(targetUnit.x) || !Number.isFinite(targetUnit.y)) {
       return false
     }
-    const sx = Math.round(selfX)
-    const sy = Math.round(selfY)
-    const tx = Math.round(targetUnit.x)
-    const ty = Math.round(targetUnit.y)
+    // 1.13c D2Common.#10594 (0x6fd81051) / #10162: integer part of 16.16 fixed-point coordinates.
+    const sx = Math.trunc(selfX)
+    const sy = Math.trunc(selfY)
+    const tx = Math.trunc(targetUnit.x)
+    const ty = Math.trunc(targetUnit.y)
     if (targetUnit.unitType === 'tile' || (targetUnit as { kind?: unknown }).kind === 'warp') {
       return isWarpInInteractRange113c(sx, sy, tx, ty)
     }
@@ -3025,7 +3032,7 @@ export class CommandMapper {
         if (walkAdj.accepted) {
           this.lastHoldDispatchMs = resolvedNowMs
           this.cancelActiveNpcOrStashForWorldAction(null, selfX, selfY, resolvedNowMs)
-          this.pendingItemPickupId = null
+          this.clearPendingItemPickup()
           this.pendingNpcInteractId = null
           this.pendingObjectInteractId = null
           this.pendingWarpInteractId = null
@@ -3655,17 +3662,18 @@ export class CommandMapper {
     hoveredUnit: ClientUnit | null = null,
     nowMs = performance.now(),
     isHold = false,
+    forceToInventory = false,
   ): DispatchedCommandRecord | null {
     const outer = this.dispatchingFreshPress
     this.dispatchingFreshPress = !isHold
     try {
-      return this.runPrimaryWorldAction(subtileX, subtileY, hoveredUnit, nowMs, isHold)
+      return this.runPrimaryWorldAction(subtileX, subtileY, hoveredUnit, nowMs, isHold, forceToInventory)
     } finally {
       this.dispatchingFreshPress = outer
     }
   }
 
-  private runPrimaryWorldAction(subtileX: number, subtileY: number, hoveredUnit: ClientUnit | null, nowMs: number, isHold: boolean): DispatchedCommandRecord | null {
+  private runPrimaryWorldAction(subtileX: number, subtileY: number, hoveredUnit: ClientUnit | null, nowMs: number, isHold: boolean, forceToInventory = false): DispatchedCommandRecord | null {
     const isRunning = this.isCurrentlyRunning()
     const rawLeftSkillId =
       this.world.self?.leftSkill || (this.hudModel ? this.hudModel.leftSkillId : this.hudManager.hotkeys.leftSkillId)
@@ -3722,7 +3730,7 @@ export class CommandMapper {
         return null
       }
       this.cancelActiveNpcOrStashForWorldAction(hoveredUnit, selfX, selfY, nowMs)
-      this.pendingItemPickupId = null
+      this.clearPendingItemPickup()
       this.pendingNpcInteractId = null
       this.pendingObjectInteractId = null
       this.pendingPlayerInteractId = null
@@ -3771,6 +3779,7 @@ export class CommandMapper {
         const itemLosBlocked = this.isInteractionLosBlocked0x804(selfX, selfY, hoveredUnit.x, hoveredUnit.y)
         if (dist > 4 || itemLosBlocked) {
           this.pendingItemPickupId = hoveredUnit.id
+          this.pendingItemPickupToInventory = forceToInventory
           this.sendCommand(
             {
               type: 'MoveToUnit',
@@ -3780,18 +3789,20 @@ export class CommandMapper {
             nowMs,
           )
         } else {
-          this.pendingItemPickupId = null
+          this.clearPendingItemPickup()
         }
-        const toCursor = Boolean(
-          this.hudManager.inventory?.visible ||
-          this.hudManager.rightPanel === 'inv' ||
-          (this.hudModel?.hudManager && (this.hudModel.hudManager.inventory?.visible || this.hudModel.hudManager.rightPanel === 'inv'))
-        )
+        const toCursor =
+          !forceToInventory &&
+          Boolean(
+            this.hudManager.inventory?.visible ||
+              this.hudManager.rightPanel === 'inv' ||
+              (this.hudModel?.hudManager && (this.hudModel.hudManager.inventory?.visible || this.hudModel.hudManager.rightPanel === 'inv')),
+          )
         const hasCursorItem = Boolean(
           this.hudManager?.inventory?.cursorItem || this.world.containers.cursor,
         )
-        if (toCursor && hasCursorItem) {
-          this.pendingItemPickupId = null
+        if ((toCursor || forceToInventory) && hasCursorItem) {
+          this.clearPendingItemPickup()
           return null
         }
         return this.dispatchRateLimited(
@@ -3816,7 +3827,7 @@ export class CommandMapper {
         }
         this.nextWarpClickAllowedMs = nowMs + WARP_CLICK_COOLDOWN_MS_113C
         this.cancelActiveNpcOrStashForWorldAction(hoveredUnit, selfX, selfY, nowMs)
-        this.pendingItemPickupId = null
+        this.clearPendingItemPickup()
         this.pendingNpcInteractId = null
         this.pendingObjectInteractId = null
         this.pendingPlayerInteractId = null
@@ -3891,7 +3902,7 @@ export class CommandMapper {
         )
       }
 
-      this.pendingItemPickupId = null
+      this.clearPendingItemPickup()
       this.pendingNpcInteractId = null
       this.pendingPlayerInteractId = null
       this.pendingWarpInteractId = null
@@ -4171,7 +4182,7 @@ export class CommandMapper {
       return null
     }
     this.cancelActiveNpcOrStashForWorldAction(null, selfX, selfY, nowMs)
-    this.pendingItemPickupId = null
+    this.clearPendingItemPickup()
     this.pendingNpcInteractId = null
     this.pendingObjectInteractId = null
     this.pendingPlayerInteractId = null
@@ -4284,7 +4295,7 @@ export class CommandMapper {
     const selfY =
       predSnap && (predSnap.x !== 0 || predSnap.y !== 0) ? predSnap.y : this.world.self.y
     this.cancelActiveNpcOrStashForWorldAction(hoveredUnit, selfX, selfY, nowMs)
-    this.pendingItemPickupId = null
+    this.clearPendingItemPickup()
     this.pendingNpcInteractId = null
     this.pendingObjectInteractId = null
     this.pendingPlayerInteractId = null
@@ -5400,8 +5411,9 @@ export class CommandMapper {
    */
   resetInputState(): void {
     this.resetModifiers()
+    this.assists.cancelPending()
     this.hoveredUnit = null
-    this.pendingItemPickupId = null
+    this.clearPendingItemPickup()
     this.pendingNpcInteractId = null
     this.pendingObjectInteractId = null
     this.pendingPlayerInteractId = null
@@ -5817,7 +5829,7 @@ export class CommandMapper {
     if (!walkAdj.accepted) return false
     this.lastJoystickMoveMs = nowMs
     this.cancelActiveNpcOrStashForWorldAction(null, self.x, self.y, nowMs)
-    this.pendingItemPickupId = null
+    this.clearPendingItemPickup()
     this.pendingNpcInteractId = null
     this.pendingObjectInteractId = null
     this.pendingWarpInteractId = null
@@ -5992,7 +6004,7 @@ export class CommandMapper {
         pendingItem.selectableCleared ||
         (pendingItem.flags !== 0 && (pendingItem.flags & 0x02) === 0)
       ) {
-        this.pendingItemPickupId = null
+        this.clearPendingItemPickup()
         if (this.lockedTargetUnit?.unitType === 'item' && this.lockedTargetUnit.id === pendingItem?.id) {
           this.lockedTargetUnit = null
           this.selectionLocked = false
@@ -6005,12 +6017,13 @@ export class CommandMapper {
           predSnap && (predSnap.x !== 0 || predSnap.y !== 0) ? predSnap.y : this.world.self.y
         const dist = Math.hypot(pendingItem.x - selfX, pendingItem.y - selfY)
         if (dist <= 4) {
-          const toCursor = this.hudManager?.rightPanel === 'inv'
+          const forceToInventory = this.pendingItemPickupToInventory
+          const toCursor = !forceToInventory && this.hudManager?.rightPanel === 'inv'
           const hasCursorItem = Boolean(
             this.hudManager?.inventory?.cursorItem || this.world.containers.cursor,
           )
-          if (toCursor && hasCursorItem) {
-            this.pendingItemPickupId = null
+          if ((toCursor || forceToInventory) && hasCursorItem) {
+            this.clearPendingItemPickup()
             return null
           }
           const record = this.dispatchRateLimited(
@@ -6022,7 +6035,7 @@ export class CommandMapper {
             nowMs,
           )
           if (record.rateLimit.allowed) {
-            this.pendingItemPickupId = null
+            this.clearPendingItemPickup()
             return record.command
           }
         }

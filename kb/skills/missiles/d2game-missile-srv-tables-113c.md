@@ -84,7 +84,7 @@ Invoked inside `MISSILES_SrvHitDispatch` (`0x6FC5EF6C`) immediately before apply
 | Index | VA (`1.13c`) | `Missiles.txt` Rows | Disassembled Behavior |
 | :---: | :--- | :--- | :--- |
 | `0` | `0x00000000` | Default | No damage packet hook |
-| `1` | `0x6FC59CE0` | `firearrow` (#7), `magicarrow` (#27), `coldarrow` (#30) | Evaluates `pct = D2Common.#11036(pMissile, pOwner, sHitCalc1, skillId, slvl)` (`0x6FC2B240`); converts `pct%` of physical damage into missile's `EType` (`fire` / `mag` / `cold`) |
+| `1` | `0x6FC59CE0` | `firearrow` (#12), `magicarrow` (#27), `coldarrow` (#40) | Evaluates `pct = D2Common.#10231(pMissile, pOwner, DmgCalc1, -1, -1)` (`DmgCalc1` at `+0x90`, `0x6FC2B240`); if `pct > 0`, clamps `pct` to `[1, 100]` and converts `0x6FC214D0(eax=pct, edx=dwPhysDamage, ecx=100)` of physical damage into missile's `EType` (`fire` / `mag` / `cold`) |
 | `2` | `0x6FC59080` | `icearrow` (#28), `royalstrikechaosice` (#567) | Reads `dParam1` (`+0x44`); sets `dwFrzLen = dwColdLen * dParam1 / 100` and `dwColdLen = 0` |
 | `3` | `0x6FC59670` | `blaze` (#68), `firewall` (#70), `immolationfire` (#86), `vampirefirewall` (#131), `meteorfire` (#240), `vampiremeteorfire` (#241) | Rolls `(SEED_RollRandom(pMissile->pSeed) & 0x7F) < dParam1` (`+0x44`); if false, zeroes damage (`return 0`) |
 | `4` | `0x6FC58E70` | `iceblast` (#63) | Moves `dwColdLen` into `dwFrzLen` (`dwFrzLen = dwColdLen; dwColdLen = 0`) |

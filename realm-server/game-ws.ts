@@ -56,12 +56,43 @@ import {
   DEFAULT_MAX_RESUME_BUFFER_FRAMES,
   DEFAULT_SESSION_RESUME_GRACE_MS,
 } from './config.ts'
-import type { AcceptedGameWsHello, GameClientWsSink, GameManager } from './game-manager.ts'
+import type { AcceptedGameWsHello, GameClientWsSink } from './game-manager.ts'
 import type { RealmLogger } from './logger.ts'
 import { S2cRetransmitBuffer } from './s2c-retransmit-buffer.ts'
 
+export type { AcceptedGameWsHello, GameClientWsSink } from './game-manager.ts'
+
+/**
+ * Backend contract consumed by `GameWsServer` — implemented identically by local `GameManager`
+ * (single-node `--role=all`) and stateless remote `GameNodeAgent` (`--role=game-node`).
+ */
+export interface GameWsBackend {
+  readonly isShuttingDown: boolean
+  acceptGameWsHello(hello: RealmGameHelloC2s, address: string): Promise<AcceptedGameWsHello>
+  attachGameClient(accepted: AcceptedGameWsHello, sink: GameClientWsSink): Promise<void>
+  forwardClientC2s(gameId: number, clientId: number, bytes: Uint8Array): void
+  handleClientSocketClosed(
+    gameId: number,
+    clientId: number,
+    opts?: { readonly abnormal?: boolean | undefined },
+  ): boolean
+  authenticateResumeAccount(sessionToken: string): Promise<{ readonly accountName: string }>
+  canResumeClient(gameId: number, clientId: number): boolean
+  markClientResumed(
+    gameId: number,
+    clientId: number,
+    address?: string,
+  ):
+    | { readonly ok: true; readonly paused: boolean; readonly sandbox: boolean }
+    | { readonly ok: false }
+  abortClientGrace(gameId: number, clientId: number, reason: string, closeCode?: number): void
+}
+
 export interface GameWsServerOptions {
-  readonly gameManager: GameManager
+  /** Backend handling join/resume/attach/C2S forwarding (`GameManager` or `GameNodeAgent`). */
+  readonly backend?: GameWsBackend | undefined
+  /** Backward-compatible alias for `backend` used by single-node callers. */
+  readonly gameManager?: GameWsBackend | undefined
   readonly logger: RealmLogger
   readonly helloTimeoutMs: number
   readonly maxPayloadBytes: number
@@ -430,7 +461,7 @@ function parseResumeHelloPayload(
 
 export class GameWsServer {
   private readonly wss: WebSocketServer
-  private readonly gameManager: GameManager
+  private readonly backend: GameWsBackend
   private readonly logger: RealmLogger
   private readonly helloTimeoutMs: number
   private readonly maxPayloadBytes: number
@@ -443,7 +474,11 @@ export class GameWsServer {
   private readonly expiredSessionIds = new Set<string>()
 
   constructor(options: GameWsServerOptions) {
-    this.gameManager = options.gameManager
+    const backend = options.backend ?? options.gameManager
+    if (backend === undefined) {
+      throw new TypeError('GameWsServer requires options.backend or options.gameManager')
+    }
+    this.backend = backend
     this.logger = options.logger
     this.helloTimeoutMs = options.helloTimeoutMs
     this.maxPayloadBytes = options.maxPayloadBytes
@@ -598,7 +633,7 @@ export class GameWsServer {
             )
             return
           }
-          if (this.gameManager.isShuttingDown) {
+          if (this.backend.isShuttingDown) {
             this.rejectResumeConn(
               conn,
               frame.sessionId,
@@ -679,7 +714,7 @@ export class GameWsServer {
             conn.pendingInboundBytes += frame.payload.byteLength
             return
           }
-          this.gameManager.forwardClientC2s(session.gameId, session.clientId, frame.payload)
+          this.backend.forwardClientC2s(session.gameId, session.clientId, frame.payload)
         }
         return
       }
@@ -731,7 +766,7 @@ export class GameWsServer {
   ): Promise<void> {
     let accepted: AcceptedGameWsHello | null = null
     try {
-      accepted = await this.gameManager.acceptGameWsHello(hello, conn.ip)
+      accepted = await this.backend.acceptGameWsHello(hello, conn.ip)
     } catch (err) {
       if (conn.closed) return
       let code = 'GAME_JOIN_FAILED'
@@ -837,7 +872,7 @@ export class GameWsServer {
     }
 
     try {
-      await this.gameManager.attachGameClient(accepted, sink)
+      await this.backend.attachGameClient(accepted, sink)
       if (conn.closed) {
         conn.pendingInboundData.length = 0
         conn.pendingInboundBytes = 0
@@ -852,7 +887,7 @@ export class GameWsServer {
         conn.pendingInboundBytes = 0
         for (const payload of queued) {
           if (conn.closed) break
-          this.gameManager.forwardClientC2s(session.gameId, session.clientId, payload)
+          this.backend.forwardClientC2s(session.gameId, session.clientId, payload)
         }
       }
     } catch (err) {
@@ -878,7 +913,7 @@ export class GameWsServer {
   ): Promise<void> {
     let authedAccountName: string
     try {
-      const authed = await this.gameManager.authenticateResumeAccount(hello.sessionToken)
+      const authed = await this.backend.authenticateResumeAccount(hello.sessionToken)
       authedAccountName = authed.accountName
     } catch (err) {
       if (conn.closed) return
@@ -915,7 +950,7 @@ export class GameWsServer {
       )
       return
     }
-    if (this.gameManager.isShuttingDown) {
+    if (this.backend.isShuttingDown) {
       this.rejectResumeConn(
         conn,
         sessionIdBytes,
@@ -966,7 +1001,7 @@ export class GameWsServer {
     }
 
     // Anti-DoS: reject unresumable client state WITHOUT mutating `session`.
-    if (!this.gameManager.canResumeClient(session.gameId, session.clientId)) {
+    if (!this.backend.canResumeClient(session.gameId, session.clientId)) {
       this.rejectResumeConn(
         conn,
         sessionIdBytes,
@@ -1001,12 +1036,12 @@ export class GameWsServer {
         : `Invalid future lastAckSeq ${hello.lastAckSeq} exceeds server seq ${session.txSeq}`
       // Abort grace & tear down session/lock strictly BEFORE sending rejection on `conn`
       // (`conn` is not yet attached to `session.conn`, so it stays open for the rejection reply).
-      this.gameManager.abortClientGrace(session.gameId, session.clientId, code, closeCode)
+      this.backend.abortClientGrace(session.gameId, session.clientId, code, closeCode)
       this.rejectResumeConn(conn, sessionIdBytes, code, message, closeCode)
       return
     }
 
-    const resumedState = this.gameManager.markClientResumed(
+    const resumedState = this.backend.markClientResumed(
       session.gameId,
       session.clientId,
       conn.ip,
@@ -1249,7 +1284,7 @@ export class GameWsServer {
     const shouldNotify = notifyManager && conn.notifyManagerOnClose
     conn.notifyManagerOnClose = false
     if (shouldNotify && session !== null) {
-      const enteredGrace = this.gameManager.handleClientSocketClosed(
+      const enteredGrace = this.backend.handleClientSocketClosed(
         session.gameId,
         session.clientId,
         { abnormal },

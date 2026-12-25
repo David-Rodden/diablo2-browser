@@ -256,7 +256,7 @@ export function getRequiredRoomControlResetPermission(
 }
 
 /**
- * Declarative fail-closed route-to-permission policy resolver covering all 32 authenticated
+ * Declarative fail-closed route-to-permission policy resolver covering all 34 authenticated
  * `/admin/api/**` and `/admin/metrics` routes.
  *
  * Matches strictly on raw `pathname.split('/')` non-empty segments (no `decodeURIComponent`,
@@ -295,6 +295,7 @@ export function resolveAdminRoutePolicy(method: string, pathname: string): Admin
   if (parts.length === 4) {
     if (resource === 'me' && m === 'GET') return AUTHENTICATED_SELF_POLICY
     if (resource === 'status' && m === 'GET') return requirePolicy('overview:read')
+    if (resource === 'nodes' && m === 'GET') return requirePolicy('overview:read')
     if (resource === 'audit' && m === 'GET') return requirePolicy('audit:read')
     if (resource === 'drain' && m === 'POST') return requirePolicy('server:drain')
     if (resource === 'broadcast' && m === 'POST') return requirePolicy('broadcast:send')
@@ -327,6 +328,10 @@ export function resolveAdminRoutePolicy(method: string, pathname: string): Admin
 
   if (parts.length === 6) {
     const action = parts[5]!
+    if (resource === 'nodes') {
+      if (action === 'drain' && m === 'POST') return requirePolicy('server:drain')
+      return NOT_FOUND_POLICY
+    }
     if (resource === 'rooms') {
       if (action === 'close' && m === 'POST') return requirePolicy('rooms:close')
       if (action === 'controls' && m === 'GET') return requirePolicy('rooms:read')

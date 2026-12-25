@@ -16,6 +16,8 @@
 | **Scenario B — Rollback After Live Writes (T > 0)** | Systemic failure discovered after players logged in and saved progress in `realm-server`. | **Yes** — validate & delta-export modified `.d2s` saves from `/srv/d2-realm/data/chars/` back to `/srv/pvpgn/var/charsave/` (see [§3](#3-scenario-b-compatibility-matrix) & [§4 Step 4](#step-4-scenario-b-only-delta-export-validated-d2s-saves-to-pvpgn)). | ~10–25 min |
 | **Scenario C — Single-Character Recovery (No Full Rollback)** | Only 1 to a few characters have bad/corrupt save state while the realm is otherwise healthy. | **No** — restore from `<dataDir>/backups/<safeKey>/` via Admin API `rollback` / `import` (see [§5](#5-scenario-c--single-character-save-recovery-no-full-rollback)). | < 2 min |
 | **Client-Side Escape Hatch (Dual-Stack / Staging)** | Testing or selectively directing a browser back to legacy BNCS/MCP while both stacks are reachable. | **No** — open `play.html?transport=legacy-bncs` (see [§4 Step 6](#step-6-restore-legacy-reverse-proxy--client-routing)). | Immediate |
+| **Scenario D — SQLite → File Storage Rollback** | Rolling back a `--storage=sqlite` Control Plane (or single-node SQLite server) to `FileRealmStorage` (`--storage=file`). | **Yes** — reverse-export via `migrate-file-to-sqlite.ts --reverse` with mandatory SHA-256 verification (see [§8](#8-scenario-d--sqlite--file-storage-rollback)). | ~5–10 min |
+| **Scenario E — Multi-Node Cluster Rollback / Litestream PITR** | Falling back from `1 Control Plane + N Game Nodes` to single-node `--role=all`, or recovering a corrupted/lost Control Plane DB via `deploy/restore-from-litestream.sh`. | **Optional** — PITR restore from Litestream S3/OSS replica with automatic `+1000` `fencing_epoch` bump (see [§9](#9-scenario-e--multi-node-cluster-rollback--litestream-pitr-recovery)). | ~5–15 min |
 
 ---
 
@@ -32,6 +34,8 @@ The Incident Commander initiates rollback when **any Critical trigger** below fi
 | **CRITICAL** | Systemic stuck character locks | Players blocked with `409 CHARACTER_LOCKED` (or admin `409 CHAR_LOCKED`/`CHAR_ONLINE`) that fail to release after clean leave, game close, or `recoverStaleLocks` on restart. | Affecting multiple players for `> 5 min` | Roll back & preserve `locks/` evidence. **Owner:** Incident Commander. |
 | **CRITICAL** | Unrecoverable security incident or broken client login/entry | Unauthorized access, active exploit, or `play.html` unable to log in / enter Act 1 after traffic switch. | Immediate | Enable maintenance page immediately; roll back once legacy safety confirmed. **Owner:** Incident Commander + Owner. |
 | **HIGH** *(evaluate first)* | Isolated single worker crash (`WORKER_CRASH` + clean `WORKER_CRASH_RECOVERED`) or `CORRUPT_SAVE_RESTORED` | Single event in logs; replacement worker healthy `> 10 s`; affected players rejoin cleanly. | Monitor 15–30 min | Do **not** auto-rollback on a single recovered crash; investigate logs and escalate to rollback if repeating. |
+| **CRITICAL** *(Cluster)* | Zero online Game Nodes or widespread lease/epoch fencing storm | Prometheus `d2_realm_cluster_nodes{state="online"} == 0`, sustained `LEASE_EXPIRY_ACTIVE_KICK` / `409 STALE_EPOCH` across healthy nodes, or repeated `:9443` RPC disconnects preventing players from joining or saving. | `> 2 min` sustained across all Game Nodes | Drain affected Game Nodes; if cluster RPC/network fault persists, execute **Scenario E** fallback to single-node `--role=all` or Litestream PITR recovery. |
+| **CRITICAL** *(SQLite / Litestream)* | SQLite integrity error or unbounded WAL growth | `PRAGMA integrity_check` failure, recurring `STORAGE_ERROR`, or `/srv/d2-realm/data/realm.sqlite-wal` growing unbounded while `d2-realm-litestream.service` fails to replicate. | Immediate (integrity) or `> 15 min` unchecked WAL growth | Freeze traffic; stop `d2-realm.service` and run `restore-from-litestream.sh --verify-only` (on a live database a `"walPresent": true` report can be a false alarm), restore from Litestream PITR (**Scenario E**), or roll back to `FileRealmStorage` (**Scenario D**). |
 
 ---
 
@@ -558,3 +562,105 @@ Before scheduling any second cutover attempt:
 | Legacy Service Restored Time (UTC) & Total RTO | `YYYY-MM-DD HH:MM UTC` (`<min>`) |
 | 30-Min Post-Rollback Observation Result | `STABLE / FOLLOW-UP NEEDED` |
 | Follow-Up Incident / Fix Ticket | `<link or ID>` |
+
+---
+
+## 8. Scenario D — SQLite → File Storage Rollback
+
+Use this procedure if a server running `--storage=sqlite` must return to `FileRealmStorage` (`--storage=file`) while preserving 100% of live post-cutover player accounts, `.d2s` saves, 20-slot backup rings, `fencingEpoch` metadata, ladder entries, social lists, MOTD, and world events.
+
+### Step 1: Drain & Stop Services in Safe Order
+
+1. Broadcast urgent maintenance notice via `POST http://127.0.0.1:9090/admin/api/broadcast`, switch Nginx to maintenance `503`, and drain Game Nodes (if clustered) via `POST http://127.0.0.1:9090/admin/api/nodes/<nodeId>/drain`.
+2. Stop `d2-realm.service` **first** (so final `.d2s` saves flush into SQLite WAL while Litestream is still alive), then stop `d2-realm-litestream.service`:
+   ```bash
+   sudo systemctl stop d2-realm.service
+   sudo systemctl stop d2-realm-litestream.service
+   ```
+3. Archive the SQLite database (including `-wal` / `-shm` if present) BEFORE running reverse export:
+   ```bash
+   set -o pipefail
+   export ROLLBACK_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+   sudo bash -eu -o pipefail -c '
+     cd /srv/d2-realm/data
+     files=(realm.sqlite)
+     for f in realm.sqlite-wal realm.sqlite-shm; do [[ -e "$f" ]] && files+=("$f"); done
+     exec tar -czf "$1" -- "${files[@]}"
+   ' _ "/srv/backups/realm-sqlite-pre-rollback-${ROLLBACK_TS}.tar.gz"
+   sudo sha256sum "/srv/backups/realm-sqlite-pre-rollback-${ROLLBACK_TS}.tar.gz" \
+     | sudo tee "/srv/backups/realm-sqlite-pre-rollback-${ROLLBACK_TS}.sha256"
+   ```
+
+### Step 2: Reverse-Migrate SQLite → File (`migrate-file-to-sqlite.ts --reverse`)
+
+`migrate-file-to-sqlite.ts --reverse` opens the source SQLite database strictly `{ readOnly: true }`, refuses migration if `character_locks` is non-empty (unless `--force-ignore-locks` is explicitly passed after verifying all game nodes/workers are stopped), writes a fresh `FileRealmStorage` tree into a non-overlapping target directory, and verifies 100% byte-for-byte SHA-256 and field parity:
+
+```bash
+set -o pipefail
+cd /opt/diablo2-web
+sudo install -d -m 0700 -o d2realm -g d2realm /srv/d2-realm/data-file-rollback
+
+sudo -u d2realm ./node_modules/.bin/tsx realm-server/import/migrate-file-to-sqlite.ts \
+  --from-dir /srv/d2-realm/data-file-rollback \
+  --to-sqlite /srv/d2-realm/data/realm.sqlite \
+  --reverse
+
+# Optional standalone read-only verification
+sudo -u d2realm ./node_modules/.bin/tsx realm-server/import/migrate-file-to-sqlite.ts \
+  --from-dir /srv/d2-realm/data-file-rollback \
+  --to-sqlite /srv/d2-realm/data/realm.sqlite \
+  --reverse \
+  --verify-only
+```
+
+### Step 3: Switch Configuration Back to `--storage=file` & Restart
+
+1. Disable `d2-realm-litestream.service` (`sudo systemctl disable d2-realm-litestream.service`) so Litestream does not run against an inactive SQLite file.
+2. Update `/etc/d2-realm/config.json`: set `"storage": "file"`, point `"dataDir"` to `/srv/d2-realm/data-file-rollback` (or swap the directories atomically while keeping `realm.sqlite` archived), and ensure `d2realm:d2realm` `0700` ownership.
+3. Start `d2-realm.service`, run the Step 6 smoke checks in [`cutover-runbook.md`](./cutover-runbook.md), and reopen Nginx traffic.
+
+---
+
+## 9. Scenario E — Multi-Node Cluster Rollback & Litestream PITR Recovery
+
+### 9.1 Fallback from Multi-Node (`1 Control Plane + N Game Nodes`) to Single-Node (`--role=all`)
+
+When cluster RPC networking (`:9443`) or remote Game Node hosting experiences systemic failures, fall back cleanly to single-node mode on the Control Plane host (zero web-client changes — `--role=all` automatically returns `wsGamePath: "/ws/game"`):
+
+1. Announce maintenance and place Nginx in `503` maintenance mode.
+2. Drain and stop all Game Nodes (`POST /admin/api/nodes/<nodeId>/drain` with `{"enabled":true,"reason":"cluster rollback"}`, then `sudo systemctl stop d2-realm.service` on each Game Node).
+3. Stop Control Plane `d2-realm.service` (keep `d2-realm-litestream.service` running if remaining on `--storage=sqlite`, or execute [Scenario D](#8-scenario-d--sqlite--file-storage-rollback) to also return to `--storage=file`).
+4. On the Control Plane host:
+   - Ensure the 5-Act DRLG bundle is present at `/opt/diablo2-web/public/act-packs/tiles`.
+   - Update `/etc/d2-realm/config.json`: set `"role": "all"`, restore `"drlgBundleDir": "/opt/diablo2-web/public/act-packs/tiles"`, and tune `"maxWorkers"` / `"maxGamesPerWorker"` for single-host CPU/RAM.
+   - Switch Nginx from `d2-realm-cluster.conf` back to single-node `deploy/nginx-d2-realm.conf` (`/ws/(chat|game)` -> `127.0.0.1:8443`), run `sudo nginx -t`, and start `d2-realm.service`.
+5. Run health, login, Act 1 join, and Save & Exit smoke checks, then reopen Nginx traffic.
+
+### 9.2 Control Plane Database Loss or Corruption — Litestream PITR Restore
+
+When the Control Plane SQLite database is lost, corrupted, or must be rewound to a point in time before an incident:
+
+1. **Isolate & verify first:**
+   - Stop Control Plane `d2-realm.service` and `d2-realm-litestream.service`, and stop (or partition-isolate) Game Nodes.
+   - If the local SQLite file still exists, inspect it strictly read-only before overwriting (opens `{ readOnly: true }`, zero writes):
+     ```bash
+     sudo -u d2realm /opt/diablo2-web/deploy/restore-from-litestream.sh \
+       --verify-only \
+       --db /srv/d2-realm/data/realm.sqlite
+     ```
+     `--verify-only` is only conclusive with the service stopped, as it is here. If the report carries `"walPresent": true` and a `"warning"`, a `-wal` file was present and the check ran on a temporary copy; a failure seen while the server was still writing must be repeated after stopping it.
+2. **Restore & advance global `fencing_epoch` (+1000):**
+   - Run `deploy/restore-from-litestream.sh` (pass `--timestamp <RFC3339>` for PITR, or omit `--timestamp` for the newest replicated state; pass `--prepare-existing` if preparing an already-restored offline SQLite file):
+     ```bash
+     sudo -u d2realm /opt/diablo2-web/deploy/restore-from-litestream.sh \
+       --config /etc/d2-realm/litestream.yml \
+       --db-path /srv/d2-realm/data/realm.sqlite \
+       --output /srv/d2-realm/data/realm.sqlite \
+       --timestamp 2026-12-23T04:00:00Z \
+       --force
+     ```
+   - **Why the `+1000` global epoch bump is mandatory:** Litestream replicates asynchronously with a `1s` sync window. Any character who was unlocked at the restored WAL frame could have entered and exited games during the RPO gap on a partitioned Game Node. Advancing `fencing_epoch` by `+1000` across **all** rows in `character_epoch_watermarks` and `characters` (and clearing `character_locks`) guarantees that any delayed save from a pre-restore zombie Game Node is rejected fail-closed with `409 STALE_EPOCH`!
+   - Confirm the JSON readiness output reports `"integrityOk": true`, `"ready": true`, `"locksCleared"`, `"epochsBumpedCount"`, and `"epochStride": 1000`.
+3. **Resume services in safe order:**
+   - Start `d2-realm-litestream.service` first (`Before=d2-realm.service`), then Control Plane `d2-realm.service`, then Game Nodes.
+   - Verify `GET http://127.0.0.1:9090/admin/api/nodes`, `GET /admin/api/status`, and a full login + Act 1 save smoke check before removing the Nginx maintenance page.

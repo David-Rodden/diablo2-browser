@@ -245,7 +245,8 @@ function createRealK2World(levelId = 2): RealK2World {
     m.setU16((pM + 0x02) >>> 0, i)
     m.setU16((pM + 0x06) >>> 0, i)
     m.setU16((pM + 0x18) >>> 0, i)
-    m.setU32((pM + 0x0c) >>> 0, 0x8000)
+    // Include MonStats+0x0F bit 1 (`enabled`, `D2Game:0x6FD01DAB..0x6FD01DE5`) so freed corpses/monsters respawn via MONSTER_Create113c after 0x6FC407AF (`bKeepUnit = 0`).
+    m.setU32((pM + 0x0c) >>> 0, 0x02008000)
     // Default wVelocity = 6 at +0x32 (`D2Game@0x6FCFCC8C` skips stun when Velocity == 0)
     m.setU16((pM + 0x32) >>> 0, 6)
     // Default nColdEffect = -50 (`0xCE` signed i8) at +0x168..+0x16A (`D2Game@0x6FCFAE5A`)

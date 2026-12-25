@@ -1976,6 +1976,8 @@ export class OnlineSession {
     this.hudManager.worldPanels.resetNpcGossipRotation()
     this.hudManager.soundChaosDebug = false
     this.hudManager.resetForInitUi()
+    this.commandMapper.resetInputState()
+    this.commandMapper.assists.resetForNewGame()
     this.questFx.resetForNewGame()
     this.knownAreaIds.clear()
     this.lastSyncedAreaId = 0

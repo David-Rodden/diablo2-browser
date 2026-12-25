@@ -140,7 +140,6 @@ import {
   UNIT_ITEM,
   UNIT_MONSTER,
   UNIT_PLAYER,
-  UNITROOM_ClearUnitRoom113c,
   UNITROOM_ClearUpdateQueue113c,
   UNITROOM_RefreshUnit113c,
   UNITS_AdvanceAnimFrame113c,
@@ -357,7 +356,6 @@ import {
   CLIENTS_UpdatePlayerRoom113c,
   GAME_ClearAllActRoomUpdateLists113c,
   OBJECTS_SpawnDensityWithSecondaryTorch113c,
-  ROOM_DeactivateAnyUnitInRoom113c,
   SUNIT_FreeUnit113c,
   destroyUnitInventoryNodesIfAny113c,
   flushPendingEndOfFrameFlag1Items113c,
@@ -862,7 +860,6 @@ import {
 import {
   MONAI_DarkWandererThink_6FCC6E60_113c,
   MONAI_SiegeMinionThinkDispatch_6FCC7530_113c,
-  PETS_UnsummonPetAndCheckNodeStillExists_6FCB8070_113c,
 } from './k2-w8b2-113c.ts'
 import {
   AI_GreaterMummyThink_6FCA8380_113c,
@@ -2826,16 +2823,10 @@ function buildSliceMeleeCombatHooks113c(
             PLR_EVENT_MODE_END,
           ),
         (mode, flags) => {
-          const curIsUpdate = mem.get(pDef, D2UnitStrc.dwFlags) & 0x2000
-          // The mode-13 start handler `0x6FC987C0` only clears `0x40` in `dwFlags`; it never sets the
-          // update bit `0x01` (which would add a `0x0D` next to the `0x4C`).
-          mem.set(pDef, D2UnitStrc.dwFlags, (flags | curIsUpdate) >>> 0)
-          UNITROOM_RefreshUnit113c(mem, pDef)
-          const updFlags = mem.get(pDef, D2UnitStrc.dwFlags)
           const pu = world.pathUnitByPtr.get(pDef)
           if (pu !== undefined) {
             pu.dwAnimMode = mode
-            pu.dwFlags = updFlags
+            pu.dwFlags = flags
           }
         },
       )
@@ -3133,7 +3124,7 @@ export function PLAYER_UpdateHpRegen113c(m: Memory113c, pPlayer: number): number
 /**
  * `@va D2Game:0x6FC97950` (`PLAYER_UpdateManaRegen`):
  * Computes natural mana regen (`max(1, trunc(maxMana / (25 * manaRegenSeconds)))` with `7500` (`0x1D4C`)
- * default divisor, scaled by `mulDiv(baseRate, 100 + stat 27, 100)`) unless `STATE_INFERNO (85)` is active
+ * default divisor, scaled by `mulDiv113c(100 + stat 27, baseRate, 100)`) unless `STATE_INFERNO (85)` is active
  * (`0x6FC97972..0x6FC97980`), then adds `stat 26` (`manarecovery`), removes `STATE_MANAPOT (0x6A)` when
  * `curMana >= maxMana && delta > 0` BEFORE adding `delta` (`0x6FC979FF..0x6FC97A22`), clamps `delta` to
  * `[-curMana, maxMana - curMana]`, and applies `STATLIST_AddUnitStat(pPlayer, STAT_MANA, delta, 0)`.
@@ -3156,7 +3147,7 @@ export function PLAYER_UpdateManaRegen113c(m: Memory113c, pPlayer: number): void
     let baseRate = Math.trunc(maxMana / regenFrames) | 0
     if (baseRate < 1) baseRate = 1
     const manaBonusPct = STATLIST_GetUnitStat113c(m, pPlayer, STAT_MANARECOVERYBONUS, 0) | 0
-    delta = mulDiv113c(baseRate, (100 + manaBonusPct) | 0, 100) | 0
+    delta = mulDiv113c((100 + manaBonusPct) | 0, baseRate, 100) | 0
   }
 
   const flatManaRec = STATLIST_GetUnitStat113c(m, pPlayer, STAT_MANARECOVERY, 0) | 0
@@ -3723,18 +3714,6 @@ export function buildSliceC2SCallees113c(world: FallenSliceWorld113c): C2SPacket
   }
 }
 
-function isActivePlayerSpecial1Skill113c(m: Memory113c, pPlayer: number): boolean {
-  const pSkill = SKILLS_GetUsedSkillMemPort113c(m, pPlayer) >>> 0
-  if (pSkill === 0) return false
-  const nSkillId = SKILLS_GetSkillIdFromSkill113c(m, pSkill, 0, 0) | 0
-  if (nSkillId <= 0) return false
-  if (!isSgptDataTablesLoaded113c(m)) return false
-  const pSkillsTxt = SKILLS_GetRecordPtrFast113c(m, nSkillId)
-  if (pSkillsTxt === 0) return false
-  // Exclude passive Dodge/Avoid/Evade (`Skills.txt.dwFlags[0] & 0x10`)
-  return (m.u8((pSkillsTxt + 0x04) >>> 0) & 0x10) === 0
-}
-
 function shouldUseTargetedMissileFallbackK3_113c(m: Memory113c, pPlayer: number): boolean {
   const pSkill = SKILLS_GetUsedSkillMemPort113c(m, pPlayer) >>> 0
   if (pSkill === 0) return false
@@ -3768,9 +3747,22 @@ function stepTargetedMissileKeyframeK3_113c(
     if (nSkillId < 0) return 0
     const pSkillsTxt = SKILLS_GetRecordPtrFast113c(mem, nSkillId)
     if (pSkillsTxt === 0) return 0
-    const pRoom = UNITS_GetRoom113c(mem, plr)
-    if (pRoom === 0) return 0
-    if ((mem.u8((pSkillsTxt + 0x05) >>> 0) & 0x01) === 0 && DUNGEON_CheckRoomIsTownMemPort113c(mem, pRoom) !== 0) {
+    if (pg === 0) return 0
+    // D2Game:0x6FCC2060 -> 0x6FCC1A01..0x6FCC1A4E: skip dwFlags |= 0x40 and missile pre-spawn
+    // below on town/NULL-room abort; delegate to SKILLS_DoUsedSkillAction113c so pUsedSkill is
+    // cleared, UNIT_PLAYER enters PLRMODE_TNEUTRAL (5), and 0x6FCBF3B0 still runs.
+    const uType = mem.u32(plr >>> 0) | 0
+    let isTownBlocked = false
+    if (
+      (uType === 0 || uType === 1) &&
+      (mem.u32((pSkill + 0x0c) >>> 0) & 0x01) === 0 &&
+      (mem.u8((pSkillsTxt + 0x05) >>> 0) & 0x01) === 0
+    ) {
+      const pRoom = UNITS_GetRoom113c(mem, plr)
+      isTownBlocked = pRoom === 0 || DUNGEON_CheckRoomIsTownMemPort113c(mem, pRoom) !== 0
+    }
+    if (isTownBlocked) {
+      SKILLS_DoUsedSkillAction113c(mem, plr, pg)
       return 0
     }
     if ((mem.u8((pSkillsTxt + 0x08) >>> 0) & 0x20) !== 0 && SKILLS_CheckSkillManaAndCharges113c(mem, plr) === 0) {
@@ -4816,7 +4808,7 @@ export function stepFallenSliceFrame113c(
           mode === 14 ||
           mode === 15 ||
           mode === 16 ||
-          (mode === 13 && isActivePlayerSpecial1Skill113c(m, pUnit)) ||
+          mode === 13 ||
           ((mode === 7 || mode === 8 || mode === 11 || mode === 12 || mode === 18) &&
             PLAYER_IsNonMeleeSequenceSkillK3_113c(m, pUnit))
         ) {
@@ -5656,7 +5648,7 @@ export function stepFallenSliceFrame113c(
       m.u32((pGame + 0xcc) >>> 0)) !== 0
   if ((playerOutsideTownAfter || world.hasFullDrlg === true) && hasAnyAct) {
     if (nextFrame % 12 === 0) {
-      deactivateUnusedRoomsTickWithItemBitstream113c(
+      GAME_DeactivateUnusedRoomsTick113c(
         m,
         pGame,
         (rPtr) => {
@@ -5684,49 +5676,6 @@ export function stepFallenSliceFrame113c(
   } finally {
     setDefaultSUnitDmgHooks113c(prevDefaultSUnitDmgHooks)
   }
-}
-
-function deactivateUnusedRoomsTickWithItemBitstream113c(
-  m: Memory113c,
-  pGame: number,
-  onRoomDeactivated: (pRoom: number) => void,
-  onUnitRemoved: (pUnit: number, dwUnitType: number, dwUnitId: number) => void,
-): void {
-  GAME_DeactivateUnusedRoomsTick113c(
-    m,
-    pGame,
-    onRoomDeactivated,
-    onUnitRemoved,
-    (mem, pUnit, pg, onRem) => {
-      const dwUnitType = mem.u32(pUnit >>> 0) >>> 0
-      let bKeptPetInHash = 0
-      if (dwUnitType === 1 && (mem.u32((pUnit + 0xc4) >>> 0) >>> 31) !== 0) {
-        const pMonDataPet = mem.u32((pUnit + 0x14) >>> 0) >>> 0
-        const pAiGenPet = pMonDataPet !== 0 ? (mem.u32((pMonDataPet + 0x28) >>> 0) >>> 0) : 0
-        const pAiGamePet = pAiGenPet !== 0 ? (mem.u32((pAiGenPet + 0x28) >>> 0) >>> 0) : 0
-        if (pAiGamePet !== 0) {
-          const ownerGuid = mem.u32((pAiGenPet + 0x2c) >>> 0) >>> 0
-          const ownerType = mem.u32((pAiGenPet + 0x30) >>> 0) | 0
-          const pOwner = SUNIT_GetServerUnit113c(mem, pAiGamePet, ownerType, ownerGuid) >>> 0
-          if (pOwner !== 0 && (mem.u32(pOwner) | 0) === 0) {
-            bKeptPetInHash =
-              PETS_UnsummonPetAndCheckNodeStillExists_6FCB8070_113c(
-                mem as SparseMemory113c,
-                pUnit,
-                pOwner,
-                pg,
-              ) | 0
-          }
-        }
-      }
-      if (bKeptPetInHash !== 0) {
-        mem.setU32((pUnit + 0xc8) >>> 0, (mem.u32((pUnit + 0xc8) >>> 0) | 0x100) >>> 0)
-        UNITROOM_ClearUnitRoom113c(mem, pUnit)
-      } else {
-        ROOM_DeactivateAnyUnitInRoom113c(mem, pUnit, pg, onRem)
-      }
-    },
-  )
 }
 
 function emitPlayer0DPacket113c(
@@ -5961,11 +5910,7 @@ export function buildClientRoomSyncCallees113c(
                   SPLAYER_BroadcastUnitMovementToClient113c(m3, g3, u3, cl3, modeIdx)
                 } else if (modeIdx === 19) {
                   NET_SendUnitMovePacket0F113c(m3, g3, u3, cl3, 19)
-                } else if (
-                  modeIdx === 4 ||
-                  modeIdx === PLRMODE_BLOCK ||
-                  (modeIdx === 13 && !isActivePlayerSpecial1Skill113c(m3, u3))
-                ) {
+                } else if (modeIdx === 4 || modeIdx === PLRMODE_BLOCK) {
                   // `D2Game:0x6FCEB950` (`0x6FD22CE0[4/9/17]`): sends 13B `S2C 0x0D` unconditionally to `cl3`
                   // (both self and peer clients in adjacent rooms; unlike `0x6FCED190` which skips self).
                   emitPlayer0DPacket113c(m3, cl3, u3, modeIdx === 4 ? 0x06 : 0x12)
@@ -7712,7 +7657,14 @@ export function hydrateSnapshotKernelTables113c(
         ? 1
         : 0,
     stall: (pUnit, nDelay) => {
-      AI_Stall113c(world, pUnit, nDelay)
+      preserveMonsterSameRoomCoordNode113c(
+        m,
+        pUnit,
+        () => {
+          AI_Stall113c(world, pUnit, nDelay)
+        },
+        world.hasFullDrlg === true,
+      )
     },
     idleWander: (pUnit, range) =>
       AI_IdleWander113c(world, pUnit, inPreThinkAiDriverDepth113c > 0 && range === 8 ? 4 : range)

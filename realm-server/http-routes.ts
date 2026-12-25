@@ -41,13 +41,13 @@ import {
   type SessionService,
   type SocialService,
 } from '../src/server-host/index.ts'
+import type { GameManager } from './game-manager.ts'
 import type { RealmLogger } from './logger.ts'
 import {
   extractClientIp,
   type RateLimitBucketName,
   type TokenBucketRateLimiter,
 } from './rate-limit.ts'
-import type { GameManager } from './game-manager.ts'
 
 export interface HttpRouterDeps {
   readonly realmInfo: RealmInfo
@@ -77,6 +77,7 @@ export interface HttpRouterDeps {
 }
 
 const VALID_LADDER_MODE_SET = new Set<string>(REALM_LADDER_MODES)
+const CLUSTER_REGION_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/
 // eslint-disable-next-line no-control-regex
 const CTRL_CHAR_RE = /[\x00-\x1f\x7f]/
 
@@ -1089,6 +1090,23 @@ export function createRealmHttpRequestHandler(
           ) {
             throw new RealmDomainError('BAD_REQUEST', 'levelDiff must be an integer', 400)
           }
+          let preferredRegion: string | undefined
+          if (body.region !== undefined) {
+            if (typeof body.region !== 'string') {
+              throw new RealmDomainError('BAD_REQUEST', 'region must be a string', 400)
+            }
+            const trimmedRegion = body.region.trim().toLowerCase()
+            if (trimmedRegion.length > 0) {
+              if (!CLUSTER_REGION_RE.test(trimmedRegion)) {
+                throw new RealmDomainError(
+                  'BAD_REQUEST',
+                  'region must match /^[a-z0-9][a-z0-9_-]{0,31}$/',
+                  400,
+                )
+              }
+              preferredRegion = trimmedRegion
+            }
+          }
           // 1.13c MCP 0x03 CreateGame sends `0xFF` to indicate no level-difference restriction.
           const normalizedLevelDiff =
             body.levelDiff === undefined || body.levelDiff === 0xff ? undefined : body.levelDiff
@@ -1101,6 +1119,7 @@ export function createRealmHttpRequestHandler(
             ...(body.difficulty !== undefined ? { difficulty: body.difficulty } : {}),
             ...(body.maxPlayers !== undefined ? { maxPlayers: body.maxPlayers } : {}),
             ...(normalizedLevelDiff !== undefined ? { levelDiff: normalizedLevelDiff } : {}),
+            ...(preferredRegion !== undefined ? { preferredRegion } : {}),
           })
           sendJson(req, res, 201, {
             ok: true,
@@ -1176,6 +1195,23 @@ export function createRealmHttpRequestHandler(
         return
       }
       if (err instanceof RealmDomainError) {
+        if (err.code === 'INTERNAL_ERROR' && err.httpStatus !== 503) {
+          deps.logger.error('http', 'Internal error in HTTP API handler', {
+            reqId,
+            method,
+            pathname,
+            httpStatus: err.httpStatus,
+            error: err.message,
+          })
+          sendError(
+            req,
+            res,
+            err.httpStatus,
+            'INTERNAL_ERROR',
+            err.httpStatus === 504 ? 'Gateway timeout' : 'Internal server error',
+          )
+          return
+        }
         const overrideCode =
           typeof err.details?.apiCode === 'string' ? err.details.apiCode : undefined
         const code =

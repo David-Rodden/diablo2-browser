@@ -84,6 +84,7 @@ export {
   sanitizeAuditText,
   type AdminAuditAppendInput,
   type AdminAuditEntry,
+  type AdminAuditLogOptions,
 } from './audit-log.ts'
 export {
   ADMIN_SECURITY_HEADERS,

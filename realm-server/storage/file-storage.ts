@@ -77,6 +77,11 @@ import {
   type RealmSocialRecord,
   type RealmStorage,
   type RealmStorageStats,
+  type ReclaimLocksFilter,
+  type ReclaimedLockEntry,
+  type RenewCharLockBatchItem,
+  type RenewCharLockBatchResult,
+  type SaveCharacterD2sOptions,
   type SaveCharacterD2sResult,
   type SessionStore,
   type SocialStore,
@@ -93,7 +98,7 @@ const TEMP_FILE_RE = /\.tmp\.\d+\.\d+(?:\.[0-9a-f]+)?$/
 const SESSION_SHARD_DIR_RE = /^[0-9a-f]{2}$/
 const SESSION_FILE_RE = /^[0-9a-f]{64}\.json$/
 const SESSION_BATCH_DELETE_CONCURRENCY = 16
-const STORAGE_SCHEMA_VERSION = 1
+export const STORAGE_SCHEMA_VERSION = 1
 const NOFOLLOW_FLAG = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0
 const NONBLOCK_FLAG = typeof fsConstants.O_NONBLOCK === 'number' ? fsConstants.O_NONBLOCK : 0
 const HARDENED_READ_FLAGS = fsConstants.O_RDONLY | NOFOLLOW_FLAG | NONBLOCK_FLAG
@@ -251,6 +256,10 @@ interface StorageIoContext {
   readonly atomicWriteFile: (targetPath: string, data: Uint8Array | string) => Promise<void>
   readonly atomicWriteExclusiveFile: (targetPath: string, data: Uint8Array) => Promise<void>
   readonly cleanOrphanTempFiles: () => Promise<number>
+  readonly getEpochWatermark: (charKey: string) => Promise<number>
+  readonly setEpochWatermark: (charKey: string, epoch: number) => Promise<number>
+  readonly bumpEpochWatermark: (charKey: string, floorEpoch?: number) => Promise<number>
+  readonly getAllEpochWatermarks: () => Promise<ReadonlyMap<string, number>>
 }
 
 async function bestEffortFsyncDir(dirPath: string): Promise<void> {
@@ -565,8 +574,8 @@ export class FileAccountStore implements AccountStore {
       if (rec !== null) records.push(rec)
     }
     records.sort((a, b) => {
-      const ak = a.username.toLowerCase()
-      const bk = b.username.toLowerCase()
+      const ak = a.username.trim().toLowerCase()
+      const bk = b.username.trim().toLowerCase()
       return ak < bk ? -1 : ak > bk ? 1 : 0
     })
     return records
@@ -585,7 +594,7 @@ export class FileAccountStore implements AccountStore {
     const all = await this.readAllAccounts()
     const out: RealmAccountRecord[] = []
     for (const rec of all) {
-      if (needle.length === 0 || rec.username.toLowerCase().includes(needle)) {
+      if (needle.length === 0 || rec.username.trim().toLowerCase().includes(needle)) {
         out.push(rec)
         if (out.length >= cap) break
       }
@@ -835,8 +844,8 @@ export class FileCharacterStore implements CharacterStore {
       if (meta !== null) metas.push(meta)
     }
     metas.sort((a, b) => {
-      const ak = a.charName.toLowerCase()
-      const bk = b.charName.toLowerCase()
+      const ak = a.charName.trim().toLowerCase()
+      const bk = b.charName.trim().toLowerCase()
       return ak < bk ? -1 : ak > bk ? 1 : 0
     })
     return metas
@@ -849,8 +858,8 @@ export class FileCharacterStore implements CharacterStore {
       .filter((m) => canonicalRealmKey(m.accountName) === targetKey)
       .sort((a, b) => {
         if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt
-        const ak = a.charName.toLowerCase()
-        const bk = b.charName.toLowerCase()
+        const ak = a.charName.trim().toLowerCase()
+        const bk = b.charName.trim().toLowerCase()
         return ak < bk ? -1 : ak > bk ? 1 : 0
       })
   }
@@ -878,13 +887,77 @@ export class FileCharacterStore implements CharacterStore {
     })
   }
 
+  /** Reads persisted fencingEpoch from `.meta.json` while `char:<safeKey>` is already held. */
+  async readMetaEpochLocked(safeKey: string): Promise<number> {
+    const { metaPath } = this.pathsBySafeKey(safeKey)
+    try {
+      const meta = await this.readMetaFile(metaPath)
+      if (
+        meta !== null &&
+        typeof meta.fencingEpoch === 'number' &&
+        Number.isSafeInteger(meta.fencingEpoch) &&
+        meta.fencingEpoch >= 0
+      ) {
+        return meta.fencingEpoch
+      }
+    } catch {
+      // Tolerate corrupt or missing meta file during lock recovery/standalone lock ops.
+    }
+    return 0
+  }
+
+  /** Monotonically syncs `fencingEpoch` onto `.meta.json` while `char:<safeKey>` is already held. */
+  async syncMetaEpochLocked(safeKey: string, epoch: number): Promise<void> {
+    const { metaPath } = this.pathsBySafeKey(safeKey)
+    try {
+      const existing = await this.readMetaFile(metaPath)
+      if (existing === null) return
+      const prev =
+        typeof existing.fencingEpoch === 'number' &&
+        Number.isSafeInteger(existing.fencingEpoch) &&
+        existing.fencingEpoch >= 0
+          ? existing.fencingEpoch
+          : 0
+      if (epoch <= prev) return
+      const updated: RealmCharacterMeta = { ...existing, fencingEpoch: epoch }
+      await this.io.atomicWriteFile(metaPath, `${JSON.stringify(updated, null, 2)}\n`)
+    } catch {
+      // Tolerate corrupt or missing meta file so lock operations remain resilient.
+    }
+  }
+
+  /** Direct backup file writer preserving exact versionId for offline migrations. */
+  async writeBackupDirect(charName: string, versionId: string, bytes: Uint8Array): Promise<void> {
+    if (!BACKUP_FILE_RE.test(versionId)) {
+      throw new RealmDomainError('BACKUP_NOT_FOUND', `Invalid backup versionId "${versionId}"`, 400)
+    }
+    const { safeKey, backupDir } = this.charPaths(charName)
+    await this.io.mutex.runExclusive(`char:${safeKey}`, async () => {
+      await mkdir(backupDir, { recursive: true })
+      const targetPath = resolveInsideDir(backupDir, versionId)
+      await this.io.atomicWriteFile(targetPath, new Uint8Array(bytes))
+    })
+  }
+
+  /** Monotonically sets epoch watermark for `charKey` (used by migrations). */
+  setEpochWatermark(charKey: string, epoch: number): Promise<number> {
+    return this.io.setEpochWatermark(canonicalRealmKey(charKey), epoch)
+  }
+
+  /** Returns all tracked epoch watermarks (`charKey -> fencingEpoch`). */
+  getEpochWatermarks(): Promise<ReadonlyMap<string, number>> {
+    return this.io.getAllEpochWatermarks()
+  }
+
   async create(
     meta: RealmCharacterMeta,
     d2sBytes: Uint8Array,
     options?: CreateCharacterStoreOptions,
   ): Promise<RealmCharacterRecord> {
+    // Snapshot caller buffer synchronously BEFORE validation / awaiting locks.
+    const bytes = d2sBytes instanceof Uint8Array ? d2sBytes.slice() : d2sBytes
     // Validate strictly before acquiring locks or creating files.
-    validateRealmD2sBytes(d2sBytes, this.io.tables)
+    validateRealmD2sBytes(bytes, this.io.tables)
     const { safeKey: charSafe, metaPath, d2sPath } = this.charPaths(meta.charName)
     const acctSafe = encodeSafeStorageKey(canonicalRealmKey(meta.accountName))
 
@@ -909,10 +982,25 @@ export class FileCharacterStore implements CharacterStore {
             )
           }
         }
-        const copy = d2sBytes.slice()
-        await this.io.atomicWriteFile(d2sPath, copy)
-        await this.io.atomicWriteFile(metaPath, `${JSON.stringify(meta, null, 2)}\n`)
-        return { meta, d2sBytes: copy.slice() }
+        const charKey = canonicalRealmKey(meta.charName)
+        const watermark = await this.io.getEpochWatermark(charKey)
+        const requested =
+          typeof meta.fencingEpoch === 'number' &&
+          Number.isSafeInteger(meta.fencingEpoch) &&
+          meta.fencingEpoch >= 0
+            ? meta.fencingEpoch
+            : 0
+        const initialEpoch = Math.max(watermark, requested)
+        if (initialEpoch > 0) {
+          await this.io.setEpochWatermark(charKey, initialEpoch)
+        }
+        const storedMeta: RealmCharacterMeta =
+          initialEpoch > 0 || meta.fencingEpoch !== undefined
+            ? { ...meta, fencingEpoch: initialEpoch }
+            : meta
+        await this.io.atomicWriteFile(d2sPath, bytes)
+        await this.io.atomicWriteFile(metaPath, `${JSON.stringify(storedMeta, null, 2)}\n`)
+        return { meta: storedMeta, d2sBytes: bytes.slice() }
       },
     )
   }
@@ -923,15 +1011,74 @@ export class FileCharacterStore implements CharacterStore {
     summary: RealmCharacterSummaryJson,
     reason: RealmSaveReason,
     updatedAt: number,
+    options?: SaveCharacterD2sOptions,
   ): Promise<SaveCharacterD2sResult> {
+    // Snapshot caller buffer synchronously BEFORE validation / awaiting locks so post-call
+    // mutations cannot persist corrupt `.d2s` bytes.
+    const bytes = d2sBytes instanceof Uint8Array ? d2sBytes.slice() : d2sBytes
     // Pre-overwrite guard: reject corrupt bytes BEFORE touching live save or backup ring.
-    validateRealmD2sBytes(d2sBytes, this.io.tables)
+    validateRealmD2sBytes(bytes, this.io.tables)
     const { safeKey, metaPath, d2sPath, backupDir } = this.charPaths(charName)
-    return this.io.mutex.runExclusive(`char:${safeKey}`, async () => {
+    const runSave = async (): Promise<SaveCharacterD2sResult> => {
       const existingMeta = await this.readMetaFile(metaPath)
       if (existingMeta === null) {
         throw new RealmDomainError('CHARACTER_NOT_FOUND', `Character "${charName}" not found`, 404)
       }
+      const charKey = canonicalRealmKey(existingMeta.charName)
+      const watermark = await this.io.getEpochWatermark(charKey)
+      const currentEpoch = Math.max(
+        typeof existingMeta.fencingEpoch === 'number' && Number.isSafeInteger(existingMeta.fencingEpoch)
+          ? existingMeta.fencingEpoch
+          : 0,
+        watermark,
+      )
+
+      if (options?.expectedFencingEpoch !== undefined) {
+        if (currentEpoch !== options.expectedFencingEpoch) {
+          throw new RealmDomainError(
+            'STALE_EPOCH',
+            `Stale fencing epoch for character "${existingMeta.charName}" (expected ${options.expectedFencingEpoch}, current ${currentEpoch})`,
+            409,
+          )
+        }
+      }
+      if (options?.expectedLockToken !== undefined) {
+        const lockPath = resolveInsideDir(this.io.locksDir, `${safeKey}.lock.json`)
+        let lockObj: CharacterLockInfo | null = null
+        try {
+          const exists = await assertNotSymlinkIfExists(lockPath, 'character lock')
+          if (exists) {
+            const raw = await readFile(lockPath, 'utf8')
+            const parsed = parseJsonObject<Record<string, unknown>>(raw, 'character lock')
+            if (
+              typeof parsed.charName === 'string' &&
+              typeof parsed.lockToken === 'string' &&
+              isValidLockState(parsed.state)
+            ) {
+              lockObj = parsed as unknown as CharacterLockInfo
+            }
+          }
+        } catch (err) {
+          if (getErrCode(err) !== 'ENOENT') {
+            this.io.recordError()
+            throw err
+          }
+        }
+        if (
+          lockObj === null ||
+          lockObj.state === 'admin_maintenance' ||
+          lockObj.lockToken !== options.expectedLockToken ||
+          (options.expectedFencingEpoch !== undefined &&
+            lockObj.fencingEpoch !== options.expectedFencingEpoch)
+        ) {
+          throw new RealmDomainError(
+            'STALE_EPOCH',
+            `Character "${existingMeta.charName}" lock token or fencing epoch mismatch`,
+            409,
+          )
+        }
+      }
+
       const prevBytes = await this.readD2sFile(d2sPath)
       const backupVersionId =
         prevBytes !== null && this.isValidD2s(prevBytes)
@@ -948,15 +1095,23 @@ export class FileCharacterStore implements CharacterStore {
         ...existingMeta,
         updatedAt,
         summary,
+        ...(currentEpoch > 0 || existingMeta.fencingEpoch !== undefined
+          ? { fencingEpoch: currentEpoch }
+          : {}),
       }
-      await this.io.atomicWriteFile(d2sPath, d2sBytes)
+      await this.io.atomicWriteFile(d2sPath, bytes)
       await this.io.atomicWriteFile(metaPath, `${JSON.stringify(nextMeta, null, 2)}\n`)
       // Prune strictly AFTER live save replace succeeds so a failed write never loses an old backup.
       if (backupVersionId !== null) {
         await this.pruneBackupRing(safeKey, existingMeta.charName, backupDir)
       }
-      return { meta: nextMeta, backupVersionId }
-    })
+      return { meta: nextMeta, backupVersionId, fencingEpoch: currentEpoch }
+    }
+
+    if (options?.expectedFencingEpoch !== undefined || options?.expectedLockToken !== undefined) {
+      return this.io.mutex.runExclusiveOrdered([`char:${safeKey}`, `lock:${safeKey}`], runSave)
+    }
+    return this.io.mutex.runExclusive(`char:${safeKey}`, runSave)
   }
 
   async updateMeta(meta: RealmCharacterMeta): Promise<RealmCharacterMeta> {
@@ -970,8 +1125,30 @@ export class FileCharacterStore implements CharacterStore {
           404,
         )
       }
-      await this.io.atomicWriteFile(metaPath, `${JSON.stringify(meta, null, 2)}\n`)
-      return meta
+      const charKey = canonicalRealmKey(meta.charName)
+      const existingEpoch =
+        typeof existing.fencingEpoch === 'number' &&
+        Number.isSafeInteger(existing.fencingEpoch) &&
+        existing.fencingEpoch >= 0
+          ? existing.fencingEpoch
+          : 0
+      const incomingEpoch =
+        typeof meta.fencingEpoch === 'number' &&
+        Number.isSafeInteger(meta.fencingEpoch) &&
+        meta.fencingEpoch >= 0
+          ? meta.fencingEpoch
+          : 0
+      const watermark = await this.io.getEpochWatermark(charKey)
+      const finalEpoch = Math.max(existingEpoch, incomingEpoch, watermark)
+      if (finalEpoch > watermark) {
+        await this.io.setEpochWatermark(charKey, finalEpoch)
+      }
+      const merged: RealmCharacterMeta =
+        finalEpoch > 0 || meta.fencingEpoch !== undefined || existing.fencingEpoch !== undefined
+          ? { ...meta, fencingEpoch: finalEpoch }
+          : meta
+      await this.io.atomicWriteFile(metaPath, `${JSON.stringify(merged, null, 2)}\n`)
+      return merged
     })
   }
 
@@ -1058,17 +1235,28 @@ export class FileCharacterStore implements CharacterStore {
             )
           : null
       const summary = charSummaryToJson(extractCharSummaryFromD2s(backupBytes, this.io.tables))
+      const charKey = canonicalRealmKey(existingMeta.charName)
+      const watermark = await this.io.getEpochWatermark(charKey)
+      const fencingEpoch = Math.max(
+        typeof existingMeta.fencingEpoch === 'number' &&
+          Number.isSafeInteger(existingMeta.fencingEpoch) &&
+          existingMeta.fencingEpoch >= 0
+          ? existingMeta.fencingEpoch
+          : 0,
+        watermark,
+      )
       const nextMeta: RealmCharacterMeta = {
         ...existingMeta,
         updatedAt: restoredAt,
         summary,
+        ...(fencingEpoch > 0 || existingMeta.fencingEpoch !== undefined ? { fencingEpoch } : {}),
       }
       await this.io.atomicWriteFile(d2sPath, backupBytes)
       await this.io.atomicWriteFile(metaPath, `${JSON.stringify(nextMeta, null, 2)}\n`)
       if (backupVersionId !== null) {
         await this.pruneBackupRing(safeKey, existingMeta.charName, backupDir)
       }
-      return { meta: nextMeta, backupVersionId }
+      return { meta: nextMeta, backupVersionId, fencingEpoch }
     })
   }
 
@@ -1185,34 +1373,48 @@ export class FileCharacterLockStore implements CharacterLockStore {
   /**
    * Acquires an exclusive character lock via `fs.open(lockPath, 'wx')` (`O_CREAT | O_EXCL`).
    * Never uses tmp+rename for initial creation; rejects with `CHARACTER_LOCKED` on `EEXIST`.
+   * Allocates a strictly monotonic `fencingEpoch` ONLY after `O_EXCL` succeeds.
    */
   async acquireCharLock(
     charName: string,
     input: AcquireCharLockInput,
   ): Promise<CharacterLockInfo> {
+    if (
+      input.leaseExpiresAt !== undefined &&
+      input.leaseExpiresAt !== null &&
+      (typeof input.leaseExpiresAt !== 'number' || !Number.isFinite(input.leaseExpiresAt))
+    ) {
+      throw new RealmDomainError('BAD_REQUEST', 'leaseExpiresAt must be a finite number', 400)
+    }
     const { safeKey, filePath } = this.lockPath(charName)
-    return this.io.mutex.runExclusive(`lock:${safeKey}`, async () => {
+    return this.io.mutex.runExclusiveOrdered([`char:${safeKey}`, `lock:${safeKey}`], async () => {
       await mkdir(this.io.locksDir, { recursive: true })
       const owner =
         input.owner ?? (input.state === 'admin_maintenance' ? 'admin_maintenance' : 'game')
-      const payload: CharacterLockInfo = {
-        charName,
-        accountName: input.accountName,
-        state: input.state,
-        owner,
-        bootId: input.bootId,
-        lockToken: input.lockToken,
-        acquiredAt: input.acquiredAt,
-        ...(input.gameId !== undefined ? { gameId: input.gameId } : {}),
-        ...(input.workerId !== undefined ? { workerId: input.workerId } : {}),
-        ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
-      }
 
       let fh: Awaited<ReturnType<typeof open>> | null = null
       let createdFile = false
+      let payload!: CharacterLockInfo
       try {
         fh = await open(filePath, 'wx', 0o600)
         createdFile = true
+        const metaEpoch = await this.characters.readMetaEpochLocked(safeKey)
+        const nextEpoch = await this.io.bumpEpochWatermark(canonicalRealmKey(charName), metaEpoch)
+        payload = {
+          charName,
+          accountName: input.accountName,
+          state: input.state,
+          owner,
+          bootId: input.bootId,
+          lockToken: input.lockToken,
+          acquiredAt: input.acquiredAt,
+          ...(input.gameId !== undefined ? { gameId: input.gameId } : {}),
+          ...(input.workerId !== undefined ? { workerId: input.workerId } : {}),
+          ...(input.nodeId !== undefined ? { nodeId: input.nodeId } : {}),
+          fencingEpoch: nextEpoch,
+          ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
+          ...(input.leaseExpiresAt !== undefined ? { leaseExpiresAt: input.leaseExpiresAt } : {}),
+        }
         await fh.writeFile(`${JSON.stringify(payload, null, 2)}\n`, 'utf8')
         await fh.sync()
         await fh.close()
@@ -1236,6 +1438,7 @@ export class FileCharacterLockStore implements CharacterLockStore {
         throw err
       }
       await bestEffortFsyncDir(this.io.locksDir)
+      await this.characters.syncMetaEpochLocked(safeKey, payload.fencingEpoch!)
       return payload
     })
   }
@@ -1246,8 +1449,15 @@ export class FileCharacterLockStore implements CharacterLockStore {
     expectedToken: string,
     nextState: TransitionCharLockInput,
   ): Promise<CharacterLockInfo> {
+    if (
+      nextState.leaseExpiresAt !== undefined &&
+      nextState.leaseExpiresAt !== null &&
+      (typeof nextState.leaseExpiresAt !== 'number' || !Number.isFinite(nextState.leaseExpiresAt))
+    ) {
+      throw new RealmDomainError('BAD_REQUEST', 'leaseExpiresAt must be a finite number', 400)
+    }
     const { safeKey, filePath } = this.lockPath(charName)
-    return this.io.mutex.runExclusive(`lock:${safeKey}`, async () => {
+    return this.io.mutex.runExclusiveOrdered([`char:${safeKey}`, `lock:${safeKey}`], async () => {
       const existing = await this.readLockFile(filePath)
       if (existing === null || existing.lockToken !== expectedToken) {
         throw new RealmDomainError(
@@ -1284,6 +1494,26 @@ export class FileCharacterLockStore implements CharacterLockStore {
           nextHoldToken = existing.adminHoldToken
         }
       }
+
+      // Audit I1: preserve fencingEpoch, nodeId, and leaseExpiresAt on non-maintenance transitions;
+      // on entering admin_maintenance, clear nodeId/leaseExpiresAt and bump fencingEpoch.
+      const nextEpoch = enteringMaintenance
+        ? await this.io.bumpEpochWatermark(
+            canonicalRealmKey(existing.charName),
+            Math.max(existing.fencingEpoch ?? 0, await this.characters.readMetaEpochLocked(safeKey)),
+          )
+        : existing.fencingEpoch
+      const nextNodeId = enteringMaintenance
+        ? undefined
+        : nextState.nodeId !== undefined
+          ? nextState.nodeId
+          : existing.nodeId
+      const nextLeaseExpiresAt = enteringMaintenance
+        ? undefined
+        : nextState.leaseExpiresAt !== undefined
+          ? nextState.leaseExpiresAt
+          : existing.leaseExpiresAt
+
       const updated: CharacterLockInfo = {
         charName: existing.charName,
         accountName: existing.accountName,
@@ -1302,13 +1532,19 @@ export class FileCharacterLockStore implements CharacterLockStore {
           : !enteringMaintenance && existing.workerId !== undefined
             ? { workerId: existing.workerId }
             : {}),
+        ...(nextNodeId !== undefined ? { nodeId: nextNodeId } : {}),
+        ...(nextEpoch !== undefined ? { fencingEpoch: nextEpoch } : {}),
         ...(nextState.expiresAt !== undefined ? { expiresAt: nextState.expiresAt } : {}),
+        ...(nextLeaseExpiresAt !== undefined ? { leaseExpiresAt: nextLeaseExpiresAt } : {}),
         ...(nextPendingHold === true ? { pendingAdminHold: true } : {}),
         ...(nextPendingHold === true && nextHoldToken !== undefined
           ? { adminHoldToken: nextHoldToken }
           : {}),
       }
       await this.io.atomicWriteFile(filePath, `${JSON.stringify(updated, null, 2)}\n`)
+      if (enteringMaintenance && nextEpoch !== undefined) {
+        await this.characters.syncMetaEpochLocked(safeKey, nextEpoch)
+      }
       return updated
     })
   }
@@ -1397,7 +1633,12 @@ export class FileCharacterLockStore implements CharacterLockStore {
         acquiredAt: existing.acquiredAt,
         ...(existing.gameId !== undefined ? { gameId: existing.gameId } : {}),
         ...(existing.workerId !== undefined ? { workerId: existing.workerId } : {}),
+        ...(existing.nodeId !== undefined ? { nodeId: existing.nodeId } : {}),
+        ...(existing.fencingEpoch !== undefined ? { fencingEpoch: existing.fencingEpoch } : {}),
         ...(existing.expiresAt !== undefined ? { expiresAt: existing.expiresAt } : {}),
+        ...(existing.leaseExpiresAt !== undefined
+          ? { leaseExpiresAt: existing.leaseExpiresAt }
+          : {}),
         ...(pending && adminHoldToken !== undefined
           ? { pendingAdminHold: true, adminHoldToken }
           : {}),
@@ -1410,11 +1651,12 @@ export class FileCharacterLockStore implements CharacterLockStore {
   /**
    * Releases a character lock matching `ownerToken`. If `pendingAdminHold` is armed on a game
    * lock, transitions in-place to `admin_maintenance` owned exclusively by `adminHoldToken`
-   * (never falling back to `existing.lockToken`, clearing hold metadata, returning `false`).
+   * (never falling back to `existing.lockToken`, bumping `fencingEpoch`, clearing hold/lease
+   * metadata, returning `false`).
    */
   async releaseCharLock(charName: string, ownerToken: string): Promise<boolean> {
     const { safeKey, filePath } = this.lockPath(charName)
-    return this.io.mutex.runExclusive(`lock:${safeKey}`, async () => {
+    return this.io.mutex.runExclusiveOrdered([`char:${safeKey}`, `lock:${safeKey}`], async () => {
       const existing = await this.readLockFile(filePath)
       if (existing === null) return false
       if (existing.lockToken !== ownerToken) {
@@ -1437,6 +1679,10 @@ export class FileCharacterLockStore implements CharacterLockStore {
             500,
           )
         }
+        const nextEpoch = await this.io.bumpEpochWatermark(
+          canonicalRealmKey(existing.charName),
+          Math.max(existing.fencingEpoch ?? 0, await this.characters.readMetaEpochLocked(safeKey)),
+        )
         const handedOff: CharacterLockInfo = {
           charName: existing.charName,
           accountName: existing.accountName,
@@ -1445,8 +1691,10 @@ export class FileCharacterLockStore implements CharacterLockStore {
           bootId: existing.bootId,
           lockToken: existing.adminHoldToken,
           acquiredAt: existing.acquiredAt,
+          fencingEpoch: nextEpoch,
         }
         await this.io.atomicWriteFile(filePath, `${JSON.stringify(handedOff, null, 2)}\n`)
+        await this.characters.syncMetaEpochLocked(safeKey, nextEpoch)
         return false
       }
       await unlink(filePath).catch((err: unknown) => {
@@ -1455,6 +1703,321 @@ export class FileCharacterLockStore implements CharacterLockStore {
       await bestEffortFsyncDir(this.io.locksDir)
       return true
     })
+  }
+
+  async renewCharLock(
+    charName: string,
+    ownerToken: string,
+    newLeaseExpiresAt: number,
+    expectedFencingEpoch?: number,
+    nodeId?: string,
+  ): Promise<CharacterLockInfo> {
+    if (typeof newLeaseExpiresAt !== 'number' || !Number.isFinite(newLeaseExpiresAt)) {
+      throw new RealmDomainError('BAD_REQUEST', 'newLeaseExpiresAt must be a finite number', 400)
+    }
+    const { safeKey, filePath } = this.lockPath(charName)
+    return this.io.mutex.runExclusive(`lock:${safeKey}`, async () => {
+      const existing = await this.readLockFile(filePath)
+      if (existing === null) {
+        throw new RealmDomainError(
+          'LOCK_TOKEN_MISMATCH',
+          `Cannot renew lock for "${charName}": lock not found`,
+          409,
+        )
+      }
+      if (existing.state === 'admin_maintenance' || existing.pendingAdminHold === true) {
+        throw new RealmDomainError(
+          'CHARACTER_LOCKED',
+          `Cannot renew lock for "${charName}": admin maintenance hold active`,
+          409,
+        )
+      }
+      if (existing.lockToken !== ownerToken) {
+        throw new RealmDomainError(
+          'LOCK_TOKEN_MISMATCH',
+          `Cannot renew lock for "${charName}": token mismatch`,
+          409,
+        )
+      }
+      if (expectedFencingEpoch !== undefined && existing.fencingEpoch !== expectedFencingEpoch) {
+        throw new RealmDomainError(
+          'STALE_EPOCH',
+          `Cannot renew lock for "${charName}": stale fencing epoch`,
+          409,
+        )
+      }
+      if (nodeId !== undefined && existing.nodeId !== nodeId) {
+        throw new RealmDomainError(
+          'LOCK_TOKEN_MISMATCH',
+          `Cannot renew lock for "${charName}": node mismatch`,
+          409,
+        )
+      }
+      const updated: CharacterLockInfo = {
+        ...existing,
+        leaseExpiresAt: newLeaseExpiresAt,
+      }
+      await this.io.atomicWriteFile(filePath, `${JSON.stringify(updated, null, 2)}\n`)
+      return updated
+    })
+  }
+
+  async renewCharLocksBatch(
+    items: readonly RenewCharLockBatchItem[],
+  ): Promise<readonly RenewCharLockBatchResult[]> {
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]!
+      if (typeof item.newLeaseExpiresAt !== 'number' || !Number.isFinite(item.newLeaseExpiresAt)) {
+        throw new RealmDomainError(
+          'BAD_REQUEST',
+          `newLeaseExpiresAt must be a finite number (index ${i})`,
+          400,
+        )
+      }
+    }
+    if (items.length === 0) return []
+
+    const resolvedItems: Array<
+      | { readonly valid: false; readonly item: RenewCharLockBatchItem }
+      | {
+          readonly valid: true
+          readonly item: RenewCharLockBatchItem
+          readonly safeKey: string
+          readonly filePath: string
+        }
+    > = []
+    const lockKeys: string[] = []
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]!
+      try {
+        const { safeKey, filePath } = this.lockPath(item.charName)
+        resolvedItems.push({ valid: true, item, safeKey, filePath })
+        lockKeys.push(`lock:${safeKey}`)
+      } catch (err) {
+        if (err instanceof RealmDomainError) {
+          resolvedItems.push({ valid: false, item })
+        } else {
+          throw err
+        }
+      }
+    }
+
+    return this.io.mutex.runExclusiveOrdered(lockKeys, async () => {
+      const results: RenewCharLockBatchResult[] = []
+      for (let i = 0; i < resolvedItems.length; i++) {
+        const entry = resolvedItems[i]!
+        if (!entry.valid) {
+          results.push({ charName: entry.item.charName, ok: false, code: 'LOCK_MISSING' })
+          continue
+        }
+        const { item, filePath } = entry
+        const existing = await this.readLockFile(filePath)
+        if (existing === null) {
+          results.push({ charName: item.charName, ok: false, code: 'LOCK_MISSING' })
+          continue
+        }
+        if (existing.state === 'admin_maintenance' || existing.pendingAdminHold === true) {
+          results.push({
+            charName: item.charName,
+            ok: false,
+            code: 'ADMIN_HOLD',
+            ...(existing.fencingEpoch !== undefined ? { fencingEpoch: existing.fencingEpoch } : {}),
+            ...(existing.leaseExpiresAt !== undefined
+              ? { leaseExpiresAt: existing.leaseExpiresAt }
+              : {}),
+          })
+          continue
+        }
+        if (existing.lockToken !== item.lockToken) {
+          results.push({
+            charName: item.charName,
+            ok: false,
+            code: 'LOCK_TOKEN_MISMATCH',
+            ...(existing.fencingEpoch !== undefined ? { fencingEpoch: existing.fencingEpoch } : {}),
+          })
+          continue
+        }
+        if (item.fencingEpoch !== undefined && existing.fencingEpoch !== item.fencingEpoch) {
+          results.push({
+            charName: item.charName,
+            ok: false,
+            code: 'STALE_EPOCH',
+            ...(existing.fencingEpoch !== undefined ? { fencingEpoch: existing.fencingEpoch } : {}),
+          })
+          continue
+        }
+        if (item.nodeId !== undefined && existing.nodeId !== item.nodeId) {
+          results.push({
+            charName: item.charName,
+            ok: false,
+            code: 'NODE_MISMATCH',
+            ...(existing.fencingEpoch !== undefined ? { fencingEpoch: existing.fencingEpoch } : {}),
+          })
+          continue
+        }
+        const updated: CharacterLockInfo = {
+          ...existing,
+          leaseExpiresAt: item.newLeaseExpiresAt,
+        }
+        await this.io.atomicWriteFile(filePath, `${JSON.stringify(updated, null, 2)}\n`)
+        results.push({
+          charName: item.charName,
+          ok: true,
+          ...(existing.fencingEpoch !== undefined ? { fencingEpoch: existing.fencingEpoch } : {}),
+          leaseExpiresAt: item.newLeaseExpiresAt,
+        })
+      }
+      return results
+    })
+  }
+
+  /**
+   * Reclaims expired or dead-node locks with strict `AND` semantics and in-place
+   * `pendingAdminHold` -> `admin_maintenance` handoff (Audit C4 parity with `SqliteRealmStorage`).
+   */
+  async forceReclaimExpiredOrNodeLocks(
+    filter: ReclaimLocksFilter,
+  ): Promise<readonly ReclaimedLockEntry[]> {
+    if (typeof filter.nowMs !== 'number' || !Number.isFinite(filter.nowMs)) {
+      throw new RangeError('forceReclaimExpiredOrNodeLocks requires a finite nowMs')
+    }
+    const hasNode = filter.nodeId !== undefined
+    const hasExpired = filter.expiredBeforeMs !== undefined
+    const ignoreLease = filter.ignoreLeaseExpiry === true
+
+    if (!hasNode && !hasExpired) {
+      throw new RangeError(
+        'forceReclaimExpiredOrNodeLocks requires expiredBeforeMs or (nodeId with ignoreLeaseExpiry: true)',
+      )
+    }
+    if (hasNode && !hasExpired && !ignoreLease) {
+      throw new RangeError(
+        'forceReclaimExpiredOrNodeLocks with nodeId without expiredBeforeMs requires explicit ignoreLeaseExpiry: true',
+      )
+    }
+    if (hasExpired && (typeof filter.expiredBeforeMs !== 'number' || !Number.isFinite(filter.expiredBeforeMs))) {
+      throw new RangeError('forceReclaimExpiredOrNodeLocks expiredBeforeMs must be finite')
+    }
+
+    let entries: string[]
+    try {
+      entries = await readdir(this.io.locksDir)
+    } catch (err) {
+      if (getErrCode(err) === 'ENOENT') return []
+      this.io.recordError()
+      throw err
+    }
+
+    const reclaimed: ReclaimedLockEntry[] = []
+    let unlinkedAny = false
+
+    for (const name of entries.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+      if (!name.endsWith('.lock.json') || TEMP_FILE_RE.test(name)) continue
+      const full = resolveInsideDir(this.io.locksDir, name)
+      const st = await lstat(full).catch(() => null)
+      if (st === null || st.isSymbolicLink() || !st.isFile()) continue
+
+      const stem = name.slice(0, -'.lock.json'.length)
+      const stemInfo = validateSafeKeyFromStem(stem)
+
+      const entry = await this.io.mutex.runExclusiveOrdered(
+        [`char:${stemInfo.safeKey}`, `lock:${stemInfo.safeKey}`],
+        async (): Promise<ReclaimedLockEntry | null> => {
+          let existing: CharacterLockInfo | null
+          try {
+            existing = await this.readLockFile(full)
+          } catch (err) {
+            if (err instanceof RealmDomainError) {
+              // readLockFile already recorded the error; leave corrupt lock intact for recovery.
+              return null
+            }
+            throw err
+          }
+          if (existing === null || existing.state === 'admin_maintenance') {
+            return null
+          }
+          if (hasNode && existing.nodeId !== filter.nodeId) {
+            return null
+          }
+          if (!(hasNode && ignoreLease)) {
+            if (
+              typeof existing.leaseExpiresAt !== 'number' ||
+              existing.leaseExpiresAt > filter.expiredBeforeMs!
+            ) {
+              return null
+            }
+          }
+
+          const previousEpoch = existing.fencingEpoch ?? 0
+          const metaEpoch = await this.characters.readMetaEpochLocked(stemInfo.safeKey)
+          const newEpoch = await this.io.bumpEpochWatermark(
+            canonicalRealmKey(existing.charName),
+            Math.max(previousEpoch, metaEpoch),
+          )
+          await this.characters.syncMetaEpochLocked(stemInfo.safeKey, newEpoch)
+
+          const canHandOff =
+            existing.pendingAdminHold === true &&
+            typeof existing.adminHoldToken === 'string' &&
+            existing.adminHoldToken.trim().length > 0 &&
+            existing.adminHoldToken !== existing.lockToken
+
+          if (canHandOff) {
+            const handedOff: CharacterLockInfo = {
+              charName: existing.charName,
+              accountName: existing.accountName,
+              state: 'admin_maintenance',
+              owner: 'admin_maintenance',
+              bootId: existing.bootId,
+              lockToken: existing.adminHoldToken!,
+              acquiredAt: existing.acquiredAt,
+              fencingEpoch: newEpoch,
+            }
+            await this.io.atomicWriteFile(full, `${JSON.stringify(handedOff, null, 2)}\n`)
+            return {
+              charName: existing.charName,
+              accountName: existing.accountName,
+              lockToken: existing.lockToken,
+              ...(existing.nodeId !== undefined ? { nodeId: existing.nodeId } : {}),
+              ...(existing.gameId !== undefined ? { gameId: existing.gameId } : {}),
+              previousEpoch,
+              newEpoch,
+              handedOffToAdmin: true,
+              adminHoldToken: existing.adminHoldToken!,
+            }
+          }
+
+          await unlink(full).catch((err: unknown) => {
+            if (getErrCode(err) !== 'ENOENT') throw err
+          })
+          unlinkedAny = true
+          return {
+            charName: existing.charName,
+            accountName: existing.accountName,
+            lockToken: existing.lockToken,
+            ...(existing.nodeId !== undefined ? { nodeId: existing.nodeId } : {}),
+            ...(existing.gameId !== undefined ? { gameId: existing.gameId } : {}),
+            previousEpoch,
+            newEpoch,
+            handedOffToAdmin: false,
+          }
+        },
+      )
+
+      if (entry !== null) {
+        reclaimed.push(entry)
+      }
+    }
+
+    if (unlinkedAny) {
+      await bestEffortFsyncDir(this.io.locksDir)
+    }
+    reclaimed.sort((a, b) => {
+      const ak = canonicalRealmKey(a.charName)
+      const bk = canonicalRealmKey(b.charName)
+      return ak < bk ? -1 : ak > bk ? 1 : 0
+    })
+    return reclaimed
   }
 
   async listLocks(): Promise<readonly CharacterLockInfo[]> {
@@ -1570,6 +2133,14 @@ export class FileCharacterLockStore implements CharacterLockStore {
               ? parsedObj.gameId
               : undefined
 
+          const prevLockEpoch =
+            parsedObj !== null &&
+            typeof parsedObj.fencingEpoch === 'number' &&
+            Number.isSafeInteger(parsedObj.fencingEpoch) &&
+            parsedObj.fencingEpoch >= 0
+              ? parsedObj.fencingEpoch
+              : 0
+
           let integrity: { readonly d2sValid: boolean; readonly restoredBackupId?: string | undefined } = {
             d2sValid: false,
           }
@@ -1583,6 +2154,16 @@ export class FileCharacterLockStore implements CharacterLockStore {
             } catch {
               this.io.recordError()
               integrity = { d2sValid: false }
+            }
+            try {
+              const metaEpoch = await this.characters.readMetaEpochLocked(stemInfo.safeKey)
+              const nextEpoch = await this.io.bumpEpochWatermark(
+                canonicalRealmKey(charName),
+                Math.max(prevLockEpoch, metaEpoch),
+              )
+              await this.characters.syncMetaEpochLocked(stemInfo.safeKey, nextEpoch)
+            } catch {
+              // Best-effort epoch bump during recovery must not abort lock cleanup.
             }
           }
 
@@ -1671,16 +2252,20 @@ export class FileLadderStore implements LadderStore {
   }
 
   async upsertEntry(entry: RealmLadderStoredEntry): Promise<void> {
+    const normalized: RealmLadderStoredEntry = {
+      ...entry,
+      experience: entry.experience >>> 0,
+    }
     await this.io.mutex.runExclusive('ladder:global', async () => {
       const entries = await this.readSnapshot()
-      const targetName = entry.name.toLowerCase()
+      const targetName = normalized.name.trim().toLowerCase()
       const idx = entries.findIndex(
-        (e) => e.mode === entry.mode && e.name.toLowerCase() === targetName,
+        (e) => e.mode === normalized.mode && e.name.trim().toLowerCase() === targetName,
       )
       if (idx >= 0) {
-        entries[idx] = entry
+        entries[idx] = normalized
       } else {
-        entries.push(entry)
+        entries.push(normalized)
       }
       await this.writeSnapshot(entries)
     })
@@ -1691,7 +2276,7 @@ export class FileLadderStore implements LadderStore {
     return this.io.mutex.runExclusive('ladder:global', async () => {
       const entries = await this.readSnapshot()
       const kept = entries.filter((e) => {
-        if (e.name.toLowerCase() !== targetName) return true
+        if (e.name.trim().toLowerCase() !== targetName) return true
         if (mode !== undefined && e.mode !== mode) return true
         return false
       })
@@ -1712,7 +2297,11 @@ export class FileLadderStore implements LadderStore {
     await this.io.mutex.runExclusive('ladder:global', async () => {
       const dedup = new Map<string, RealmLadderStoredEntry>()
       for (const entry of entries) {
-        dedup.set(`${entry.mode}:${entry.name.toLowerCase()}`, entry)
+        const normalized: RealmLadderStoredEntry = {
+          ...entry,
+          experience: entry.experience >>> 0,
+        }
+        dedup.set(`${normalized.mode}:${normalized.name.trim().toLowerCase()}`, normalized)
       }
       await this.writeSnapshot(Array.from(dedup.values()))
     })
@@ -2783,6 +3372,180 @@ export class FileRealmStorage implements RealmStorage {
       return removed
     }
 
+    const mutex = new KeyedAsyncMutex()
+    const epochWatermarksPath = resolveInsideDir(metaDir, 'char-epochs.json')
+    let epochCache: {
+      readonly exists: boolean
+      readonly mtimeMs: number
+      readonly ctimeMs: number
+      readonly size: number
+      readonly ino: number
+      readonly map: ReadonlyMap<string, number>
+    } | null = null
+
+    const readEpochMapFromDisk = async (): Promise<ReadonlyMap<string, number>> => {
+      try {
+        const metaExists = await assertNotSymlinkDirIfExists(metaDir, 'meta directory')
+        if (!metaExists) {
+          const empty = new Map<string, number>()
+          epochCache = { exists: false, mtimeMs: 0, ctimeMs: 0, size: 0, ino: 0, map: empty }
+          return empty
+        }
+      } catch (err) {
+        epochCache = null
+        recordError()
+        throw err
+      }
+
+      let st: Awaited<ReturnType<typeof lstat>>
+      try {
+        st = await lstat(epochWatermarksPath)
+      } catch (err) {
+        if (getErrCode(err) === 'ENOENT') {
+          const empty = new Map<string, number>()
+          epochCache = { exists: false, mtimeMs: 0, ctimeMs: 0, size: 0, ino: 0, map: empty }
+          return empty
+        }
+        epochCache = null
+        recordError()
+        throw err
+      }
+
+      if (st.isSymbolicLink() || !st.isFile()) {
+        epochCache = null
+        recordError()
+        throw new RealmDomainError(
+          'STORAGE_ERROR',
+          'Unexpected non-regular file or symlink for epoch watermarks',
+          500,
+        )
+      }
+
+      const cached = epochCache
+      if (
+        cached !== null &&
+        cached.exists &&
+        cached.mtimeMs === st.mtimeMs &&
+        cached.ctimeMs === st.ctimeMs &&
+        cached.size === st.size &&
+        cached.ino === st.ino
+      ) {
+        return cached.map
+      }
+
+      try {
+        const raw = await readFile(epochWatermarksPath, 'utf8')
+        const parsed = parseJsonObject<Record<string, unknown>>(raw, 'epoch watermarks')
+        if (
+          (parsed.schemaVersion !== undefined && parsed.schemaVersion !== STORAGE_SCHEMA_VERSION) ||
+          !isPlainObject(parsed.epochs)
+        ) {
+          throw new RealmDomainError('STORAGE_ERROR', 'Malformed epoch watermarks record', 500)
+        }
+        const map = new Map<string, number>()
+        for (const [k, v] of Object.entries(parsed.epochs)) {
+          if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) {
+            throw new RealmDomainError('STORAGE_ERROR', 'Malformed epoch watermark value', 500)
+          }
+          map.set(k, v)
+        }
+        epochCache = {
+          exists: true,
+          mtimeMs: st.mtimeMs,
+          ctimeMs: st.ctimeMs,
+          size: st.size,
+          ino: st.ino,
+          map,
+        }
+        return map
+      } catch (err) {
+        epochCache = null
+        if (getErrCode(err) === 'ENOENT') {
+          const empty = new Map<string, number>()
+          epochCache = { exists: false, mtimeMs: 0, ctimeMs: 0, size: 0, ino: 0, map: empty }
+          return empty
+        }
+        recordError()
+        throw err
+      }
+    }
+
+    const writeEpochMapToDisk = async (map: ReadonlyMap<string, number>): Promise<void> => {
+      try {
+        await assertNotSymlinkDirIfExists(metaDir, 'meta directory')
+        await assertNotSymlinkIfExists(epochWatermarksPath, 'epoch watermarks')
+      } catch (err) {
+        epochCache = null
+        recordError()
+        throw err
+      }
+      const entries = Array.from(map.entries()).sort((a, b) =>
+        a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0,
+      )
+      const payload = {
+        schemaVersion: STORAGE_SCHEMA_VERSION,
+        epochs: Object.fromEntries(entries),
+      }
+      await atomicWriteFile(epochWatermarksPath, `${JSON.stringify(payload, null, 2)}\n`)
+      const st = await lstat(epochWatermarksPath).catch(() => null)
+      if (st !== null && !st.isSymbolicLink() && st.isFile()) {
+        epochCache = {
+          exists: true,
+          mtimeMs: st.mtimeMs,
+          ctimeMs: st.ctimeMs,
+          size: st.size,
+          ino: st.ino,
+          map: new Map(map),
+        }
+      } else {
+        epochCache = null
+      }
+    }
+
+    const getEpochWatermark = async (charKey: string): Promise<number> => {
+      const key = canonicalRealmKey(charKey)
+      const map = await readEpochMapFromDisk()
+      return map.get(key) ?? 0
+    }
+
+    const setEpochWatermark = (charKey: string, epoch: number): Promise<number> => {
+      const key = canonicalRealmKey(charKey)
+      const safeEpoch = Number.isSafeInteger(epoch) && epoch >= 0 ? epoch : 0
+      return mutex.runExclusive('epoch:global', async () => {
+        const map = await readEpochMapFromDisk()
+        const prev = map.get(key) ?? 0
+        const next = Math.max(prev, safeEpoch)
+        if (next > prev) {
+          const nextMap = new Map(map)
+          nextMap.set(key, next)
+          await writeEpochMapToDisk(nextMap)
+        }
+        return next
+      })
+    }
+
+    const bumpEpochWatermark = (charKey: string, floorEpoch = 0): Promise<number> => {
+      const key = canonicalRealmKey(charKey)
+      const safeFloor = Number.isSafeInteger(floorEpoch) && floorEpoch >= 0 ? floorEpoch : 0
+      return mutex.runExclusive('epoch:global', async () => {
+        const map = await readEpochMapFromDisk()
+        const prev = map.get(key) ?? 0
+        const next = Math.max(prev, safeFloor, 0) + 1
+        if (!Number.isSafeInteger(next)) {
+          throw new RealmDomainError('STORAGE_ERROR', 'Fencing epoch overflow', 500)
+        }
+        const nextMap = new Map(map)
+        nextMap.set(key, next)
+        await writeEpochMapToDisk(nextMap)
+        return next
+      })
+    }
+
+    const getAllEpochWatermarks = async (): Promise<ReadonlyMap<string, number>> => {
+      const map = await readEpochMapFromDisk()
+      return new Map(map)
+    }
+
     this.io = {
       rootDir,
       metaDir,
@@ -2794,7 +3557,7 @@ export class FileRealmStorage implements RealmStorage {
       sessionsDir,
       socialDir,
       auditDir,
-      mutex: new KeyedAsyncMutex(),
+      mutex,
       tables: options.tables ?? getDefault113cItemDataTables(),
       clock: options.clock ?? { nowMs: () => Date.now() },
       maxBackupsPerChar: options.maxBackupsPerChar ?? DEFAULT_MAX_BACKUPS_PER_CHAR,
@@ -2803,6 +3566,10 @@ export class FileRealmStorage implements RealmStorage {
       atomicWriteFile,
       atomicWriteExclusiveFile,
       cleanOrphanTempFiles,
+      getEpochWatermark,
+      setEpochWatermark,
+      bumpEpochWatermark,
+      getAllEpochWatermarks,
     }
 
     this.accounts = new FileAccountStore(this.io)

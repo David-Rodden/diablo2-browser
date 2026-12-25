@@ -4183,7 +4183,7 @@ export class ClientWorld {
       if (item.x === 0 && item.y === 0) continue
       if (item.x >= minSubX && item.x < maxSubX && item.y >= minSubY && item.y < maxSubY) {
         if (this.resolveAreaFromRevealedRooms(item.x, item.y) === 0) {
-          this._containers.removeItemById(item.id)
+          this._containers.removeGroundItemById(item.id)
           this._units.delete(makeUnitKey('item', item.id))
         }
       }
@@ -4229,7 +4229,7 @@ export class ClientWorld {
       const unrevealedFar =
         this._revealedRooms.size > 0 && itemRoomArea === 0 && dist > 60
       if (dist > maxDistanceSubTiles || unrevealedFar) {
-        this._containers.removeItemById(item.id)
+        this._containers.removeGroundItemById(item.id)
         this._units.delete(makeUnitKey('item', item.id))
         pruned += 1
       }

@@ -82,7 +82,7 @@ export const DEFAULT_FFMPEG_PATH_113C = '/usr/bin/ffmpeg'
 export const FFMPEG_ENV_VAR_113C = 'FFMPEG_PATH'
 export const MIN_RECOMMENDED_FFMPEG_MAJOR_113C = 7
 export const SFX_FFMPEG_OPUS_ARGS_SUMMARY_113C =
-  '-c:a libopus -b:a <24000|40000> -vbr off -compression_level 10 -frame_duration 20 -application audio -f ogg -bitexact'
+  '-c:a libopus -b:a <24000|40000> -vbr off -compression_level 10 -frame_duration 20 -application audio -f ogg -serial_offset 0 -bitexact'
 
 export interface TranscodeWavToOpusOptions {
   readonly bitrate?: number | undefined
@@ -284,6 +284,9 @@ function buildFfmpegOpusArgs(bitrate: number, options?: TranscodeWavToOpusOption
     'audio',
     '-f',
     'ogg',
+    // Pin Ogg bitstream serial to 0: FFmpeg 9+ changed the default from 0 to -1 (header-derived) even with -bitexact.
+    '-serial_offset',
+    '0',
     '-bitexact',
     'pipe:1',
   ]

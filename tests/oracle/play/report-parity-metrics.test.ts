@@ -3458,7 +3458,7 @@ describe('[#2218] Per-Difficulty Depth Coverage, Anti-Corpse Multi-Client Detect
     // Verify post-ratchet floor map and deferred blocker invariants across all 3 difficulties and 7 charClasses
     expect(DIFFICULTY_DEPTH_FLOORS_113C[0].minNormalPlayableLevels).toBe(132)
     expect(DIFFICULTY_DEPTH_FLOORS_113C[1].minNormalPlayableLevels).toBe(132)
-    expect(DIFFICULTY_DEPTH_FLOORS_113C[2].minNormalPlayableLevels).toBeGreaterThanOrEqual(109)
+    expect(DIFFICULTY_DEPTH_FLOORS_113C[2].minNormalPlayableLevels).toBe(132)
     for (const diff of [0, 1, 2] as const) {
       const floor = DIFFICULTY_DEPTH_FLOORS_113C[diff]
       expect(floor.requiredPlayersX).toEqual([1, 4, 8])
@@ -3472,16 +3472,7 @@ describe('[#2218] Per-Difficulty Depth Coverage, Anti-Corpse Multi-Client Detect
     expect(new Set(REQUIRED_MULTIPLAYER_GOLDEN_RECORDING_NAMES_113C).size).toBe(
       REQUIRED_MULTIPLAYER_GOLDEN_RECORDING_NAMES_113C.length,
     )
-    expect(DIFFICULTY_DEPTH_DEFERRED_FLOORS_113C.length).toBeGreaterThanOrEqual(4)
-    for (const df of DIFFICULTY_DEPTH_DEFERRED_FLOORS_113C) {
-      expect(Number.isInteger(df.issue) && df.issue > 0).toBe(true)
-      expect(df.target.trim().length).toBeGreaterThan(0)
-      expect(df.achievedBaseline.trim().length).toBeGreaterThan(0)
-      expect(df.reason.trim().length).toBeGreaterThan(0)
-    }
-    expect(DIFFICULTY_DEPTH_DEFERRED_FLOORS_113C.map((d) => d.issue)).toEqual(
-      expect.arrayContaining([2219, 2221, 2223, 2225]),
-    )
+    expect(DIFFICULTY_DEPTH_DEFERRED_FLOORS_113C).toEqual([])
   }, 60_000)
 
   it('preserves the existing 6-column difficulty table and renders the companion depth table plus optional deferredFloors note block', () => {

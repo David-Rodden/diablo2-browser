@@ -3531,6 +3531,53 @@ describe('Cluster F — S2C 0xA3 dispatch, martial arts, curses, necro & volcano
     expect(liveMage.flags).toBe(0x0c)
     expect(clientUnitToMonsterTargetInfo(liveMage, 0).modifiers).not.toContain('ghostly')
   })
+
+  it('[#2215] legacy 0x40 / dwFlags writes preserve non-Ghostly and Ghostly Champion fTypeFlag across all monster-reachable paths', () => {
+    const world = createWorld(108, 1)
+    const player = addPlayer(world, 1, CLASS.sor, 110, 100)
+
+    // 1) Non-Ghostly Champion (0x0c) stays 0x0c when casting #202, #336, #283 Imp Fireball, and triggered skill.
+    for (const [id, hcIdx, skillId] of [
+      [9301, 271, 202],
+      [9302, 271, 336],
+      [9303, 453, 283],
+    ] as const) {
+      world.apply({
+        type: 'UnitAssign',
+        unit: { unitType: 1, id, classId: hcIdx, x: 100, y: 100, mode: 1, lifePct: 100, flags: 0x0c, isChampion: true },
+      })
+      const mon = world.getUnit('monster', id)!
+      const npc = world.npcMotion.getUnit(id)!
+      npc.dwFlags = (npc.dwFlags & ~0x40) >>> 0
+      runDo(world, mon, skillId, player.x, player.y, 3)
+      expect(npc.dwFlags & 0x40).toBe(0x40)
+      expect(mon.flags).toBe(0x0c)
+      expect(clientUnitToMonsterTargetInfo(mon, 0).modifiers).not.toContain('ghostly')
+    }
+
+    // 2) Ghostly Champion (0x4c) keeps Ghostly bit 0x40 across NpcCancel (& ~0x40 | 0x02) without gaining SuperUnique bit 0x02.
+    world.apply({
+      type: 'UnitAssign',
+      unit: { unitType: 1, id: 9304, classId: 305, x: 102, y: 100, mode: 1, lifePct: 100, flags: 0x4c, isChampion: true },
+    })
+    const ghostly = world.getUnit('monster', 9304)!
+    const ghostlyNpc = world.npcMotion.getUnit(9304)!
+    ghostlyNpc.dwFlags = (ghostlyNpc.dwFlags | 0x40) >>> 0
+    expect(clientUnitToMonsterTargetInfo(ghostly, 0).modifiers).toContain('ghostly')
+    world.noteOutgoingCommand({ type: 'NpcCancel', target: { unitType: 1, id: 9304 }, npcId: 9304 })
+    expect(ghostlyNpc.dwFlags & 0x40).toBe(0)
+    expect(ghostlyNpc.dwFlags & 0x02).toBe(0x02)
+    expect(ghostly.flags).toBe(0x4c)
+    expect(clientUnitToMonsterTargetInfo(ghostly, 0).rank).toBe('champion')
+    expect(clientUnitToMonsterTargetInfo(ghostly, 0).modifiers).toContain('ghostly')
+
+    // 3) Ghostly Champion (0x4c) keeps 0x40 across StateSet(96) revive while npc.dwFlags clears 0x40 and sets 0x80000000.
+    ghostlyNpc.dwFlags = (ghostlyNpc.dwFlags | 0x40) >>> 0
+    world.apply({ type: 'StateSet', unit: { unitType: 'monster', id: 9304 }, state: 96 } as any)
+    expect(ghostlyNpc.dwFlags & 0x40).toBe(0)
+    expect((ghostlyNpc.dwFlags & 0x80000000) >>> 0).toBe(0x80000000)
+    expect(ghostly.flags).toBe(0x4c)
+  })
 })
 
 /** Unit id a homing missile is currently locked on. */

@@ -1309,8 +1309,11 @@ describe('Wave C3b — Issue #2191 (22 findings: Monster Skills Start/Do/Trail/T
     // #183/#202/#336 CltDo66: sets flags |= 0x40; #183/#202 return false on empty cltmissilea; #336 returns true & spawns 'rogue1';
     // monster with stat 157/158 overrides #202 with magicarrow/explodingarrow even without baseAmmo.
     const rogue = addMonster(w, 533, 271, 100, 100)
+    const rogueNpc = w.npcMotion.getUnit(rogue.id)!
+    rogueNpc.dwFlags = (rogueNpc.dwFlags & ~0x40) >>> 0
     expect((w as any).spawnMissilesForSkill(rogue, 202, 112, 100, 1)).toBe(false)
-    expect((rogue.flags & 0x40) !== 0).toBe(true)
+    expect((rogueNpc.dwFlags & 0x40) !== 0).toBe(true)
+    expect(rogue.flags & 0x40).toBe(0)
     expect((w as any).spawnMissilesForSkill(rogue, 336, 112, 100, 1)).toBe(true)
     expect(activeMissiles(w, 'rogue1')).toHaveLength(1)
     const modArcher = addMonster(w, 536, 1, 100, 100)
@@ -1437,13 +1440,16 @@ describe('Wave C3b — Issue #2191 (22 findings: Monster Skills Start/Do/Trail/T
     // sets caster.flags |= 0x40, clamps Range via lobClampRange (0x400), computes integer velZ = trunc(-posZ / remRange),
     // and executes initial 1-tick Z step (0x6FB77FB0).
     const imp = addMonster(w, 543, 453, 100, 100)
+    const impNpc = w.npcMotion.getUnit(imp.id)!
+    impNpc.dwFlags = (impNpc.dwFlags & ~0x40) >>> 0
     imp.altitude = 60
     ;(w as any).spawnMissilesForSkill(imp, 282, 112, 100, 5)
     const impInf = activeMissiles(w).filter((m) => m.missileKey === 'impinfernoflame1' || m.missileKey === 'impinfernoflame2')
     expect(impInf).toHaveLength(1)
     expect(impInf[0]!.altitude).toBe(68) // 60 + 8
     ;(w as any).spawnMissilesForSkill(imp, 283, 112, 100, 3)
-    expect((imp.flags & 0x40) !== 0).toBe(true)
+    expect((impNpc.dwFlags & 0x40) !== 0).toBe(true)
+    expect(imp.flags & 0x40).toBe(0)
     const impFb = activeMissiles(w, 'impfireball')
     expect(impFb).toHaveLength(1)
     const impFbMaxTicks = impFb[0]!.maxTicks ?? 0

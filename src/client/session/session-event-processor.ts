@@ -2218,6 +2218,7 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       // S2C 0x04 LoadDone (D2Client.dll 0x6fb5dfe0): zero pPlayerData+0x150..+0x15C pending interaction/queued skill fields
       // and finish any active in-game Wanderer-door transition overlay (`0x6FB71580`).
       host.commandMapper.clearAllPendingInteractions()
+      host.commandMapper.assists?.cancelPending?.()
       host.hudManager.finishActLoadingScreen113c?.()
       break
     }
@@ -2226,6 +2227,7 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       // S2C 0x05 UnloadDone (D2Client.dll 0x6fb5cb70 -> 0x6fb30220 WeatherFree): unload current act weather and clear pending interactions.
       host.weather.onUnloadDone()
       host.commandMapper.clearAllPendingInteractions()
+      host.commandMapper.assists?.cancelPending?.()
       break
     }
 

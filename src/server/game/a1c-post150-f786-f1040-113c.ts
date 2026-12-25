@@ -546,6 +546,12 @@ function safeGetSkillsTxtPtr113c(m: Memory113c, nSkillId: number, pFallbackSkill
   try {
     const rec = SKILLS_GetRecordPtrFast113c(m, nSkillId);
     if (rec !== 0) return rec;
+    const pDataTablesPtr = m.u32(D2GAME_IAT_SGPT_DATATABLES_VA_113C) >>> 0;
+    const pTables = pDataTablesPtr !== 0 ? (m.u32(pDataTablesPtr) >>> 0) : 0;
+    // D2Game:0x6FCBFD37..0x6FCBFD57 & 0x6FCC19D1..0x6FCC19F9: when sgptDataTables is loaded,
+    // an out-of-range nSkillId (< 0 or >= sgpt->nSkillsTxtRecordCount) must return 0 rather
+    // than falling through to pFallbackSkill->pSkillsTxt.
+    if (pTables !== 0) return 0;
   } catch {
     // Minimal Heap113c unit fixtures without loaded 0x6FD1829C IAT slot fall back to pSkill->pSkillsTxt
   }
@@ -730,8 +736,14 @@ export function SKILLS_ExecuteSkillStart113c(
   if (bNoManaCost === 0 && SKILLS_CheckSkillManaAndCharges113c(m, pUnit) === 0) {
     return 0;
   }
+  // D2Game:0x6FCBFD6E..0x6FCBFDB9: abort non-InTown skill start in town, clear pUsedSkill,
+  // and reset UNIT_PLAYER to PLRMODE_TNEUTRAL (5). (pGame, pUnit, pRoom already checked non-zero.)
   if ((m.u8(pSkillsTxt + 0x05) & 0x01) === 0) {
     if (DUNGEON_CheckRoomIsTownMemPort113c(m, pRoom) !== 0) {
+      SKILLS_SetUsedSkillMemPort113c(m, pUnit, 0);
+      if (m.u32(pUnit >>> 0) === 0) {
+        PLAYER_StartModeAtCoords113c(m, pGame, pUnit, 5, 0, 0, 1);
+      }
       return 0;
     }
   }
@@ -2120,14 +2132,20 @@ export function SKILLS_ExecuteSkillDoFunc113c(
   }
   const uType = m.u32(pUnit >>> 0) | 0;
   const pUsedSkill = (uType === 0 || uType === 1) ? (SKILLS_GetUsedSkillMemPort113c(m, pUnit) >>> 0) : 0;
-  // D2Game:0x6FCC1A1A..0x6FCC1A4E: in-town gate runs only when pUsedSkill != 0 and (dwFlags (+0x0C) & 1) == 0.
+  // D2Game:0x6FCC1A1A..0x6FCC1A75: in-town gate runs only when pUsedSkill != 0 and (dwFlags (+0x0C) & 1) == 0.
   // UNITS_GetRoom (`0x6FC2A478`) is called strictly inside the non-InTown check (`0x6FCC1A3D..0x6FCC1A4E`)
   // so immediate auras (`InTown = 1`) and equipped `item_aura` (`pUsedSkill == 0`) execute on `pUnit`
-  // during Step-11 save load while `pPlayer` has `pPath === 0` (`pRoom === 0`).
+  // during Step-11 save load while `pPlayer` has `pPath === 0` (`pRoom === 0`). On abort (`0x6FCC1A50`),
+  // clear pUsedSkill and reset UNIT_PLAYER to PLRMODE_TNEUTRAL (5); UNIT_MONSTER keeps dwAnimMode
+  // (e.g. MONMODE_SEQUENCE = 14) until animation end.
   if (pUsedSkill !== 0 && (m.u32((pUsedSkill + 0x0c) >>> 0) & 0x01) === 0) {
     if ((m.u8(pSkillsTxt + 0x05) & 0x01) === 0) {
       const pRoom = UNITS_GetRoom113c(m, pUnit);
       if (pRoom === 0 || DUNGEON_CheckRoomIsTownMemPort113c(m, pRoom) !== 0) {
+        SKILLS_SetUsedSkillMemPort113c(m, pUnit, 0);
+        if (uType === 0) {
+          PLAYER_StartModeAtCoords113c(m, pGame, pUnit, 5, 0, 0, 1);
+        }
         return 0;
       }
     }

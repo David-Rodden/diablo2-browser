@@ -473,7 +473,7 @@ export function runItemCltEffect113c(
     return true
   }
   if (slot === 96) {
-    caster.flags = (caster.flags | 0x40) >>> 0
+    setUnitSkSrvDoFuncFlag0x40_113c(world, caster)
     const target = resolveExplicitTargetUnit0x6FB55F70(world, caster)
     const originX = target ? target.x : caster.x
     const originY = target ? target.y : caster.y

@@ -180,12 +180,17 @@ Resolves §7 open item of [`d2game-event-wheel-and-room-units-113c.md`](../engin
 
 ---
 
-## 5. `AI_RunMonsterAI` (`0x6FCBD3B0`)
+## 5. `AI_RunMonsterAI` (`0x6FCBD3B0`) & `STATE_STUNNED` (`0x15`) Stall Cadence
 
 - Checks `pUnit != NULL && pUnit->dwUnitType == 1`.
-- Reads `pMonsterData = pUnit->pUnitData (+0x14)`; returns if `NULL` or `pMonsterData->pAiGeneral (+0x28) == NULL`.
-- Validates `MonStats.txt` (`sgptDataTables + 0xA78`) and `MonStats2.txt` (`+0xA80`) rows for `pUnit->dwClassId`.
-- Runs `0x6FCBCD90` (minion/party check), `0x6FCBD160` (`aidist` dormancy skip tick for `dwAiFlag == 1`), `0x6FCBCFE0` (`D2AiTickParamStrc` target/distance/melee-range builder), then calls `pAiGeneral->pfnThink (+0x04)`.
+- Reads `pMonsterData = pUnit->pUnitData (+0x14)` and loads `pAiGeneral = pMonsterData != NULL ? pMonsterData->pAiGeneral (+0x28) : NULL` (`0x6FCBD3E1..0x6FCBD3F4`) into `[esp+0x0c]` **without** returning when `pAiGeneral == NULL`.
+- Validates `MonStats.txt` (`sgptDataTables + 0xA78`, count at `+0xA80`, stride `0x1A8`) and `MonStats2.txt` (`sgptDataTables + 0xA90` at `0x6FCBD45F`, count at `+0xA98`, stride `0x134`, indexed by `MonStats.wMonStatsEx` at `+0x18`) rows for `pUnit->dwClassId`; returns immediately if either is `NULL` (`0x6FCBD3F6..0x6FCBD47B`).
+- Runs `AI_HandleStunDoorOrLeaderFollow` (`0x6FCBCD90`, `0x6FCBD47E..0x6FCBD48D`) **before** validating `pAiGeneral` (so `pAiGeneral == NULL` with valid `MonStats`/`MonStats2` still invokes `0x6FCBCD90`):
+  - `STATE_STUNNED` (`21` / `0x15`) check (`0x6FCBCD94..0x6FCBCDB2`): calls `D2Common.#10494` (`STATES_CheckState(pUnit, 0x15)`). If non-zero, calls `AI_Stall(pGame, pUnit, 3)` (`0x6FD122C0`) and returns `1` immediately without dereferencing `pAiTickArgs` (`ebx`).
+  - `AI_Stall(pGame, pUnit, nDelay)` (`0x6FD122C0`): clamps `nDelay == 0` to `1`; if `pUnit->dwAnimMode (+0x10) != 1`, calls `D2Common.#11103` (`SKILLS_SetUsedSkill(pUnit, 0)`) and `MONSTER_StartMode(pGame, &mc, bClearUsedSkill = 1)` (`0x6FC95E10`) with `{nMode = 1, pUnit = pUnit, pTarget = pUnit, bPathType = 0x64}` (sets `dwFlags |= 0x80000` and clears pending `Event 0`/`Event 1` via `MONSTER_ClearModeEvents` `0x6FD00750`); if already in `MONMODE_NEUTRAL (1)`, skips both `SKILLS_SetUsedSkill(0)` and `MONSTER_StartMode`. Then deletes all pending `Event 2` nodes on `pUnit` via `0x6FCAE6F0` and schedules `Event 2` at `dwGameFrame + nDelay` (**`+3`** frames when stunned).
+  - `MONSTER_StartNeutral` (`0x6FC94E60`) `+45` vs `+3` cadence: frees attacker combat list (`0x6FCFA750`) and sets `dwAnimMode = 1` (`D2Common.#11090`); if `EVENT_GetNextEventFrame(pUnit, 2) > dwGameFrame` (`0x6FC94E82`), keeps the existing future `Event 2` untouched; otherwise, if `D2Common.#10494(pUnit, 0x15) != 0` (`0x6FC94E8E..0x6FC94EB4`), schedules `Event 2` at `dwGameFrame + 45` (`0x2D`), else at `dwGameFrame + aidel[diff]` (using `diff = 0` when `pGame->+0x6A == 0 && pGame->+0x74 == 0`, default `15`). Thus, transitioning to `NU` via `Event 1` while stunned with no future `Event 2` schedules `+45`, whereas once `Event 2` fires while stunned, `AI_Stall(3)` replaces all pending `Event 2` nodes (including any temporary `+45` from `MONSTER_StartNeutral`) with a **`+3`**-frame poll.
+  - Otherwise checks nearby closed doors and minion/party leader-follow.
+- Runs `0x6FCBD160` (`aidist` dormancy skip tick for `dwAiFlag == 1`), `0x6FCBCFE0` (`D2AiTickParamStrc` target/distance/melee-range builder), then validates `pAiGeneral->pfnThink (+0x04)` (`0x6FCBD4AB..0x6FCBD4EC`) and invokes it.
 
 ---
 

@@ -468,13 +468,14 @@ describe('Wave C3c Part 1 — C3-PlrSkills-States-Overlays (18 findings, #2193)'
     addPlayer(w, 1, 2, 100, 100)
     // Non-corpse monster in Attack mode (mode 4): StateSet(96) forces mode 1, sets 0x80000000 BEFORE #10704 -> PET_PRESENCE (3 or 4)
     const mon = addMonster(w, 95, 1, 104, 100)
+    const npc95 = w.npcMotion.getUnit(95)!
     mon.mode = 4 // Attack mode (neither 0 nor 12!)
-    mon.flags = 0x40
+    mon.flags = 0x4c // Ghostly Champion fTypeFlag (must not be corrupted by dwFlags 0x40 / 0x80000000 writes, #2215)
+    npc95.dwFlags = (npc95.dwFlags | 0x40) >>> 0
     w.apply({ type: 'StateSet', unit: { unitType: 'monster', id: 95 }, state: 96 } as any)
     expect(mon.mode).toBe(1)
-    expect((mon.flags & 0x40) === 0).toBe(true)
-    expect(((mon.flags & 0x80000000) >>> 0)).toBe(0x80000000)
-    const npc95 = w.npcMotion.getUnit(95)!
+    expect(mon.flags).toBe(0x4c)
+    expect((npc95.dwFlags & 0x40) === 0).toBe(true)
     expect(((npc95.dwFlags & 0x80000000) >>> 0)).toBe(0x80000000)
     expect([3, 4]).toContain(npc95.pDynamicPath!.dwCollisionPattern)
     expect(mon.collisionPattern).toBe(npc95.pDynamicPath!.dwCollisionPattern)

@@ -1117,7 +1117,7 @@ export function SUNIT_FreeUnit113c(m: Memory113c, pGame: number, pUnit: number):
         PATH_FreeDynamicPath113c(m, pMemPool, pPath3)
         m.setU32((pUnit + 0x2c) >>> 0, 0)
       }
-      MISSILE_DestroyDataAndEvents113c(m, pGame, pUnit)
+      MISSILE_DestroyDataAndEvents113c(m, pUnit, pGame) // 0x6FC8F880: esi=pUnit, [esp+4]=pGame
       break
     }
     case 4: {

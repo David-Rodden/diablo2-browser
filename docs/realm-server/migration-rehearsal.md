@@ -244,20 +244,42 @@ chmod -R a-w /tmp/rehearsal/synth-pvpgn
 
 ### 3.1 Exact CLI Contract (`realm-server/import/pvpgn-importer.ts`)
 
-> **Important:** `pvpgn-importer.ts` parses **space-separated** options (`--pvpgn <dir>`, not `--pvpgn=<dir>`). It does not read importer-specific environment variables.
+> **Option syntax:** every option that takes a value accepts both the space-separated form (`--pvpgn <dir>`) and the `=` form (`--pvpgn=<dir>`). The two are equivalent. The importer does not read importer-specific environment variables.
 
 | CLI Flag | Alias | Required | Description |
 | --- | --- | --- | --- |
-| `--pvpgn <dir>` | `--in <dir>` | Yes | Source PvPGN root (containing `var/`) or `var/` directory directly. Strictly read-only. |
-| `--out <dir>` | — | Yes | Destination `FileRealmStorage` root (`<dataDir>`). Must **not** equal or be inside `--pvpgn`. |
-| `--dry-run` | — | No | Performs full validation (same `validateRealmD2sBytes` path) and prints exact JSON report without writing any files or creating directories. |
-| `--season-start-unix <sec>` | — | No | Optional Unix epoch seconds converted to Windows `FILETIME` for ladder backfill eligibility. Defaults to `{ lo: 0, hi: 0 }` (stock 1.13c). |
+| `--pvpgn <dir>` / `--pvpgn=<dir>` | `--in <dir>` / `--in=<dir>` | Yes | Source PvPGN root (containing `var/`) or `var/` directory directly. Strictly read-only. |
+| `--out <dir>` / `--out=<dir>` | — | Yes, except with `--storage=sqlite` plus `--sqlite-path` | Destination root (`<dataDir>`). With `--storage=file` this is the `FileRealmStorage` root and must **not** equal or be inside `--pvpgn`. With `--storage=sqlite` it is used only to derive the default database path `<out>/realm.sqlite`; when `--sqlite-path` is given, `--out` may be omitted (it then defaults to the directory of the database file). |
+| `--storage file\|sqlite` / `--storage=file\|sqlite` | — | No | Destination backend. Defaults to `file`. Any other value prints usage and exits `2`. |
+| `--sqlite-path <file>` / `--sqlite-path=<file>` | — | No | SQLite database file to import into. Only valid together with `--storage=sqlite`; defaults to `<out>/realm.sqlite`. Must **not** be inside `--pvpgn`. Without `--storage=sqlite`, or with an empty value, the importer prints usage and exits `2`. |
+| `--dry-run` | — | No | Performs full validation (same `validateRealmD2sBytes` path) and prints exact JSON report without writing any files or creating directories (with either backend). The destination-inside-source guard is not evaluated in a dry-run because nothing is written. |
+| `--season-start-unix <sec>` / `--season-start-unix=<sec>` | — | No | Optional Unix epoch seconds converted to Windows `FILETIME` for ladder backfill eligibility. Defaults to `{ lo: 0, hi: 0 }` (stock 1.13c). A value that is not a finite number is ignored and the default is used. |
 | `--help` | `-h` | No | Prints usage to `stderr` and exits with code `2`. |
+
+**Path rule:** `--out` and `--pvpgn` may be, or sit under, a symlinked directory; they are resolved to their real location and the destination-inside-source guard compares the resolved paths as well as the paths as written. The SQLite database file and its `-wal` / `-shm` files must not be symlinks.
 
 **Exit codes:**
 - `0` — Import succeeded; pretty-printed `PvpgnImportReport` JSON written to `stdout`.
-- `1` — Fatal error (e.g. `outDir` inside `pvpgnDir`, I/O error); diagnostic written to `stderr`.
-- `2` — Missing required flags or `--help`/`-h`; usage line written to `stderr`.
+- `1` — Fatal error (e.g. `--out` or `--sqlite-path` inside the `--pvpgn` source tree, a symlinked SQLite file, I/O error); diagnostic written to `stderr`.
+- `2` — Usage error; usage line written to `stderr` and nothing is imported. This covers a missing `--pvpgn`, a missing `--out` (unless `--storage=sqlite` with `--sqlite-path`), an option given without its value, an unknown flag or stray positional argument, an unsupported `--storage` value, `--sqlite-path` without `--storage=sqlite`, an empty `--sqlite-path`, and `--help`/`-h`.
+
+> **Changed from earlier releases:** unknown flags and stray arguments used to be ignored and the import ran with defaults; they now exit `2`. Check wrapper scripts for misspelled or leftover flags before a cutover.
+
+**SQLite examples** (equivalent):
+
+```bash
+# Database path given explicitly; --out not needed
+$RUNNER realm-server/import/pvpgn-importer.ts \
+  --pvpgn "$SRC_PVPGN" \
+  --storage=sqlite \
+  --sqlite-path=/tmp/rehearsal/realm-sqlite/realm.sqlite
+
+# Database path derived from --out (<out>/realm.sqlite)
+$RUNNER realm-server/import/pvpgn-importer.ts \
+  --pvpgn "$SRC_PVPGN" \
+  --storage sqlite \
+  --out /tmp/rehearsal/realm-sqlite
+```
 
 *(Programmatic callers of `importPvpgnDirectory(options)` may additionally pass `maxBackupsPerChar`, `nowMs`, `tables`, `seasonStart`, and `onProgress`.)*
 

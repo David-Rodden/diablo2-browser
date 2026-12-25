@@ -22,6 +22,7 @@ import { createServer, type Server as HttpServer } from 'node:http'
 import type { AddressInfo, Socket } from 'node:net'
 import { join, resolve } from 'node:path'
 import type { RealmServerHandle } from '../server.ts'
+import { SqliteRealmStorage } from '../storage/sqlite-storage.ts'
 import { createAdminRequestHandler } from './admin-routes.ts'
 import { AdminAuditLog } from './audit-log.ts'
 import {
@@ -303,7 +304,23 @@ export async function startAdminServer(
   }
 
   const uiHtml = loadAdminUiHtml()
-  const auditLog = new AdminAuditLog(config.auditLogPath)
+  const sqliteMirror = realm.storage instanceof SqliteRealmStorage ? realm.storage : null
+  const auditLog = new AdminAuditLog(
+    config.auditLogPath,
+    sqliteMirror !== null
+      ? {
+          onAppended: (entry) => {
+            try {
+              sqliteMirror.appendAuditMirror(entry)
+            } catch (err) {
+              realm.logger.warn('admin', 'Failed mirroring admin audit entry to SQLite', {
+                error: err instanceof Error ? err.message : String(err),
+              })
+            }
+          },
+        }
+      : undefined,
+  )
   const legacyTokenSha256 = config.token !== undefined ? hashAdminTokenSha256(config.token) : null
   const authenticator = new AdminAuthenticator({
     accounts: config.resolvedAccounts,

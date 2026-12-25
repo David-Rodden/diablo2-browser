@@ -1749,6 +1749,15 @@ export function bindHudWindowEvents(hud: HudManager): void {
     hud.touchControls.syncFromEnvironment()
   })
 
+  on(
+    window,
+    'scroll',
+    () => {
+      internal.invalidateCanvasRectCache()
+    },
+    { passive: true },
+  )
+
   on(window, 'keydown', (e) => {
     if (!hud.isInputFocused()) return
     hud.handleKeyDown(e as KeyboardEvent)
@@ -1768,6 +1777,9 @@ export function bindHudWindowEvents(hud: HudManager): void {
   })
 
   on(window, 'blur', () => {
+    hud.cursor?.handleMouseUp?.()
+    hud.handleHudMouseUp(-1, -1, 0)
+    hud.worldPanels.releaseMomentaryVendorButton()
     if (hud.showGroundLabels) {
       hud.showGroundLabels = false
       hud.syncPublishedState()
@@ -1845,7 +1857,10 @@ export function bindHudWindowEvents(hud: HudManager): void {
     e.preventDefault()
   })
 
-  on(internal.hudCanvas, 'mousedown', (e) => hud.handleHudMouseDown(e as MouseEvent))
+  on(internal.hudCanvas, 'mousedown', (e) => {
+    if (!hud.isInputFocused()) return
+    hud.handleHudMouseDown(e as MouseEvent)
+  })
 }
 
 export function disposeHudWindowEvents(hud: HudManager): void {

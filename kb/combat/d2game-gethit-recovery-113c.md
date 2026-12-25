@@ -69,7 +69,7 @@ For the default divisor `d = 16`:
 ### 4. Monster `mGH` Mode Flag & `neverCount` Checks (`0x6FCFB9D5..0x6FCFB9F7`, `0x6FCFFA90`)
 - At `0x6FCFB9D5..0x6FCFB9ED`: if `pDefender->dwUnitType == UNIT_MONSTER (1)`, calls `0x6FC21560(eax = pDefender->dwClassId, edx = MONMODE_GETHIT=3)`, which checks bit 3 (`1 << 3 = 0x08`, `MonStats2.txt` column `mGH`) of `pMonStats2->dwModeFlags` (`+0xF0`).
   - Andariel (`#156`), Duriel (`#211`), Mephisto (`#242`) and Uber Mephisto (`#704`) have `mGH = 1` and **can** enter GetHit when damage reaches their thresholds.
-  - Diablo (`diablo #243`, `diabloclone #333`, `uberdiablo #705`; `dwModeFlags = 0xDFF7`) and Baal (`baalcrab #544`, `baalclone #570`, `uberbaal #709`; `dwModeFlags = 0x17B7`) have `mGH = 0` (`MonStats2.txt` column empty), so `SUNITDMG_CheckSkipGetHit` always returns `1` for them: they **never** enter `MONMODE_GETHIT`, even while `STATE_STUNNED`.
+  - Diablo (`diablo #243`, `diabloclone #333`, `uberdiablo #705`; `dwModeFlags = 0xDFF7`) and Baal (`baalcrab #544`, `baalclone #570`, `uberbaal #709`; `dwModeFlags = 0x17B7`) have `mGH = 0` (`MonStats2.txt` column empty), so `SUNITDMG_CheckSkipGetHit` returns `1` for them. Note that `0x6FCFD0FC` skips `SUNITDMG_CheckSkipGetHit` when `D2Common.#10871` (`STATLIST_GetStatListFromUnitAndState(pDefender, STATE_STUNNED=21)`) is non-null; `mGH == 0` is still rejected inside `MONSTER_StartGetHitMode` (`0x6FC9522F`, falling back to `MONSTER_StartNeutral`), and Diablo/Baal are also stun-immune via `D2Common.#10064`.
   - Static turrets, traps, barricades, and catapults have `mGH = 0` and are skipped.
 - In `SUNITDMG_ExecuteMissileDamage` (`0x6FCFE180`), `0x6FCFFA90(pDefender)` checks `MonStats.txt` `neverCount` (`0x10` in `+0x1A`); if set, hit reaction events are skipped.
 
@@ -83,13 +83,13 @@ For the default divisor `d = 16`:
      - `else if (wResultFlags & 0x10)` (`BLOCK`) -> `MONMODE_BLOCK (6)`, with exceptions (`0x6FCFD092..0x6FCFD0E9`):
        - `wResultFlags & 0x4000` (`0x6FCFD096`), `dwClassId in {243, 333, 705}` (Diablo, `0x6FCFD0AE..0x6FCFD0BD`), or `MonStats2.mBL == 0` (`0x6FC21560(dwClassId, 6)` at `0x6FCFD0C6`, e.g. Baal `544/570/709`): **no mode change**. The branch at `0x6FCFD09B` only writes `pMonsterData+0x54 = 0x13` (`0x6FCCF710`), so the current mode (for example a boss skill) keeps running. Diablo and Baal still roll the block itself (`MonStats.NoShldBlock = 1`, `ToBlock = 25/40/50` and `40/45/55`), so the hit is negated without any animation change.
        - Otherwise `MODECHANGE_Init(6)` + `MONSTER_StartMode` (`0x6FC95070` / `0x6FC95E10`). Server port: `shouldMonsterEnterBlockMode113c` / `enterMonsterBlockMode113c`.
-     - `else if (wHitFlags & 0x04)` (`GETHIT`):
-       Checks `D2Common_10494_CheckUnitState(pDefender, STATE_STUNNED=21)` (`0x6FCFD0FC`). If stunned (`!= 0`), **skips** `SUNITDMG_CheckSkipGetHit` and unconditionally enters `MONMODE_GETHIT (3)` (provided `pDmg->dwDmgTotal >= 256` or caller set `0x04`). Otherwise calls `SUNITDMG_CheckSkipGetHit(pDefender, pDmg, dwHitClass)` (`0x6FCFD10A`) and enters `MONMODE_GETHIT (3)` when it returns `0`.
+     - `else if (wResultFlags & 0x04)` (`GETHIT`):
+       Checks `D2Common_10871` (`STATLIST_GetStatListFromUnitAndState(pDefender, STATE_STUNNED=21)`) (`0x6FCFD0FC`). Whenever `wResultFlags & 0x04` and `#10871 != 0`, **skips** `SUNITDMG_CheckSkipGetHit` (`0x6FCFB910`) unconditionally and invokes `MONSTER_StartMode(3, 1)` (`0x6FC95070` / `0x6FC95E10`; `MONSTER_StartGetHitMode` `0x6FC95210` still rejects `mGH == 0` or dead/dying monsters). Otherwise calls `SUNITDMG_CheckSkipGetHit(pDefender, pDmg, dwHitClass)` (`0x6FCFD10A`) and enters `MONMODE_GETHIT (3)` when it returns `0`. (`STATE_STUNNED` does not alter `MONMODE_GETHIT` animation duration or speed; see `kb/monsters/d2game-monster-events-113c.md` §5 for the `0x6FCBCD90` -> `AI_Stall(3)` cadence that can interrupt `GH` on `Event 2`.)
 - **Player Defender (`0x6FCFD346..0x6FCFD426`)**:
   1. **Priority Order**:
      - `wResultFlags & 0x02` (`DEATH`) -> `PLRMODE_DEATH (17)`
      - `else if (wHitFlags & 0x08)` (`KNOCKBACK`) -> `PLRMODE_KNOCKBACK (19)`
-     - `else if (wHitFlags & 0x04)` (`GETHIT`):
-       Checks `D2Common_10494_CheckUnitState(pDefender, STATE_STUNNED=21)` (`0x6FCFD3EF`). If stunned (`!= 0`), unconditionally enters `PLRMODE_GETHIT (4)`. Otherwise calls `SUNITDMG_CheckSkipGetHit(pDefender, pDmg, dwHitClass)` (`0x6FCFD3FE`) and enters `PLRMODE_GETHIT (4)` (`0x6FC97FA0` -> `0x6FC98550`) when it returns `0`.
+     - `else if (wResultFlags & 0x04)` (`GETHIT`):
+       Checks `D2Common_10871` (`STATLIST_GetStatListFromUnitAndState(pDefender, STATE_STUNNED=21)`) (`0x6FCFD3EF`). If stunned (`!= 0`), **skips** `SUNITDMG_CheckSkipGetHit` (`0x6FCFB910`) and unconditionally enters `PLRMODE_GETHIT (4)`. Otherwise calls `SUNITDMG_CheckSkipGetHit(pDefender, pDmg, dwHitClass)` (`0x6FCFD3FE`) and enters `PLRMODE_GETHIT (4)` (`0x6FC97FA0` -> `0x6FC98550`) when it returns `0`.
   2. **Player `PLRMODE_GETHIT (4)` Recovery Duration (`0x6FC98550`)**:
      - Sets unit mode to `PLRMODE_GETHIT = 4` (`GH` animation token), cancels current action/cast/walk path, and schedules mode completion using `CharStats.txt` / `AnimData.d2` `GH` frame count and `STAT_FASTERHITRECOVERY` (`#99`, `item_fastergethitrate`) via diminishing-returns `EFHR = floor(120 * FHR / (120 + FHR))`.

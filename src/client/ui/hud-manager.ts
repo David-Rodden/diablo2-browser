@@ -2285,6 +2285,9 @@ export class HudManager {
    */
   resetForInitUi(): void {
     this.closeAllPanels()
+    this.invalidateCanvasRectCache()
+    this.handleHudMouseUp(-1, -1, 0)
+    this.worldPanels.releaseMomentaryVendorButton()
     this.helpOverlayOpen = false
     this.controlBar.miniPanelOpen = true
     this.resetVitalSmoothers()
@@ -2903,6 +2906,9 @@ export class HudManager {
   }
 
   drinkInventoryPotion(itemId: number, code: string): boolean {
+    if (this.isDead || this.inventory.cursorItem !== null || this.escapeMenuOpen) {
+      return false
+    }
     const sink = this._commandSink
     if (!sink) return false
     this.playItemUseUiSound(code)
@@ -2927,9 +2933,14 @@ export class HudManager {
 
   setInputFocused(focused: boolean): void {
     this.inputFocused = focused
-    if (!focused && this.showGroundLabels) {
-      this.showGroundLabels = false
-      this.syncPublishedState()
+    if (!focused) {
+      this.cursor?.handleMouseUp?.()
+      this.handleHudMouseUp(-1, -1, 0)
+      this.worldPanels.releaseMomentaryVendorButton()
+      if (this.showGroundLabels) {
+        this.showGroundLabels = false
+        this.syncPublishedState()
+      }
     }
   }
 

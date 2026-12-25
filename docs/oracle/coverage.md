@@ -158,8 +158,8 @@ Act1 需要新移植的 MonAI（括号内为使用该 AI 的怪物类数）：
 | 录制集 | 零分歧 / 总录制 | 录制零分歧率 | 分歧 | 阻塞 | 帧级完全一致 / 对比帧（F3+） | 帧级一致率 |
 |---|---:|---:|---:|---:|---:|---:|
 | 手动录制（`recordings/`，试点前基线） | 13 / 13 | 100.00% | 0 | 0 | 20,596 / 20,596 | 100.00% |
-| 机器人录制（`bot-recordings/`） | 368 / 368 | 100.00% | 0 | 0 | 987,771 / 987,771 | 100.00% |
-| **合计（Manual + Bot）** | **381 / 381** | **100.00%** | 0 | 0 | **1,008,367 / 1,008,367** | **100.00%** |
+| 机器人录制（`bot-recordings/`） | 371 / 371 | 100.00% | 0 | 0 | 1,056,630 / 1,056,630 | 100.00% |
+| **合计（Manual + Bot）** | **384 / 384** | **100.00%** | 0 | 0 | **1,077,226 / 1,077,226** | **100.00%** |
 
 **已加载普通难度目录执行进度（130 / 130 = 100.00%，已加载范围：Act 1, Act 2, Act 3, Act 4, Act 5, Cow）**：零分歧 130、分歧 0、阻塞 0、未运行 0；其中已登记例外（exception，不计入覆盖）0。
 
@@ -234,8 +234,8 @@ Act1 需要新移植的 MonAI（括号内为使用该 AI 的怪物类数）：
 |---|---:|---:|---:|---:|---|
 | Normal (d=0) | 266 | 619,830 | 132 | 377 | `1`, `4`, `8` |
 | Nightmare (d=1) | 51 | 187,923 | 132 | 336 | `1`, `4`, `8` |
-| Hell (d=2) | 64 | 200,614 | 113 | 338 | `1`, `4`, `8` |
-| **合计（跨难度）** | **381** | **1,008,367** | **136** | **532** | `/players 1` (372)、`/players 4` (3)、`/players 8` (6) |
+| Hell (d=2) | 67 | 269,473 | 136 | 370 | `1`, `4`, `8` |
+| **合计（跨难度）** | **384** | **1,077,226** | **136** | **532** | `/players 1` (375)、`/players 4` (3)、`/players 8` (6) |
 
 #### 按难度深度覆盖审计（关卡 / 职业 / 多人 / 长局，Manual ∪ Bot，零分歧 F3+）
 
@@ -243,15 +243,9 @@ Act1 需要新移植的 MonAI（括号内为使用该 AI 的怪物类数）：
 |---|---:|---|---:|---:|---:|---:|
 | Normal (d=0) | 132 / 132 (100.00%) | `9 / 223 / 13 / 23 / 9 / 6 / 5` | 7 / 7 | 18 | 45,058 | 1 |
 | Nightmare (d=1) | 132 / 132 (100.00%) | `2 / 33 / 3 / 4 / 4 / 3 / 3` | 7 / 7 | 1 | 45,058 | 1 |
-| Hell (d=2) | 109 / 132 (82.58%) | `3 / 41 / 5 / 13 / 7 / 4 / 3` | 7 / 7 | 4 | 45,058 | 1 |
+| Hell (d=2) | 132 / 132 (100.00%) | `4 / 42 / 5 / 13 / 8 / 4 / 3` | 7 / 7 | 4 | 45,058 | 1 |
 
-- **主客户端职业录制数（`Ama/Sor/Nec/Pal/Bar/Dru/Ass`，F3+ `t0[uid=1]`）**：Normal (d=0) `6 / 223 / 10 / 11 / 8 / 4 / 4` (7/7)、Nightmare (d=1) `2 / 33 / 3 / 3 / 4 / 3 / 3` (7/7)、Hell (d=2) `1 / 39 / 2 / 11 / 6 / 3 / 2` (6/7)。
-
-> **按难度门禁延后项（受未修复 `src/server/` 分歧阻塞，共 4 项）**：
-> - **Hell (d=2) / `normalPlayableLevels`**：目标 132 / 132，当前零分歧基线 109 / 132 (113 / 136 incl. Ubers L133..L136)（阻塞追踪 #2219 — k9-diff-hell-a2g2-sweep isolated (7 missing Hell levels: L42, L56, L57, L60, L62..L64; L43 already covered) — Scarab/CE minion isUnique (bTrigger) not forwarded at F4577; co-blocked by #2220 (SUNIT_FreeUnit113c swapped args NULL base).）
-> - **Hell (d=2) / `normalPlayableLevels`**：目标 132 / 132，当前零分歧基线 109 / 132 (113 / 136 incl. Ubers L133..L136)（阻塞追踪 #2221 — k9-diff-hell-a3g2-sweep isolated (8 missing Hell levels: L77, L78, L86..L91) — Flayer Shaman Inferno (skill 178) merc-vs-player target selection at F2538; co-blocked by #2222 (STATE_STUNNED +1f MONMODE_GETHIT at F1362) and #2220 (SUNIT_FreeUnit113c NULL base).）
-> - **Hell (d=2) / `normalPlayableLevels`**：目标 132 / 132，当前零分歧基线 109 / 132 (113 / 136 incl. Ubers L133..L136)（阻塞追踪 #2223 — k9-diff-hell-a2g5-sweep isolated (8 missing Hell levels: L66..L73 incl. Duriel) — Paladin Blessed Hammer (112) missing Concentration (113) 50% ED; co-blocked by #2219 (Scarab/CE minions), #2220 (SUNIT_FreeUnit113c NULL base), and #2224 (Act 2 merc mid-Jab TP warp reset / stale S2C 0x4D).）
-> - **Hell (d=2) / `charClassRecordings`**：目标 >= 2 primary/active-combat recordings per class (7 / 7)，当前零分歧基线 6 / 7 classes >= 2 primary; Hell Amazon (charClass=0) 1 / 2 primary/active-combat (3 / 2 any-client incl. idle town MP)（阻塞追踪 #2225 — k9-diff-hell-a2g1-sweep (Avoid 18) and k9-diff-hell-a4g1-sweep (Dodge 13 extra S2C 0x0D) were reassigned away from Amazon due to #2225 (Amazon passive Avoid/Dodge/Evade mode=13 freeze, missing trigger, and S2C 0x4C/0x0D emission; co-tracked with #2227 Magic Arrow 4/256 rounding); Hell Amazon retains 1 active-combat SP sweep (k9-diff-hell-g1-sweep) plus 2 MP appearances.）
+- **主客户端职业录制数（`Ama/Sor/Nec/Pal/Bar/Dru/Ass`，F3+ `t0[uid=1]`）**：Normal (d=0) `6 / 223 / 10 / 11 / 8 / 4 / 4` (7/7)、Nightmare (d=1) `2 / 33 / 3 / 3 / 4 / 3 / 3` (7/7)、Hell (d=2) `2 / 40 / 2 / 11 / 7 / 3 / 2` (7/7)。
 
 - **已验证关卡 ID（第一幕普通）**：L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L11, L12, L13, L14, L15, L16, L17, L18, L19, L20, L21, L22, L23, L24, L25, L26, L27, L28, L29, L30, L31, L32, L33, L34, L35, L36, L37, L38（尚缺 0 关）。
 - **已排除城镇 NPC 观测审计**：F3+ trace 共观测到 51 类 `npc=1` 城镇 NPC（146, 147, 148, 150, 152, 154, 155, 175, 176, 177, 178, 195, 196, 198, 199, 200, 201, 202, 203, 204, 205, 210, 244, 245, 246, 251, 252, 253, 254, 255, 257, 264, 265, 266, 270, 294, 296, 297, 331, 367, 405, 406, 408, 511, 512, 513, 514, 515, 520, 521, 527），已全部从怪物覆盖率排除。
@@ -277,7 +271,7 @@ Act1 需要新移植的 MonAI（括号内为使用该 AI 的怪物类数）：
 | **废弃 / 不可达 `MonAI`（启用怪物全已排除）** | **7** | **0** | `62:TownRogue`, `75:QuillMother`, `82:InvisoSpawner`, `87:Trap-Melee`, `88:7TIllusion`, `103:InvisoPet`, `132:AncientStatue`（非 NPC 另移出仅剩城镇 NPC 引用的 `32:Npc`，有效分母 137 / 非 NPC 128；另 4 行未被启用怪物引用：`0:None`, `46:ElementalBeast`, `83:MosquitoNest`, `143:ShadowMasterNoInit`） | `kb/monsters/d2game-deprecated-unreachable-monsters-113c.md`, `kb/monsters/d2game-unreachable-presets-537-539-574-113c.md` |
 
 - **未覆盖有效非 NPC 怪物（0 类，#2122/#2123/#2124 全部闭环）**：无；Tier 3 单人可达未覆盖函数（`0`）追踪见 #2126。
-- **任务 S2C 封包观测计数（零分歧 F3+）**：`0x28`=786、`0x29`=277、`0x5D`=340、`0x50`=57、`0x52`=436、`0x61`=14、`0x89`=62、`0x03`=132。
+- **任务 S2C 封包观测计数（零分歧 F3+）**：`0x28`=895、`0x29`=384、`0x5D`=343、`0x50`=57、`0x52`=436、`0x61`=14、`0x89`=64、`0x03`=143。
 - **协议封包覆盖明细（零分歧 F3+）**：功能 C2S 有效 **81 / 81 (100.00%)**（单人有效 79 / 79 (100.00%)；原始 81 / 82 (98.78%)，排除恒错桩 0x22，活跃未覆盖：无）；可观测 F3+ S2C（含 `#2098` `s2cPre`/`s2cPost` 帧外封包，`0x6A` 已实测覆盖）单人有效 **110 / 110 (100.00%)**（原始 111 / 114 (97.37%)，单人活跃未覆盖：无）、含多人有效 **118 / 118 (100.00%)**（原始 119 / 122 (97.54%)，排除 0x06, 0x16, 0x7B, 0xAF，剩余仅多人专属：无）。
 
 #### 已排除 / 分类协议操作码审计（另列，不计入有效百分比）

@@ -86,7 +86,7 @@ export interface PlayAssistHost {
   readonly centerCameraOnSelf: () => void
   readonly levelViewAt: (sx: number, sy: number) => LevelView | null
   readonly walkableWith: (view: LevelView, sx: number, sy: number, objects: readonly ClientUnit[]) => Uint8Array
-  readonly triggerPrimaryWorldAction: (x: number, y: number, unit: ClientUnit | null, nowMs: number, isHold?: boolean) => DispatchedCommandRecord | null
+  readonly triggerPrimaryWorldAction: (x: number, y: number, unit: ClientUnit | null, nowMs: number, isHold?: boolean, forceToInventory?: boolean) => DispatchedCommandRecord | null
   readonly triggerSecondaryWorldAction: (x: number, y: number, unit: ClientUnit | null, nowMs: number) => DispatchedCommandRecord | null
   readonly selectSkill: (hand: Hand, skillId: number, nowMs: number) => void
   readonly canCastSkill: (skillId: number, nowMs: number) => boolean
@@ -219,9 +219,11 @@ export class PlayAssists {
     const source = invSource ?? beltSource
     const refusal: TownPortalRefusal | null = this.host.isTownArea() ? 'in-town' : source === null ? 'no-scrolls' : null
     if (invSource !== null && refusal === null) {
+      this.inventoryCare.cancel()
       this.lastPortalCast = performance.now()
       this.useInventoryItem(invSource.id, invSource.code, hudModel)
     } else if (beltSource !== null && refusal === null) {
+      this.inventoryCare.cancel()
       this.lastPortalCast = performance.now()
       const slot = (beltSource as { readonly gridX?: number; readonly x?: number }).gridX ?? (beltSource as { readonly x?: number }).x ?? 0
       if (hudManager.commandSink === hudModel) hudManager.drinkBeltSlot(slot, false)
@@ -241,7 +243,15 @@ export class PlayAssists {
     const { world, hudManager, hudModel } = this.host
     if (!this.beltRefill) return
     this.beltKinds = beltColumnKinds(hudManager.belt, this.beltKinds)
-    if (hudModel === null || world.isDead || world.containers.cursor !== null || this.isInWorldInteraction() || this.isBeltRefillInFlight(nowMs)) return
+    if (
+      hudModel === null ||
+      world.isDead ||
+      world.containers.cursor !== null ||
+      hudManager.inventory?.cursorItem != null ||
+      this.inventoryCare.busy ||
+      this.isInWorldInteraction() ||
+      this.isBeltRefillInFlight(nowMs)
+    ) return
     const itemId = beltRefillPick(hudManager.belt, inventoryPotions(world.containers.inventory.values()), this.beltKinds, this.beltRefillSent?.itemId)
     if (itemId === null) return
     this.beltRefillSent = { atMs: nowMs, beltSize: world.containers.belt.size, itemId }
@@ -258,6 +268,35 @@ export class PlayAssists {
 
   reset(): void {
     this.targetId = null
+  }
+
+  cancelPending(): void {
+    this.inventoryCare.cancel()
+    this.targetId = null
+    this.lootWalkId = null
+    this.itemPickup = null
+    this.beltRefillSent = null
+    this.reachability.clear()
+    this.collisionGrids = { atMs: Number.NEGATIVE_INFINITY, grids: new Map() }
+  }
+
+  resetForNewGame(): void {
+    this.cancelPending()
+    this.inventoryCare.reset()
+    this.pickupRetryAt.clear()
+    this.doorAttemptAt.clear()
+    this.givenUp.clear()
+    this.blasted.clear()
+    this.supportCastAt.clear()
+    delete this.switching.left
+    delete this.switching.right
+    this.lastHit = null
+    this.swingFinishedAtMs = null
+    this.engagedMonsterId = null
+    this.fight = null
+    this.dodge = null
+    this.lastPortalCast = Number.NEGATIVE_INFINITY
+    this.beltKinds = []
   }
 
   engageMonster(id: number): void {
@@ -298,7 +337,10 @@ export class PlayAssists {
     const { world } = this.host
     const { ground } = world.containers
     ;[...this.pickupRetryAt.keys()].filter((id) => !ground.has(id)).forEach((id) => this.pickupRetryAt.delete(id))
-    if (world.isDead || this.standDown || this.holdLoot || this.isInWorldInteraction() || this.inventoryCare.busy) return
+    if (world.isDead || this.standDown || this.holdLoot || this.isInWorldInteraction() || this.inventoryCare.busy || world.containers.cursor !== null || this.host.hudManager.inventory?.cursorItem != null) {
+      this.lootWalkId = null
+      return
+    }
     const { loot, nearest } = this.lootRoute(nowMs)
     if (nearest === undefined) {
       this.lootWalkId = null
@@ -312,12 +354,16 @@ export class PlayAssists {
     this.lootWalkId = inReach ? null : unit.id
     this.pickupRetryAt.set(unit.id, nowMs + (inReach ? PICKUP_RETRY_MS : stepping ? LOOT_STEP_MS : PICKUP_DETOUR_RETRY_MS))
     const room = this.roomFor(unit.id)
-    if (room !== null && room.kind !== 'fits') this.inventoryCare.makeRoom(room, ground.get(unit.id)!)
-    else if (inReach) {
+    if (room !== null && room.kind !== 'fits') {
+      const { left, right } = this.host.mouseHeld()
+      if (!left && !right && !this.isFighting(nowMs) && nowMs - this.lastPortalCast >= PORTAL_CAST_MS) {
+        this.inventoryCare.makeRoom(room, ground.get(unit.id)!)
+      }
+    } else if (inReach) {
       if (room !== null) this.itemPickup = { id: unit.id, until: nowMs + PICKUP_RETRY_MS }
       this.host.sendCommand({ type: 'ItemPickup', itemId: unit.id, toCursor: false }, nowMs)
     } else if (stepping) this.host.triggerPrimaryWorldAction(path[LOOT_STEP_AHEAD]!.x, path[LOOT_STEP_AHEAD]!.y, null, nowMs)
-    else this.host.triggerPrimaryWorldAction(unit.x, unit.y, unit, nowMs)
+    else this.host.triggerPrimaryWorldAction(unit.x, unit.y, unit, nowMs, false, true)
   }
 
   drinkPotionsIfLow(nowMs: number): void {
@@ -340,13 +386,13 @@ export class PlayAssists {
       charClass: self.charClass,
     }
     hudManager.potionShortage = active ? potionShortage(potions, thresholds, vitals) : null
-    if (!active || hudModel === null) return
+    if (!active || hudModel === null || world.containers.cursor !== null || hudManager.inventory?.cursorItem != null) return
     const drink = this.autoPotion.plan(potions, vitals, thresholds, nowMs)
     if (drink !== null && this.drinkPotion(drink, hudModel)) this.autoPotion.record(drink, nowMs)
   }
 
   runAutoCombat(nowMs: number): void {
-    if (!(this.autoCombatOn || this.pilotCombat) || this.standDown || this.host.mouseHeld().left || this.host.world.isDead || this.isInWorldInteraction() || nowMs - this.lastAutoCombatMs < AUTO_COMBAT_REPEAT_MS) return
+    if (!(this.autoCombatOn || this.pilotCombat) || this.standDown || this.host.mouseHeld().left || this.host.world.isDead || this.inventoryCare.busy || this.isInWorldInteraction() || nowMs - this.lastAutoCombatMs < AUTO_COMBAT_REPEAT_MS) return
     const target = this.resolveTarget(nowMs)
     if (target === null) {
       if (this.smartSkills) this.keepUp(null, nowMs)

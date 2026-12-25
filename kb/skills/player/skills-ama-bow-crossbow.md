@@ -113,7 +113,7 @@ When `magicarrow` (`#27`), `firearrow` (`#12`), or `coldarrow` (`#40`) hits a ta
    - `MISSMODE_SrvDmg01_FireArrow_MagicArrow_ColdArrow` evaluates the missile's `DmgCalc1` (`dl12`, linear formula `dParam1 + (slvl - 1) * dParam2`), clamped to `[0, 100]`:
      - **Magic Arrow (`#27`)**: `dParam1 = 1, dParam2 = 1` $\implies \text{pct} = \min(100, \text{slvl})\%$.
      - **Fire Arrow (`#12`)** & **Cold Arrow (`#40`)**: `dParam1 = 3, dParam2 = 2` $\implies \text{pct} = \min(100, 3 + 2(\text{slvl} - 1))\%$.
-   - Computes `nConverted = pDamage->dwPhysDamage * pct / 100`, subtracts `nConverted` from `pDamage->dwPhysDamage`, and adds `nConverted` to:
+   - If `pct <= 0`, returns immediately without writing elemental damage. Otherwise clamps `pct` to `[1, 100]` and at `D2Game:0x6FC59D6E..0x6FC59D75` computes `nConverted` via `0x6FC214D0` (`mulDiv113c(pct, nPhys, 100)`, where `nPhys = pDamage->dwPhysDamage`) with `eax = pct` (factor), `edx = nPhys` (value), `ecx = 100` (divisor) — do **not** swap `eax`/`edx`, because `0x6FC214D0` (identical to `D2Common:0x6FD511E0`) has asymmetric divide-first thresholds (`eax > 0x10000` vs `edx > 0x100000`). When `nPhys > 0x100000`, even at `pct = 100` the divide-first branch `(nPhys / 100) * 100` intentionally retains `nPhys % 100` physical damage (with `nConverted` clamped via signed `min(nConverted, nPhys)`). Subtracts `nConverted` from `pDamage->dwPhysDamage`, and adds `nConverted` to:
      - `dwMagDamage` (`EType=mag` on `magicarrow`),
      - `dwFireDamage` (`EType=fire` on `firearrow`), or
      - `dwColdDamage` (`EType=cold` on `coldarrow`, also ensuring `dwColdLen > 0`).

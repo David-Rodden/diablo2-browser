@@ -433,6 +433,35 @@ server {
 
 > If a CDN or upstream load balancer sits in front of Nginx, increment `trustedProxyHops` accordingly (e.g. `2`) so `extractClientIp` picks the real client IP instead of the CDN edge and clients cannot spoof earlier `X-Forwarded-For` entries.
 
+### 3.5 Multi-Node Cluster & SQLite/Litestream Configuration Reference
+
+For horizontally scaled deployments (**1 Control Plane + N stateless Game Nodes + SQLite/Litestream**), all settings continue to follow strict `file < env < CLI` precedence:
+
+| CLI Flag | Type | Env Variable | JSON Config Key | Default / Notes |
+| --- | --- | --- | --- | --- |
+| `--role` | value | `REALM_SERVER_ROLE` | `role` | `"all"` (`all\|control\|game-node`). Single-machine default is `"all"`. |
+| `--storage` | value | `REALM_SERVER_STORAGE` | `storage` | `"file"` (`file\|sqlite`). Use `"sqlite"` on Control Plane with Litestream. |
+| `--sqlite-path` | value | `REALM_SERVER_SQLITE_PATH` (alias: `REALM_SQLITE_PATH`; primary wins when non-empty) | `sqlitePath` | `<dataDir>/realm.sqlite`. |
+| `--sqlite-busy-timeout-ms` | value | `REALM_SERVER_SQLITE_BUSY_TIMEOUT_MS` / `REALM_SQLITE_BUSY_TIMEOUT_MS` | `sqliteBusyTimeoutMs` | `5000` (SQLite `PRAGMA busy_timeout` in ms). |
+| `--sqlite-wal-autocheckpoint` | value | `REALM_SERVER_SQLITE_WAL_AUTOCHECKPOINT` (alias: `REALM_SQLITE_WAL_AUTOCHECKPOINT`; primary wins when non-empty) | `sqliteWalAutocheckpoint` | `1000` (`0..100000`; set `0` when Litestream exclusively drives checkpoints). |
+| `--cluster-host` | value | `REALM_CLUSTER_HOST` | `cluster.host` | `"127.0.0.1"` (`role: "control"` internal RPC listen host). |
+| `--cluster-port` | value | `REALM_CLUSTER_PORT` | `cluster.port` | `9443` (internal Control Plane RPC port; **NEVER** expose publicly). |
+| `--cluster-secret` *(avoid in prod CLI — visible in `ps`)* | value | `REALM_CLUSTER_SECRET` *(recommended)* | `cluster.secret` | Required (`>= 16` chars, no whitespace/control chars) for `control` and `game-node`. Supply via root-owned `0600` `/etc/d2-realm/realm.env`! |
+| `--cluster-tls-cert` / `--cluster-tls-key` / `--cluster-tls-ca` | value | `REALM_CLUSTER_TLS_CERT` / `REALM_CLUSTER_TLS_KEY` / `REALM_CLUSTER_TLS_CA` | `cluster.tls.*` / `cluster.clientTls.*` | Required on non-loopback cluster RPC links unless `--allow-insecure-non-local-rpc` is explicitly set (private WireGuard/VPC only). |
+| `--allow-insecure-non-local-rpc` (alias: `--cluster-allow-insecure-non-local-rpc`; last flag wins) | bool | `REALM_ALLOW_INSECURE_NON_LOCAL_RPC` (alias: `REALM_CLUSTER_ALLOW_INSECURE_NON_LOCAL_RPC`; the primary name wins when both are set and non-empty) | `cluster.allowInsecureNonLocalRpc` | `false`. Plaintext non-loopback `ws://` / `tls: false` fails closed unless explicitly opted in on private WireGuard/VPC links. |
+| `--node-id` | value | `REALM_NODE_ID` | `cluster.nodeId` | Required for `game-node` (`/^[a-z0-9][a-z0-9_-]{0,31}$/`, routed at `/ws/game/<nodeId>`). |
+| `--node-region` | value | `REALM_NODE_REGION` | `cluster.region` | `"default"` (e.g. `cn-sh`, `cn-hk`, `us-west`). |
+| `--control-url` | value | `REALM_CONTROL_URL` | `cluster.controlUrl` | Required for `game-node` (e.g. `wss://<CONTROL_HOST>:9443`; rejects embedded credentials, `?query`, `#hash`). |
+| `--expected-drlg-hash` | value | `REALM_EXPECTED_DRLG_HASH` | `cluster.expectedDrlgHash` | Optional SHA-256 DRLG bundle pin on Control Plane (auto-pinned from first real node when omitted). |
+| `--node-max-games` | value | `REALM_NODE_MAX_GAMES` | `cluster.maxGames` | Max concurrent games hosted by this Game Node (defaults to `maxWorkers * maxGamesPerWorker`). |
+| `--heartbeat-interval-ms` / `--heartbeat-timeout-ms` | value | `REALM_CLUSTER_HEARTBEAT_INTERVAL_MS` / `REALM_CLUSTER_HEARTBEAT_TIMEOUT_MS` | `cluster.heartbeatIntervalMs` / `cluster.heartbeatTimeoutMs` | `5000` / `15000`. |
+| `--lease-ttl-ms` / `--lease-renew-interval-ms` / `--lease-safety-margin-ms` | value | `REALM_CLUSTER_LEASE_TTL_MS` / `REALM_CLUSTER_LEASE_RENEW_INTERVAL_MS` / `REALM_CLUSTER_LEASE_SAFETY_MARGIN_MS` | `cluster.leaseTtlMs` / `cluster.leaseRenewIntervalMs` / `cluster.leaseSafetyMarginMs` | `30000` / `10000` / `5000` (monotonic local active-kick margin prevents split-brain island farming; startup fails closed unless `leaseRenewIntervalMs + leaseSafetyMarginMs < leaseTtlMs`, and overriding `leaseTtlMs` alone derives scaled renew/margin defaults `min(10000, max(200, floor(leaseTtlMs / 3)))` and `min(5000, max(100, floor(leaseTtlMs / 6)))`). |
+| `--pending-save-dump-dir` | value | `REALM_CLUSTER_PENDING_SAVE_DUMP_DIR` | `cluster.pendingSaveDumpDir` | Optional directory on Game Node for diagnostic `0600` `.pending.d2s` dumps on offline retry exhaustion (never auto-replayed). |
+
+> **Path rule (`dataDir` / `sqlitePath`):** the data directory may be, or sit under, a symlink (for example a link to a mounted volume) — it is resolved to its real location and used from there; the SQLite database file itself and its `-wal` / `-shm` files must not be symlinks, and the server, the migrator, the importer, and `deploy/restore-from-litestream.sh` all refuse to start on one.
+
+> **Security Hygiene (Cluster Secret):** Always store `REALM_CLUSTER_SECRET` in `/etc/d2-realm/realm.env` (`chown root:root`, `chmod 0600`) loaded by `systemd` `EnvironmentFile=` before privilege drop. Never pass `--cluster-secret=<value>` on a production command line where local users or monitoring scripts can read it from `ps` / `/proc/<pid>/cmdline`.
+
 ---
 
 ## 4. Maintenance Window Step-by-Step Procedure
@@ -922,3 +951,163 @@ sudo -u d2realm node -e '
 Only after the stabilization period and explicit owner approval:
 1. Confirm the immutable pre-cutover archive `/srv/backups/pvpgn-var-pre-cutover-<CUTOVER_TS>.tar.gz` (plus `.sha256`) is replicated to durable cold storage and verified readable.
 2. Disable/remove legacy `systemd` units (`bnetd`, `d2cs`, `d2dbs`, Wine `D2GS`, legacy WS bridge), close legacy firewall ports (e.g. `6112`, `6113`, `4000`), and decommission `/srv/pvpgn` according to retention policy.
+
+---
+
+## 8. Multi-Node Cluster Cutover (`1 Control Plane + N Game Nodes + SQLite/Litestream`)
+
+This section covers upgrading a single-machine `FileRealmStorage` (`--role=all --storage=file`) deployment to the unified-entry multi-node architecture (`1 Control Plane + N stateless Game Nodes + SQLite WAL + Litestream`) with **zero web-client changes**.
+
+### 8.1 Offline File → SQLite Storage Migration
+
+1. Drain/announce maintenance, switch Nginx to maintenance `503`, and stop `d2-realm.service` (`sudo systemctl stop d2-realm.service`). Confirm zero active lock files remain under `/srv/d2-realm/data/locks/`.
+2. Run `realm-server/import/migrate-file-to-sqlite.ts` to migrate into a **non-overlapping** SQLite path (the tool reads the source `dataDir` strictly read-only, refuses migration if active locks exist unless `--force-ignore-locks` is explicitly passed, preserves `fencingEpoch` watermarks + all 20-slot backup rings + accounts/characters/ladder/social/MOTD/world events, and runs mandatory post-migration SHA-256 verification):
+   ```bash
+   set -o pipefail
+   cd /opt/diablo2-web
+   sudo install -d -m 0700 -o d2realm -g d2realm /srv/d2-realm/sqlite
+
+   # Migrate FileRealmStorage -> SqliteRealmStorage (add --include-sessions if persistSessions=true)
+   sudo -u d2realm ./node_modules/.bin/tsx realm-server/import/migrate-file-to-sqlite.ts \
+     --from-dir /srv/d2-realm/data \
+     --to-sqlite /srv/d2-realm/sqlite/realm.sqlite
+
+   # Optional standalone read-only parity audit
+   sudo -u d2realm ./node_modules/.bin/tsx realm-server/import/migrate-file-to-sqlite.ts \
+     --from-dir /srv/d2-realm/data \
+     --to-sqlite /srv/d2-realm/sqlite/realm.sqlite \
+     --verify-only
+   ```
+   *(For a brand-new PvPGN cutover directly to SQLite, pass `--storage=sqlite --sqlite-path=/srv/d2-realm/sqlite/realm.sqlite` to `realm-server/import/pvpgn-importer.ts`.)*
+3. Move or point `sqlitePath` to `/srv/d2-realm/data/realm.sqlite` (keeping the original FileRealmStorage snapshot archived under `/srv/backups/` for instant rollback; verify `0600 d2realm:d2realm` permissions on `realm.sqlite`).
+
+### 8.2 Litestream Continuous WAL Replication Setup
+
+1. Install `deploy/litestream.example.yml` to `/etc/d2-realm/litestream.yml` (`root:d2realm`, `0640`), substituting `<LITESTREAM_BUCKET>`, `https://<S3_OR_OSS_ENDPOINT>`, and `<S3_REGION>`. Enforce default SSE-S3 (`AES256`) or SSE-KMS encryption and TLS-only uploads on the bucket.
+2. Create `/etc/d2-realm/litestream.env` (`root:root`, `0600`) with `LITESTREAM_ACCESS_KEY_ID=<ACCESS_KEY>` and `LITESTREAM_SECRET_ACCESS_KEY=<SECRET_KEY>` (zero credentials inside `litestream.yml`).
+3. Install `deploy/d2-realm-litestream.service` to `/etc/systemd/system/d2-realm-litestream.service` on the **Control Plane host**:
+   - Confirm the unit declares `Before=d2-realm.service`, `After=network-online.target`, and `Restart=always` so `systemd` stops `d2-realm.service` first during shutdown (allowing final `.d2s` save flushes into SQLite WAL while Litestream stays alive to replicate them).
+   - If using `sqliteWalAutocheckpoint: 0` in Control Plane config so Litestream exclusively manages WAL checkpoints, add a host alert for `/srv/d2-realm/data/realm.sqlite-wal > 256 MiB` and for `d2-realm-litestream.service` inactivity.
+4. Enable and start Litestream **before** starting Control Plane `d2-realm.service`:
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now d2-realm-litestream.service
+   sudo systemctl status d2-realm-litestream.service --no-pager
+   ```
+
+### 8.3 Control Plane & Stateless Game Node Provisioning
+
+1. **Shared Cluster Secret (`0600` env file on Control Plane AND every Game Node):**
+   ```bash
+   CLUSTER_GEN="$(openssl rand -base64 32)" && test -n "$CLUSTER_GEN"
+   printf 'REALM_CLUSTER_SECRET=%s\n' "$CLUSTER_GEN" | sudo tee -a /etc/d2-realm/realm.env > /dev/null
+   unset CLUSTER_GEN
+   sudo chown root:root /etc/d2-realm/realm.env
+   sudo chmod 0600 /etc/d2-realm/realm.env
+   ```
+   *(Never place the secret in `config.json` or `--cluster-secret=` CLI argv.)*
+2. **Control Plane (`/etc/d2-realm/config.json`):**
+   - Set `"role": "control"`, `"storage": "sqlite"`, `"sqlitePath": "/srv/d2-realm/data/realm.sqlite"`, `"sqliteWalAutocheckpoint": 0` (or `1000`), and `"cluster": { "host": "<PRIVATE_CONTROL_BIND_IP>", "port": 9443, "tls": { "certPath": "<CLUSTER_TLS_CERT>", "keyPath": "<CLUSTER_TLS_KEY>", "caPath": "<CLUSTER_TLS_CA>" } }`.
+   - When `cluster.tls.caPath` is configured, `ControlHub` enforces **mTLS** (`requestCert: true, rejectUnauthorized: true`), requiring client certs (`cluster.clientTls.{certPath,keyPath}`) on every Game Node. Omit `caPath` on Control Plane for server-authenticated TLS + mutual HMAC-SHA256.
+   - **mTLS operating notes** (apply as soon as `cluster.tls.caPath` is set on the Control Plane):
+     - Issue every Game Node a client certificate and key signed by that CA **before** setting `caPath`, and set both `cluster.clientTls.certPath` and `cluster.clientTls.keyPath` on the node (they must be given together). A node without a client certificate, or with one signed by a different CA, is refused at the TLS handshake and never reaches registration.
+     - A refused node does not exit. Each failed attempt logs a `warn` on the node with the message `Control Plane wss:// link failed before register_ok`, the fields `clientCertificateConfigured` and `retrying`, and a `hint` naming the likely cause (no client certificate configured; or the configured certificate is not signed by the Control Plane's CA or has expired; or the Control Plane certificate is not trusted — set `cluster.clientTls.caPath`; or the host/port is unreachable). No key material is logged. The node keeps reconnecting with its normal backoff, so fixing the certificate and restarting the node (or fixing the Control Plane config) is enough. Look for it with `journalctl -u d2-realm.service | grep 'link failed before register_ok'`; on the Control Plane the node simply stays absent from `GET /admin/api/nodes`.
+     - Cluster TLS files are checked at startup on both roles, before any socket is opened. The Control Plane (`cluster.tls.certPath` / `keyPath` / `caPath`) or the Game Node (`cluster.clientTls.certPath` / `keyPath` / `caPath`) refuses to start with a `RangeError` that names the setting — for example `Invalid config.cluster.clientTls.keyPath: private key does not match the certificate in cluster.clientTls.certPath` — when a file cannot be read (`cannot read file (ENOENT)` / `(EACCES)`), a certificate is not valid PEM, the key is not a valid **unencrypted** PEM private key, the key does not match its certificate, or the CA bundle contains no certificate or a malformed one. File contents and paths are never printed. Expiry and the signing CA are not checked at startup; those still surface as the handshake refusal described above. The files are read once at startup, so restart the service after rotating a certificate (`d2realm` must be able to read them).
+     - A plain HTTPS or TCP-TLS health probe of `:9443` that presents no client certificate (load-balancer check, `curl -k https://<CONTROL_HOST>:9443/`, a generic TLS monitor) now fails at the handshake. Do not point such probes at the cluster port; monitor the Control Plane through `GET /admin/api/nodes` and the `d2_realm_cluster_nodes` metric on the Admin listener instead. To test the port by hand, present a node certificate: `openssl s_client -connect <CONTROL_HOST>:9443 -CAfile <CLUSTER_TLS_CA> -cert <NODE_TLS_CERT> -key <NODE_TLS_KEY> </dev/null`.
+   - Control Plane holds zero local game workers (`drlgBundleDir` may be omitted/null; optionally pin `cluster.expectedDrlgHash` to the exact 5-Act bundle SHA-256).
+   - Keep Admin strictly on `127.0.0.1:9090` and restrict firewall ingress on `:9443` strictly to Game Node private WireGuard/VPC IPs.
+3. **Stateless Game Nodes (`gs-01`, `gs-02`, ...):**
+   - Deploy `/opt/diablo2-web` + identical 5-Act DRLG bundle (`/opt/diablo2-web/public/act-packs/tiles`), zero database disk, and `/etc/d2-realm/realm.env` (`0600`, holding `REALM_CLUSTER_SECRET`).
+   - Place the Game Node config at `/etc/d2-realm/config.json` (matching `deploy/d2-realm.service`): `"role": "game-node"`, `"host": "<PRIVATE_NODE_BIND_IP>"`, `"port": 8443`, `"tls": false`, `"allowInsecureNonLocalHttp": true`, `"trustProxy": true`, `"trustedProxyHops": 1`, `"corsAllowedOrigins": ["https://<REALM_DOMAIN>"]`, `"limits": { "maxConnectionsPerIp": 2000, "maxGlobalConnections": 2000 }`, and `"cluster": { "nodeId": "gs-01", "region": "cn-sh", "controlUrl": "wss://<CONTROL_HOST>:9443", "clientTls": { "certPath": "<NODE_TLS_CERT>", "keyPath": "<NODE_TLS_KEY>", "caPath": "<CLUSTER_TLS_CA>" } }`.
+   - *Transport note:* `"tls": false, "allowInsecureNonLocalHttp": true` is strictly for private WireGuard/VPC-only plaintext HTTP behind `deploy/nginx-d2-realm-cluster.example.conf`'s `proxy_pass http://d2_realm_gs_01;` (omitting `"tls"` fails closed on boot). Alternatively, configure `"tls": { "certPath", "keyPath" }` on the Game Node and switch Nginx `proxy_pass` to `https://d2_realm_gs_01`. For server-authenticated TLS + mutual HMAC-SHA256 (when Control Plane omits `cluster.tls.caPath`), `cluster.clientTls` only needs `caPath` (if using a private CA).
+4. **Unified-Entry Nginx (`deploy/nginx-d2-realm-cluster.example.conf`):**
+   - Install to `/etc/nginx/sites-available/d2-realm-cluster.conf`, substitute `<REALM_DOMAIN>`, `<TLS_CERT_PATH>`, `<TLS_KEY_PATH>`, and replace the RFC 5737 upstream IPs (`198.51.100.11:8443`, `198.51.100.12:8443`) with each Game Node's private WireGuard/VPC IP.
+   - Verify `location ^~ /admin { return 404; }` is active and neither `:9090` nor `:9443` is exposed publicly. Run `sudo nginx -t`.
+5. When reusing `deploy/d2-realm.service` on stateless Game Nodes, either remove `ReadWritePaths=/srv/d2-realm/data` via a systemd drop-in (`ReadWritePaths=` empty reset, plus any optional `--pending-save-dump-dir`) or create an empty `0700` `d2realm:d2realm` `/srv/d2-realm/data` directory (otherwise `systemd` fails with `226/NAMESPACE`). Start Control Plane `d2-realm.service`, then start each Game Node `d2-realm.service`, then reload Nginx.
+
+### 8.4 Cluster Verification & Monitoring Checks
+
+```bash
+# 1. Confirm Control Plane sees all Game Nodes online with matching DRLG hashes
+curl -sf -H "Authorization: Bearer $ADMIN_CRED" http://127.0.0.1:9090/admin/api/nodes
+
+# 2. Confirm Prometheus cluster families are emitted (alert when state="online" == 0!)
+curl -sf -H "Authorization: Bearer $ADMIN_CRED" http://127.0.0.1:9090/admin/metrics \
+  | grep '^d2_realm_cluster_'
+```
+
+- Open the Admin UI via SSH tunnel (`ssh -N -L 9090:127.0.0.1:9090 <OPS_USER>@<CONTROL_HOST>` → `http://127.0.0.1:9090/admin/`) and confirm the **Status** tab `#cluster-nodes-card` displays all nodes (`gs-01`, `gs-02`), region tags, `online` badges, room/player counts, tick p99, and RSS.
+- Confirm end-to-end player flow through `https://<REALM_DOMAIN>`: login → create/join game (verifying `POST /api/v1/games/:name/join` returns `wsGamePath: "/ws/game/<nodeId>"`) → mutate stats → Save & Exit → rejoin on a second node and verify exact `.d2s` continuity.
+
+### 8.5 Rolling Per-Node Drain & Zero-Downtime Upgrade
+
+Upgrade Game Nodes one at a time without interrupting the realm:
+
+```bash
+# 1. Mark target node draining (requires server:drain permission)
+curl -sf -X POST http://127.0.0.1:9090/admin/api/nodes/gs-01/drain \
+  -H "Authorization: Bearer $ADMIN_CRED" \
+  -H 'Content-Type: application/json' \
+  -d '{"enabled":true,"reason":"rolling upgrade"}'
+
+# 2. Poll until activeGames == 0 and activeClients == 0 on gs-01
+curl -sf -H "Authorization: Bearer $ADMIN_CRED" http://127.0.0.1:9090/admin/api/nodes
+
+# 3. On gs-01: stop d2-realm.service, deploy new release, start d2-realm.service
+#    (new nodeBootId reconnects cleanly in online state; verify in GET /admin/api/nodes)
+# 4. Repeat for gs-02, ...
+```
+
+### 8.6 Litestream PITR Disaster Recovery Procedure
+
+If the Control Plane disk is lost or requires point-in-time recovery from S3/OSS:
+
+1. Stop `d2-realm.service` (Control Plane) and `d2-realm-litestream.service` (and drain/stop Game Nodes so no stale traffic hammers the offline Control Plane).
+2. Run `deploy/restore-from-litestream.sh` (uses Node 24 built-in `node:sqlite`, zero `sqlite3` CLI dependency; verifies `PRAGMA integrity_check === 'ok'` and every `.d2s` checksum + SHA-256, bumps `fencing_epoch` by `+1000` across all `characters` and `character_epoch_watermarks` so partitioned Game Nodes from inside the RPO window are fenced with `409 STALE_EPOCH`, clears stale `character_locks`, and atomically replaces the DB with `0600`):
+   ```bash
+   # Preview plan first
+   sudo -u d2realm /opt/diablo2-web/deploy/restore-from-litestream.sh \
+     --config /etc/d2-realm/litestream.yml \
+     --db-path /srv/d2-realm/data/realm.sqlite \
+     --output /srv/d2-realm/data/realm.sqlite \
+     --timestamp 2026-12-23T04:00:00Z \
+     --force \
+     --dry-run
+
+   # Execute PITR restore + verification + fencing epoch bump
+   sudo -u d2realm /opt/diablo2-web/deploy/restore-from-litestream.sh \
+     --config /etc/d2-realm/litestream.yml \
+     --db-path /srv/d2-realm/data/realm.sqlite \
+     --output /srv/d2-realm/data/realm.sqlite \
+     --timestamp 2026-12-23T04:00:00Z \
+     --force
+
+   # Optional strictly read-only re-verification ({ readOnly: true }, zero writes).
+   # Run it now, while d2-realm.service is still stopped.
+   sudo -u d2realm /opt/diablo2-web/deploy/restore-from-litestream.sh \
+     --verify-only \
+     --db /srv/d2-realm/data/realm.sqlite
+   ```
+   - **`--verify-only` is for a stopped or freshly restored database, not a live one.** When a `-wal` file is present the script verifies a private temporary copy of the database and its `-wal` (created `0700`/`0600` and removed on exit), and copying two files is not atomic: against a database that `d2-realm.service` is writing, the result can be a corruption report that is not real. In that case the JSON report carries `"walPresent": true` and a `"warning"`; stop `d2-realm.service` and repeat the check before acting on a failure. A report without `walPresent` was taken from the database file alone.
+   - The script accepts only a database whose `PRAGMA user_version` equals the schema version of this release (currently `1`); a database written by a newer release is rejected, so run the script from the same release as the server.
+   - `--output` / `--db` follow the path rule in §3.5: the directory may be a symlink (the script resolves it and reports the resolved path as `targetDb`), the database file and its `-wal` / `-shm` must not be.
+3. Confirm the JSON readiness output reports `"integrityOk": true`, `"ready": true`, and `"epochStride": 1000`.
+4. Start `d2-realm-litestream.service`, then Control Plane `d2-realm.service`, then Game Nodes, and verify `GET /admin/api/nodes` + player login/save smoke checks before reopening Nginx traffic.
+
+### 8.7 Control Plane Crash or Restart With Live Game Nodes
+
+**Planned restart (upgrade, config change): always use the graceful stop.** `sudo systemctl restart d2-realm.service` (or `stop` then `start`) on the Control Plane sends `SIGTERM` and runs the §5 shutdown sequence: the Control Plane asks every Game Node to end its games, waits for their final saves, and only then exits. Players are disconnected, but nothing is lost. Do not use `kill -9`, and keep `TimeoutStopSec=30` from `deploy/d2-realm.service` so the drain is not cut short. Announce the restart first; unlike a per-node drain (§8.5) it interrupts every game in the cluster.
+
+**Crash, power loss, or `SIGKILL`:** the Control Plane had no chance to drain. This is what happens, in order:
+
+| Stage | What happens | What you see |
+| --- | --- | --- |
+| Control Plane is down | Game Nodes keep their rooms running but cannot renew character leases. Each node's local lease watchdog disconnects its players before their lease runs out (`leaseTtlMs` `30000` minus `leaseSafetyMarginMs` `5000`, so within about 25 s of the last successful renewal). No node keeps a room running past its lease. | Players are closed with WebSocket code `4010` (`Cluster lease expired`). Node logs show the control link reconnecting. Logins, character lists, and chat fail at the unified entry until the Control Plane is back. |
+| Control Plane boots | Startup recovery reclaims **every** character lock left by the previous boot at once — including locks held by Game Nodes that are still running, without waiting for their leases. For each one the fencing epoch is bumped, the live save is verified (or restored from the newest valid backup), and the lock is deleted. | One `Recovered stale <state> lock for "<name>"` warning per character in the Control Plane log. |
+| Game Nodes reconnect | A node that still has players or games sees that the Control Plane's boot ID changed, closes every remaining player, cancels pending joins, and ends all its local games. Final saves from those games carry the old epoch and are rejected (`409 STALE_EPOCH`); they are not retried and nothing from the old boot is written. | Any player still connected is closed with `4010` (`Control Plane restarted`). Node log: `Control Plane clusterBootId changed; fencing all local clients and ending active games`. Nodes then show `online` in `GET /admin/api/nodes` with zero games. |
+| Service resumes | Characters can be joined again on any node as soon as the Control Plane is up and the node has re-registered; they load the last save the Control Plane committed before the crash. | Normal logins and joins. |
+
+- **What is lost:** each affected character's progress since the last save the Control Plane accepted before it went down (normally no more than one periodic-save interval). Accounts, the ladder, and earlier saves are unaffected. If the Control Plane's disk was lost as well, follow §8.6 first; the Litestream replication window then adds to the loss.
+- **What you do:** start the Control Plane (`systemd` restarts it automatically after a crash). Game Nodes do **not** need to be restarted — they reconnect by themselves. Confirm every node is `online` in `GET /admin/api/nodes`, check the Control Plane log for recovery warnings ending in `live .d2s corrupt with no valid backup` (a recovered character with no usable save; handle it as Scenario C in `rollback-plan.md`) or `and restored backup <id>` (rolled back to its newest valid backup), then run the login → join → save → rejoin smoke check from §8.4.
+- **Game creation right after the restart:** a node finishes tearing down the games of the previous boot before it serves `create_game` from the new one — game ids start again from `1` on the new boot, so a create that reuses an id still being closed waits briefly instead of failing — and it reports nothing about the old games (closes, saves, worker events) to the new boot.
+- **Network drop without a Control Plane restart** is different and milder: the node reconnects to the same Control Plane boot and renews immediately. Only players whose lease expired during the gap, or whose room the Control Plane has already given up, are closed with `4010`; everyone else keeps playing.

@@ -794,12 +794,11 @@ export const K9_DIFF_SWEEP_SPECS: readonly K9DiffSweepSpec[] = [
     name: 'k9-diff-hell-a2g1-sweep',
     group: 'K9-DIFF',
     difficulty: 2,
-    // Reassigned from Amazon (0) to Paladin (3) because Act 2 Sewers archers trigger the tracked
-    // `src/server/` Amazon Avoid (18) divergence (#2225); Hell Amazon primary/active-combat deferral
-    // is tracked under #2225 (any-client count remains >= 3 via `g1` + `mp-4p` + `mp-8p`).
-    charClass: 3,
-    prereqSave: 'k9-hell-pal-a1-a5.d2s',
-    seed: 55555,
+    // Restored to Amazon (0) after #2225 (Dodge/Avoid/Evade) was resolved, providing the 2nd
+    // primary/active-combat Hell Amazon recording (`g1` + `a2g1`, 7/7 classes >= 2 primary).
+    charClass: 0,
+    prereqSave: 'k9-hell-ama-a1-a5.d2s',
+    seed: DEFAULT_SEED,
     maxFrames: 16_000,
     targetLevels: [40, 41, 47, 48, 49, 55, 59],
     route: ROUTE_A2G1_HELL,
@@ -814,7 +813,7 @@ export const K9_DIFF_SWEEP_SPECS: readonly K9DiffSweepSpec[] = [
     charClass: 1,
     prereqSave: 'k9-hell-sorc-a1-a5.d2s',
     seed: 20202,
-    maxFrames: 30_000,
+    maxFrames: 34_000,
     targetLevels: [42, 43, 56, 57, 60, 62, 63, 64],
     route: ROUTE_A2G2_HELL,
     hireAct2Merc: true,
@@ -850,7 +849,7 @@ export const K9_DIFF_SWEEP_SPECS: readonly K9DiffSweepSpec[] = [
     charClass: 3,
     prereqSave: 'k9-hell-pal-a2g5-duriel.d2s',
     seed: 88888,
-    maxFrames: 36_000,
+    maxFrames: 44_000,
     targetLevels: [66, 67, 68, 69, 70, 71, 72, 73],
     route: ROUTE_A2G5,
     hireAct2Merc: true,
@@ -870,13 +869,12 @@ export const K9_DIFF_SWEEP_SPECS: readonly K9DiffSweepSpec[] = [
     name: 'k9-diff-hell-a3g2-sweep',
     group: 'K9-DIFF',
     difficulty: 2,
-    // Reassigned to solo Barbarian (4) (no Act 2 Merc, avoiding the `src/server/` Flayer Shaman Inferno
-    // `skill 178` merc-vs-player target divergence `seed=77777 F2538`, tracked in #2221; co-blocked by #2220/#2222).
+    // Reassigned to solo Barbarian (4) (no Act 2 Merc).
     // Hell Assassin already has >= 2 zero-divergence P0 sweeps (`g6` incl. Cow L39 + `a3g4`).
     charClass: 4,
     prereqSave: 'k9-hell-bar-a1-a5.d2s',
-    seed: DEFAULT_SEED,
-    maxFrames: 24_000,
+    seed: 22222,
+    maxFrames: 26_000,
     targetLevels: [77, 78, 86, 87, 88, 89, 90, 91],
     route: ROUTE_A3G2_HELL,
   },
@@ -910,9 +908,8 @@ export const K9_DIFF_SWEEP_SPECS: readonly K9DiffSweepSpec[] = [
     name: 'k9-diff-hell-a4g1-sweep',
     group: 'K9-DIFF',
     difficulty: 2,
-    // Reassigned from Amazon (0) to Barbarian (4) because Amazon triggered the tracked `src/server/`
-    // Dodge (13) extra `S2C 0x0D` divergence (`seed=30303 F2927`, tracked in #2225);
-    // Hell Amazon primary/active-combat deferral is tracked under #2225 (`g1` + `mp-4p` + `mp-8p`).
+    // Kept as Barbarian (4) after #2225 was resolved; Hell Amazon 2/2 primary/active-combat
+    // coverage is satisfied by `g1` + `a2g1`.
     charClass: 4,
     prereqSave: 'k9-hell-bar-a1-a5.d2s',
     seed: 13579,
@@ -3202,7 +3199,8 @@ function ensureCombatAndLootOnLevel(
     return
   }
 
-  const effBudget = tracker.difficulty === 2 ? Math.max(maxFramesBudget, 2_800) : maxFramesBudget
+  const hellFloorBudget = areaId === 62 || areaId === 91 ? 5_600 : 2_800
+  const effBudget = tracker.difficulty === 2 ? Math.max(maxFramesBudget, hellFloorBudget) : maxFramesBudget
   const endFrame = Math.min(driver.maxFrames - 30, driver.frame + effBudget)
   ensureClassBuffs(driver, tracker)
   const visitedRooms = new Set<number>()
@@ -5610,7 +5608,14 @@ function executeA2G5TombsAndDuriel(driver: BotDriver, tracker: SweepTracker): vo
   if (duriel === undefined) {
     throw new Error(`a2g5 Duriel (211) not found in L73 (frame=${driver.frame})`)
   }
-  const killed = fightAndKillTarget(driver, tracker, 73, duriel, durielEndFrame, 120)
+  const killed = fightAndKillTarget(
+    driver,
+    tracker,
+    73,
+    duriel,
+    durielEndFrame,
+    tracker.difficulty === 2 ? 200 : 120,
+  )
   if (!killed) {
     throw new Error(`a2g5 failed to kill Duriel (211) in L73 (frame=${driver.frame})`)
   }

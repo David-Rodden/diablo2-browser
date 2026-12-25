@@ -33,6 +33,7 @@ import {
   RealmDomainError,
   RoomControlError,
   canonicalRealmKey,
+  decodeBytesBase64,
   encodeBytesBase64Url,
   encodeSafeStorageKey,
   getRoomControlSpec,
@@ -48,13 +49,31 @@ import {
   type RealmGameRecord,
   type RealmSaveReason,
   type RealmStorage,
+  type ReclaimedLockEntry,
+  type RenewCharLockBatchItem,
+  type RenewCharLockBatchResult,
   type RoomControlCommand,
   type RoomControlExecuteResult,
   type RoomControlSnapshot,
   type SessionService,
 } from '../src/server-host/index.ts'
-import { DEFAULT_SESSION_RESUME_GRACE_MS, type RealmWorldEventScope } from './config.ts'
+import {
+  DEFAULT_CLUSTER_LEASE_TTL_MS,
+  DEFAULT_SESSION_RESUME_GRACE_MS,
+  type RealmWorldEventScope,
+} from './config.ts'
+import type { ControlHub } from './control-hub.ts'
 import type { RealmLogger } from './logger.ts'
+import type {
+  NodeToControlEventPayload,
+  NodeToControlRpcMap,
+  RemoteJoinAcceptPayload,
+  RemoteRenewLeaseItemResult,
+  RemoteRenewLeasesRequest,
+  RemoteRenewLeasesResponse,
+  RemoteSaveCharRequest,
+  RemoteSaveCharResponse,
+} from './node-protocol.ts'
 import type { SaveCoordinator, SaveExecutionResult } from './save-coordinator.ts'
 import type {
   WorkerCrashEvent,
@@ -120,6 +139,8 @@ export interface AdminRoomSummary {
   readonly uptimeSec: number
   readonly workerId: number
   readonly threadId: number
+  readonly nodeId?: string | undefined
+  readonly region?: string | undefined
   readonly hasFullDrlg: boolean
   readonly tickAvgMs: number
   readonly tickP99Ms: number
@@ -140,6 +161,8 @@ export interface AdminOnlinePlayerView extends AdminRoomPlayerView {
   readonly gameId: number
   readonly gameName: string
   readonly workerId: number
+  readonly nodeId?: string | undefined
+  readonly region?: string | undefined
 }
 
 export interface AdminHoldAcquireResult {
@@ -177,6 +200,7 @@ export interface GameCreateRequestInput {
   readonly difficulty?: 0 | 1 | 2 | undefined
   readonly maxPlayers?: number | undefined
   readonly levelDiff?: number | undefined
+  readonly preferredRegion?: string | undefined
 }
 
 export interface GameJoinRequestInput {
@@ -196,6 +220,8 @@ interface PendingJoinEntry {
   readonly gameSessionId: string
   readonly gameId: number
   readonly workerId: number
+  readonly nodeId?: string | undefined
+  readonly fencingEpoch?: number | undefined
   readonly charName: string
   readonly accountName: string
   readonly charClass: CharClassId
@@ -207,6 +233,7 @@ interface PendingJoinEntry {
 interface InFlightJoinEntry {
   readonly gameId: number
   readonly workerId: number
+  readonly nodeId?: string | undefined
   readonly charName: string
   readonly accountName: string
   readonly lockToken: string
@@ -231,6 +258,9 @@ interface ActiveClientEntry {
   readonly gameId: number
   readonly clientId: number
   readonly workerId: number
+  readonly nodeId?: string | undefined
+  readonly fencingEpoch?: number | undefined
+  leaseExpiresAt?: number | undefined
   readonly charName: string
   readonly accountName: string
   address: string
@@ -254,6 +284,8 @@ interface ActiveClientEntry {
   graceTimer: ReturnType<typeof setTimeout> | null
   disconnecting: boolean
   kickInProgressCount: number
+  remoteUnlockDone?: Promise<void> | undefined
+  resolveRemoteUnlock?: (() => void) | undefined
   readonly sink: GameClientWsSink
 }
 
@@ -262,6 +294,8 @@ interface GameRuntimeMeta {
   readonly name: string
   readonly workerId: number
   readonly threadId: number
+  readonly nodeId?: string | undefined
+  readonly region?: string | undefined
   readonly createdAt: number
   readonly hasFullDrlg: boolean
 }
@@ -297,6 +331,30 @@ function randomNonZeroU32(): number {
 
 function makeClientKey(gameId: number, clientId: number): string {
   return `${gameId}:${clientId}`
+}
+
+function makeCharEpochKey(charKey: string, fencingEpoch: number): string {
+  return `${charKey}:${fencingEpoch}`
+}
+
+/** Bookkeeping for remote `save_char` handlers suspended on persistence for one `(charKey, fencingEpoch)`. */
+interface InFlightRemoteSaveTracker {
+  count: number
+  lockReleased: boolean
+}
+
+/** Waiter awaiting release of a specific remote character lock token. */
+interface RemoteUnlockWaiter {
+  readonly lockToken: string
+  readonly wake: () => void
+}
+
+/**
+ * Reads the current `lockState`. Callers that already compared `entry.lockState` before an
+ * `await` use this to observe a concurrent transition instead of the stale narrowed type.
+ */
+function isClientLockReleased(entry: ActiveClientEntry): boolean {
+  return entry.lockState === 'released'
 }
 
 function buildCharDescriptor(
@@ -355,6 +413,7 @@ export interface GameManagerOptions {
   readonly joinTokenTtlMs: number
   readonly c2sLogonTimeoutMs: number
   readonly sessionResumeGraceMs?: number | undefined
+  readonly leaseTtlMs?: number | undefined
   readonly onPlayerEnteredGame?: ((ev: GamePresenceChangeEvent) => void) | undefined
   readonly onPlayerLeftGame?: ((ev: GamePresenceChangeEvent) => void) | undefined
   readonly onInGameWhisper?: ((ev: InGameWhisperEvent) => Promise<void> | void) | undefined
@@ -374,14 +433,30 @@ export class GameManager {
   private readonly joinTokenTtlMs: number
   private readonly c2sLogonTimeoutMs: number
   private readonly sessionResumeGraceMs: number
+  private readonly leaseTtlMs: number
   private readonly onPlayerEnteredGame?: ((ev: GamePresenceChangeEvent) => void) | undefined
   private readonly onPlayerLeftGame?: ((ev: GamePresenceChangeEvent) => void) | undefined
   private readonly onInGameWhisper?: ((ev: InGameWhisperEvent) => Promise<void> | void) | undefined
   private readonly consumeInGameWhisperRateLimit?: ((accountName: string, ip: string) => boolean) | undefined
 
   private scheduler: WorkerScheduler | null = null
+  private controlHub: ControlHub | null = null
   private worldEvents: WorldEventManager | null = null
   private readonly runtimeByGameId = new Map<number, GameRuntimeMeta>()
+  /** Monotonic accepted remote `saveSeq` per `(charKey, fencingEpoch)` to reject out-of-order replays (Audit I7). */
+  private readonly lastAcceptedSaveSeqByCharEpoch = new Map<string, number>()
+  /**
+   * Remote `save_char` handlers currently awaiting persistence, per `(charKey, fencingEpoch)`.
+   * `lockReleased` is latched by `clearSaveSeqForCharEpoch` so a handler that resumes after the
+   * lock was released cannot re-insert a dead `lastAcceptedSaveSeqByCharEpoch` key. Entries live
+   * only while at least one handler is in flight.
+   */
+  private readonly inFlightRemoteSavesByCharEpoch = new Map<string, InFlightRemoteSaveTracker>()
+  /** Latched `(charKey, fencingEpoch)` entries copied from `sandboxGameIds` on remote room close/offline/crash (Rev-B M4). */
+  private readonly sandboxedCharEpochs = new Set<string>()
+  /** Remote games whose `endGameOnNode` did not complete cleanly during shutdown; skip unlocking so next boot recovers (Rev-B M6). */
+  private readonly unendedRemoteGameIds = new Set<number>()
+  private readonly remoteUnlockWaitersByChar = new Map<string, Set<RemoteUnlockWaiter>>()
   /** Authoritative main-thread defense-in-depth latch for sandboxed rooms (blocks saves & ladder). */
   private readonly sandboxGameIds = new Set<number>()
   /** Monotonic confirmed sandbox set: once latched ON by the worker, error rollback never clears `sandboxGameIds`. */
@@ -428,6 +503,7 @@ export class GameManager {
     this.joinTokenTtlMs = options.joinTokenTtlMs
     this.c2sLogonTimeoutMs = options.c2sLogonTimeoutMs
     this.sessionResumeGraceMs = options.sessionResumeGraceMs ?? DEFAULT_SESSION_RESUME_GRACE_MS
+    this.leaseTtlMs = options.leaseTtlMs ?? DEFAULT_CLUSTER_LEASE_TTL_MS
     this.onPlayerEnteredGame = options.onPlayerEnteredGame
     this.onPlayerLeftGame = options.onPlayerLeftGame
     this.onInGameWhisper = options.onInGameWhisper
@@ -438,8 +514,126 @@ export class GameManager {
     this.scheduler = scheduler
   }
 
+  bindControlHub(controlHub: ControlHub): void {
+    this.controlHub = controlHub
+  }
+
   bindWorldEvents(worldEvents: WorldEventManager): void {
     this.worldEvents = worldEvents
+  }
+
+  private getRemoteNodeIdForGame(gameId: number): string | undefined {
+    return this.runtimeByGameId.get(gameId)?.nodeId ?? this.controlHub?.getNodeIdForGame(gameId)
+  }
+
+  private clearSaveSeqForCharEpoch(charName: string, fencingEpoch: number | undefined): void {
+    if (fencingEpoch === undefined) return
+    const key = makeCharEpochKey(canonicalRealmKey(charName), fencingEpoch)
+    this.lastAcceptedSaveSeqByCharEpoch.delete(key)
+    this.sandboxedCharEpochs.delete(key)
+    const inFlight = this.inFlightRemoteSavesByCharEpoch.get(key)
+    if (inFlight !== undefined) {
+      inFlight.lockReleased = true
+    }
+  }
+
+  private latchSandboxedCharEpochsForGame(gameId: number): void {
+    if (!this.sandboxGameIds.has(gameId)) return
+    for (const entry of this.clientsByKey.values()) {
+      if (entry.gameId !== gameId || entry.fencingEpoch === undefined) continue
+      this.sandboxedCharEpochs.add(
+        makeCharEpochKey(canonicalRealmKey(entry.charName), entry.fencingEpoch),
+      )
+    }
+    for (const pending of this.pendingTickets.values()) {
+      if (pending.gameId !== gameId || pending.fencingEpoch === undefined) continue
+      this.sandboxedCharEpochs.add(
+        makeCharEpochKey(canonicalRealmKey(pending.charName), pending.fencingEpoch),
+      )
+    }
+  }
+
+  private wakeRemoteUnlockWaiters(charName: string, releasedLockToken?: string): void {
+    const charKey = canonicalRealmKey(charName)
+    const waiters = this.remoteUnlockWaitersByChar.get(charKey)
+    if (waiters === undefined) return
+    if (releasedLockToken === undefined) {
+      this.remoteUnlockWaitersByChar.delete(charKey)
+      for (const waiter of waiters) {
+        waiter.wake()
+      }
+      return
+    }
+    const toWake: RemoteUnlockWaiter[] = []
+    for (const waiter of waiters) {
+      if (waiter.lockToken === releasedLockToken) {
+        waiters.delete(waiter)
+        toWake.push(waiter)
+      }
+    }
+    if (waiters.size === 0) {
+      this.remoteUnlockWaitersByChar.delete(charKey)
+    }
+    for (const waiter of toWake) {
+      waiter.wake()
+    }
+  }
+
+  private async awaitRemoteUnlock(entry: ActiveClientEntry, timeoutMs: number): Promise<boolean> {
+    if (entry.lockState === 'released') return true
+    const charKey = canonicalRealmKey(entry.charName)
+    let woke = false
+    let waiter!: RemoteUnlockWaiter
+    // Always subscribe to `remoteUnlockWaitersByChar` in addition to `entry.remoteUnlockDone`
+    // so both `entry.resolveRemoteUnlock` and `wakeRemoteUnlockWaiters` wake callers even after
+    // `game_closed` / `cleanupNodeRuntimeAndTickets` evicts `entry` from `clientsByKey` (Chal-B #1).
+    const waiterPromise = new Promise<void>((res) => {
+      waiter = {
+        lockToken: entry.lockToken,
+        wake: () => {
+          woke = true
+          res()
+        },
+      }
+      let set = this.remoteUnlockWaitersByChar.get(charKey)
+      if (set === undefined) {
+        set = new Set()
+        this.remoteUnlockWaitersByChar.set(charKey, set)
+      }
+      set.add(waiter)
+    })
+    try {
+      const promises: Promise<void>[] = [waiterPromise]
+      if (entry.remoteUnlockDone !== undefined) {
+        promises.push(entry.remoteUnlockDone)
+      }
+      if (this.clientsByKey.get(makeClientKey(entry.gameId, entry.clientId)) !== entry) {
+        let lock: CharacterLockInfo | null | undefined
+        try {
+          lock = await this.storage.locks.getCharLock(entry.charName)
+        } catch {
+          lock = undefined
+        }
+        // `entry.lockState` may have been flipped to 'released' by another task during the await
+        // above, so it is re-read through a helper rather than through the narrowed reference.
+        if (
+          woke ||
+          isClientLockReleased(entry) ||
+          (lock !== undefined && (lock === null || lock.lockToken !== entry.lockToken))
+        ) {
+          return true
+        }
+      }
+      return await this.awaitBounded(Promise.race(promises), Date.now() + Math.max(1, timeoutMs))
+    } finally {
+      const set = this.remoteUnlockWaitersByChar.get(charKey)
+      if (set !== undefined) {
+        set.delete(waiter)
+        if (set.size === 0) {
+          this.remoteUnlockWaitersByChar.delete(charKey)
+        }
+      }
+    }
   }
 
   setShuttingDown(value: boolean): void {
@@ -677,7 +871,14 @@ export class GameManager {
         }
         if (entry.lockState === 'released') return
         entry.lockState = 'released'
-        await this.releaseLockByToken(entry.charName, entry.lockToken)
+        this.clearSaveSeqForCharEpoch(entry.charName, entry.fencingEpoch)
+        try {
+          await this.releaseLockByToken(entry.charName, entry.lockToken)
+        } finally {
+          this.clearSaveSeqForCharEpoch(entry.charName, entry.fencingEpoch)
+          entry.resolveRemoteUnlock?.()
+          this.wakeRemoteUnlockWaiters(entry.charName, entry.lockToken)
+        }
       })(),
     )
     entry.lockReleasePromise = task
@@ -703,7 +904,7 @@ export class GameManager {
     return view
   }
 
-  /** Creates a new closed-realm game in the directory and instantiates its bridge on the least-loaded shard. */
+  /** Creates a new closed-realm game in the directory and instantiates its bridge on the least-loaded shard or Game Node. */
   async createGame(input: GameCreateRequestInput): Promise<RealmGameRecord> {
     if (this.shuttingDown) {
       throw new RealmDomainError('SERVER_FULL', 'Realm server is shutting down', 503)
@@ -711,13 +912,19 @@ export class GameManager {
     if (this.draining) {
       throw this.makeDrainingError()
     }
-    const scheduler = this.requireScheduler()
+    const controlHub = this.controlHub
+    const scheduler = controlHub === null ? this.requireScheduler() : null
     const charView = await this.loadOwnedCharacter(input.accountName, input.charName)
     if (this.shuttingDown) {
       throw new RealmDomainError('SERVER_FULL', 'Realm server is shutting down', 503)
     }
     if (this.draining) {
       throw this.makeDrainingError()
+    }
+    const selectedNode =
+      controlHub !== null ? controlHub.selectNodeForGame(input.preferredRegion) : null
+    if (controlHub !== null && selectedNode === null) {
+      throw new RealmDomainError('SERVER_FULL', 'No healthy game node available', 503)
     }
     const creator = buildCharDescriptor(
       charView.meta.charName,
@@ -754,7 +961,7 @@ export class GameManager {
     this.inFlightCreateByGameId.set(record.gameId, createState)
 
     try {
-      const assigned = await scheduler.createGame({
+      const createPayload = {
         gameId: record.gameId,
         name: record.name,
         ...(input.password !== undefined ? { password: input.password } : {}),
@@ -767,7 +974,11 @@ export class GameManager {
         initSeed: randomNonZeroU32(),
         objectSeed: randomNonZeroU32(),
         gameData,
-      })
+      }
+      const assigned =
+        controlHub !== null && selectedNode !== null
+          ? await controlHub.createGameOnNode(selectedNode.nodeId, createPayload)
+          : await scheduler!.createGame(createPayload)
       if (
         this.shuttingDown ||
         this.draining ||
@@ -780,7 +991,13 @@ export class GameManager {
           : this.draining
             ? 'drain_close'
             : 'admin_close'
-        await scheduler.endGame(record.gameId, rollbackSaveReason).catch(() => false)
+        if (controlHub !== null) {
+          await controlHub
+            .endGameOnNode(record.gameId, rollbackSaveReason)
+            .catch(() => ({ closed: false, drainedSaves: 0 }))
+        } else {
+          await scheduler!.endGame(record.gameId, rollbackSaveReason).catch(() => false)
+        }
         if (this.shuttingDown) {
           throw new RealmDomainError('SERVER_FULL', 'Realm server is shutting down', 503)
         }
@@ -800,6 +1017,9 @@ export class GameManager {
         name: record.name,
         workerId: assigned.workerId,
         threadId: assigned.threadId,
+        ...(selectedNode !== null
+          ? { nodeId: selectedNode.nodeId, region: selectedNode.region }
+          : {}),
         createdAt: record.createdAt,
         hasFullDrlg: assigned.hasFullDrlg,
       })
@@ -809,6 +1029,9 @@ export class GameManager {
         gameName: record.name,
         workerId: assigned.workerId,
         threadId: assigned.threadId,
+        ...(selectedNode !== null
+          ? { nodeId: selectedNode.nodeId, region: selectedNode.region }
+          : {}),
         difficulty: record.difficulty,
         expansion: record.expansion,
         hardcore: record.hardcore,
@@ -887,6 +1110,7 @@ export class GameManager {
     const inFlight: InFlightJoinEntry = {
       gameId: game.gameId,
       workerId: runtime.workerId,
+      ...(runtime.nodeId !== undefined ? { nodeId: runtime.nodeId } : {}),
       charName: charView.meta.charName,
       accountName: charView.meta.accountName,
       lockToken,
@@ -903,9 +1127,10 @@ export class GameManager {
     inflightSet.add(inFlight)
 
     const nowMs = Date.now()
+    const isClusterRoom = this.controlHub !== null && runtime.nodeId !== undefined
     let lockAcquired = false
     try {
-      await this.storage.locks.acquireCharLock(charView.meta.charName, {
+      const acquiredLock = await this.storage.locks.acquireCharLock(charView.meta.charName, {
         accountName: charView.meta.accountName,
         state: 'pending',
         owner: 'game',
@@ -914,6 +1139,9 @@ export class GameManager {
         acquiredAt: nowMs,
         gameId: game.gameId,
         workerId: runtime.workerId,
+        ...(isClusterRoom
+          ? { nodeId: runtime.nodeId, leaseExpiresAt: nowMs + this.leaseTtlMs }
+          : {}),
         expiresAt: nowMs + this.joinTokenTtlMs,
       })
       lockAcquired = true
@@ -972,10 +1200,13 @@ export class GameManager {
         accountName: charView.meta.accountName,
         ttlMs: this.joinTokenTtlMs,
       })
+      const effectiveEpoch = lockAfter.fencingEpoch ?? acquiredLock.fencingEpoch
       this.pendingTickets.set(ticket.gameSessionId, {
         gameSessionId: ticket.gameSessionId,
         gameId: game.gameId,
         workerId: runtime.workerId,
+        ...(isClusterRoom ? { nodeId: runtime.nodeId } : {}),
+        ...(effectiveEpoch !== undefined ? { fencingEpoch: effectiveEpoch } : {}),
         charName: charView.meta.charName,
         accountName: charView.meta.accountName,
         charClass: charView.summary.charClass,
@@ -988,7 +1219,7 @@ export class GameManager {
         gameId: ticket.gameId,
         gameToken: ticket.gameToken,
         gameSessionId: ticket.gameSessionId,
-        wsGamePath: '/ws/game',
+        wsGamePath: isClusterRoom ? `/ws/game/${runtime.nodeId}` : '/ws/game',
         expiresAt: ticket.expiresAt,
       }
     } catch (err) {
@@ -1564,6 +1795,1408 @@ export class GameManager {
       this.games.removePlayer(gameId, entry.charName)
       this.removeActiveClientEntry(entry, preCapturedGame)
       void this.releaseClientLockOnce(entry)
+    }
+  }
+
+  // ─── Cluster ControlHub RPC & Event Handlers (SPEC_2212 §4.4) ──────────────
+
+  /**
+   * Validates `/ws/game/<nodeId>` binary `HELLO` on behalf of a stateless Game Node.
+   * Audit C6: verifies node ownership BEFORE consuming the join ticket so cross-node ticket
+   * theft attempts fail closed WITHOUT burning a legitimate pending ticket.
+   */
+  async handleRemoteValidateJoinHello(
+    requestingNodeId: string,
+    hello: RealmGameHelloC2s,
+    clientIp: string,
+  ): Promise<RemoteJoinAcceptPayload> {
+    if (this.shuttingDown) {
+      throw new RealmDomainError('SERVER_FULL', 'Realm server is shutting down', 503)
+    }
+    if (hello.version !== REALM_GAME_PROTOCOL_VERSION_113C) {
+      throw new RealmDomainError(
+        'BAD_REQUEST',
+        `Unsupported client version 0x${(hello.version >>> 0).toString(16)} (expected 0x0d)`,
+        400,
+        { apiCode: 'GAME_VERSION_MISMATCH' },
+      )
+    }
+
+    // Audit C6: check cross-node ticket ownership BEFORE touching/consuming the join token!
+    const prePending = this.pendingTickets.get(hello.gameSessionId)
+    if (prePending !== undefined && !prePending.consumedOrCancelled) {
+      if (prePending.nodeId !== requestingNodeId) {
+        this.logger.warn('game-manager', 'Rejected cross-node join ticket attempt before consumption', {
+          requestingNodeId,
+          expectedNodeId: prePending.nodeId,
+          gameId: prePending.gameId,
+          charName: prePending.charName,
+        })
+        throw new RealmDomainError(
+          'INVALID_GAME_TICKET',
+          'Join ticket belongs to a different game node',
+          403,
+        )
+      }
+    }
+    const ownerNodeId = this.getRemoteNodeIdForGame(hello.gameId)
+    if (ownerNodeId !== undefined && ownerNodeId !== requestingNodeId) {
+      this.logger.warn('game-manager', 'Rejected cross-node join for game hosted on another node', {
+        requestingNodeId,
+        expectedNodeId: ownerNodeId,
+        gameId: hello.gameId,
+      })
+      throw new RealmDomainError(
+        'INVALID_GAME_TICKET',
+        'Target game belongs to a different game node',
+        403,
+      )
+    }
+
+    const session = await this.sessions.requireSession(hello.sessionToken)
+    const account = await this.accounts.getAccount(session.accountName)
+    if (account === null) {
+      throw new RealmDomainError('UNAUTHENTICATED', 'Account no longer exists', 401)
+    }
+    if (account.banned) {
+      throw new RealmDomainError('ACCOUNT_BANNED', 'Account is banned', 403)
+    }
+
+    // Re-check node ownership after async auth before consuming ticket (Audit C6).
+    const prePendingAfterAuth = this.pendingTickets.get(hello.gameSessionId)
+    if (
+      prePendingAfterAuth !== undefined &&
+      !prePendingAfterAuth.consumedOrCancelled &&
+      prePendingAfterAuth.nodeId !== requestingNodeId
+    ) {
+      throw new RealmDomainError(
+        'INVALID_GAME_TICKET',
+        'Join ticket belongs to a different game node',
+        403,
+      )
+    }
+
+    let ticket: RealmGameJoinToken
+    try {
+      ticket = this.sessions.consumeGameJoinToken(hello.gameSessionId, {
+        gameId: hello.gameId,
+        gameToken: hello.gameToken,
+        charName: hello.charName,
+        accountName: session.accountName,
+      })
+    } catch (err) {
+      if (err instanceof RealmDomainError && err.code === 'GAME_TICKET_EXPIRED') {
+        const expired = this.pendingTickets.get(hello.gameSessionId)
+        if (expired !== undefined && !expired.consumedOrCancelled) {
+          expired.consumedOrCancelled = true
+          this.pendingTickets.delete(hello.gameSessionId)
+          await this.releaseLockByToken(expired.charName, expired.lockToken)
+        }
+      }
+      throw err
+    }
+
+    const pending = this.pendingTickets.get(ticket.gameSessionId)
+    if (pending === undefined || pending.consumedOrCancelled) {
+      throw new RealmDomainError('INVALID_GAME_TICKET', 'Join ticket state is no longer valid', 401)
+    }
+    pending.consumedOrCancelled = true
+    this.pendingTickets.delete(ticket.gameSessionId)
+
+    const charKey = canonicalRealmKey(pending.charName)
+    const runtime = this.runtimeByGameId.get(ticket.gameId)
+    const dir = this.games.getGameById(ticket.gameId)
+    if (
+      this.shuttingDown ||
+      this.closingGameIds.has(ticket.gameId) ||
+      runtime === undefined ||
+      runtime.nodeId !== requestingNodeId ||
+      dir === null
+    ) {
+      await this.releaseLockByToken(pending.charName, pending.lockToken)
+      throw new RealmDomainError(
+        this.shuttingDown ? 'SERVER_FULL' : 'GAME_NOT_FOUND',
+        this.shuttingDown
+          ? 'Realm server is shutting down'
+          : this.closingGameIds.has(ticket.gameId)
+            ? 'Game is closing'
+            : 'Game is no longer active on requesting node',
+        this.shuttingDown ? 503 : 404,
+      )
+    }
+    if (dir.locked) {
+      await this.releaseLockByToken(pending.charName, pending.lockToken)
+      throw new RealmDomainError(
+        'BAD_REQUEST',
+        `Game "${dir.name}" is locked by administrator`,
+        409,
+        { apiCode: 'ROOM_LOCKED' },
+      )
+    }
+
+    let activeCount = 0
+    for (const c of this.clientsByKey.values()) {
+      if (c.gameId === ticket.gameId) activeCount++
+    }
+    for (const acc of this.acceptedJoinsByChar.values()) {
+      if (acc.gameId === ticket.gameId && !acc.cancelled) activeCount++
+    }
+    if (activeCount >= dir.maxPlayers) {
+      await this.releaseLockByToken(pending.charName, pending.lockToken)
+      throw new RealmDomainError('GAME_FULL', `Game "${dir.name}" is full`, 409)
+    }
+
+    const clientId = this.allocateClientId()
+    let releasePromise: Promise<void> | null = null
+    const acceptedEntry: AcceptedPendingAttachEntry = {
+      gameId: ticket.gameId,
+      clientId,
+      workerId: runtime.workerId,
+      charName: pending.charName,
+      accountName: pending.accountName,
+      lockToken: pending.lockToken,
+      cancelled: false,
+      releaseLockOnce: () => {
+        if (releasePromise !== null) return releasePromise
+        if (this.acceptedJoinsByChar.get(charKey) === acceptedEntry) {
+          this.acceptedJoinsByChar.delete(charKey)
+        }
+        releasePromise = this.trackLockRelease(
+          (async () => {
+            const barrier = this.crashRecoveryBarrierByChar.get(charKey)
+            if (barrier !== undefined) await barrier.catch(() => {})
+            await this.releaseLockByToken(pending.charName, pending.lockToken)
+          })(),
+        )
+        return releasePromise
+      },
+    }
+    this.acceptedJoinsByChar.set(charKey, acceptedEntry)
+
+    try {
+      // Zero stale reads: wait for any prior in-flight save before loading .d2s!
+      await this.saveCoordinator.waitForChar(pending.charName)
+      const rec = await this.storage.characters.get(pending.charName)
+      if (rec === null) {
+        throw new RealmDomainError(
+          'CHARACTER_NOT_FOUND',
+          `Character "${pending.charName}" not found`,
+          404,
+        )
+      }
+
+      const nowMs = Date.now()
+      const leaseExpiresAt = nowMs + this.leaseTtlMs
+      let refreshedLock: CharacterLockInfo | null
+      if (this.storage.locks.renewCharLock !== undefined) {
+        refreshedLock = await this.storage.locks.renewCharLock(
+          pending.charName,
+          pending.lockToken,
+          leaseExpiresAt,
+          pending.fencingEpoch,
+          requestingNodeId,
+        )
+      } else {
+        refreshedLock = await this.storage.locks.getCharLock(pending.charName)
+      }
+
+      const dirAfter = this.games.getGameById(ticket.gameId)
+      const runtimeAfter = this.runtimeByGameId.get(ticket.gameId)
+      if (
+        acceptedEntry.cancelled ||
+        this.shuttingDown ||
+        this.closingGameIds.has(ticket.gameId) ||
+        runtimeAfter === undefined ||
+        runtimeAfter.nodeId !== requestingNodeId ||
+        dirAfter === null ||
+        dirAfter.locked ||
+        refreshedLock === null ||
+        refreshedLock.lockToken !== pending.lockToken ||
+        refreshedLock.pendingAdminHold === true ||
+        refreshedLock.state === 'admin_maintenance'
+      ) {
+        if (this.shuttingDown) {
+          throw new RealmDomainError('SERVER_FULL', 'Realm server is shutting down', 503)
+        }
+        if (dirAfter?.locked) {
+          throw new RealmDomainError(
+            'BAD_REQUEST',
+            `Game "${dirAfter.name}" is locked by administrator`,
+            409,
+            { apiCode: 'ROOM_LOCKED' },
+          )
+        }
+        if (
+          acceptedEntry.cancelled ||
+          refreshedLock === null ||
+          refreshedLock.pendingAdminHold === true ||
+          refreshedLock.state === 'admin_maintenance'
+        ) {
+          throw new RealmDomainError(
+            'CHARACTER_LOCKED',
+            `Character "${pending.charName}" join was cancelled for maintenance`,
+            409,
+          )
+        }
+        throw new RealmDomainError('GAME_NOT_FOUND', 'Game is no longer active', 404)
+      }
+
+      const fencingEpoch =
+        refreshedLock.fencingEpoch ?? pending.fencingEpoch ?? rec.meta.fencingEpoch ?? 1
+      if (this.acceptedJoinsByChar.get(charKey) === acceptedEntry) {
+        this.acceptedJoinsByChar.delete(charKey)
+      }
+
+      let resolveRemoteUnlock!: () => void
+      const remoteUnlockDone = new Promise<void>((res) => {
+        resolveRemoteUnlock = res
+      })
+      const key = makeClientKey(ticket.gameId, clientId)
+      const remoteSink: GameClientWsSink = {
+        sendS2c: () => {},
+        close: (_code, closeReason) => {
+          if (!entry.disconnecting && this.controlHub !== null) {
+            void this.controlHub
+              .kickClientOnNode(ticket.gameId, clientId, closeReason)
+              .catch(() => {})
+          }
+        },
+      }
+      const entry: ActiveClientEntry = {
+        gameId: ticket.gameId,
+        clientId,
+        workerId: runtimeAfter.workerId,
+        nodeId: requestingNodeId,
+        fencingEpoch,
+        leaseExpiresAt,
+        charName: pending.charName,
+        accountName: pending.accountName,
+        address: clientIp,
+        charClass: rec.meta.summary.charClass,
+        level: rec.meta.summary.level,
+        areaId: 1,
+        rttMs: 0,
+        lockToken: pending.lockToken,
+        lockState: 'pending',
+        lockTransitionPromise: null,
+        lockReleasePromise: null,
+        attachedToWorker: true,
+        socketClosed: false,
+        cancelledBeforeAttach: false,
+        attachPromise: null,
+        entered: false,
+        connectedAt: nowMs,
+        logonTimer: null,
+        inGrace: false,
+        disconnectedAt: null,
+        graceTimer: null,
+        disconnecting: false,
+        kickInProgressCount: 0,
+        remoteUnlockDone,
+        resolveRemoteUnlock,
+        sink: remoteSink,
+      }
+      this.clientsByKey.set(key, entry)
+      this.clientByChar.set(charKey, entry)
+
+      const d2sBase64 = Buffer.from(
+        rec.d2sBytes.buffer,
+        rec.d2sBytes.byteOffset,
+        rec.d2sBytes.byteLength,
+      ).toString('base64')
+
+      return {
+        gameId: ticket.gameId,
+        clientId,
+        charName: pending.charName,
+        accountName: pending.accountName,
+        charClass: rec.meta.summary.charClass,
+        gameToken: ticket.gameToken,
+        playerData: ticket.playerData,
+        lockToken: pending.lockToken,
+        fencingEpoch,
+        leaseExpiresAt,
+        leaseTtlMs: this.leaseTtlMs,
+        playerInfoFileTime: rec.meta.playerInfoFileTime,
+        d2sBase64,
+        paused: this.pausedGameIds.has(ticket.gameId),
+        sandbox: this.sandboxGameIds.has(ticket.gameId),
+      }
+    } catch (err) {
+      acceptedEntry.cancelled = true
+      await acceptedEntry.releaseLockOnce()
+      throw err
+    }
+  }
+
+  /** Audit C5: 1-arg resume bearer-token & ban check matching `GameWsBackend.authenticateResumeAccount`. */
+  async handleRemoteValidateResumeAuth(
+    _requestingNodeId: string,
+    sessionToken: string,
+  ): Promise<{ readonly ok: true; readonly accountName: string }> {
+    const { accountName } = await this.authenticateResumeAccount(sessionToken)
+    return { ok: true, accountName }
+  }
+
+  /**
+   * Handles a remote `save_char` RPC from a stateless Game Node:
+   * - Suppresses saves for sandboxed rooms (`sandboxGameIds`).
+   * - Enforces monotonic `saveSeq` per `(charKey, fencingEpoch)` (Audit I7).
+   * - Routes through `SaveCoordinator` with `expectedFencingEpoch` + `expectedLockToken` so stale
+   *   epochs fail closed with `STALE_EPOCH` without overwriting newer progress.
+   */
+  async handleRemoteSaveChar(
+    nodeId: string,
+    req: RemoteSaveCharRequest,
+  ): Promise<RemoteSaveCharResponse> {
+    if (
+      typeof req.charName !== 'string' ||
+      req.charName.trim().length === 0 ||
+      typeof req.lockToken !== 'string' ||
+      req.lockToken.length === 0 ||
+      typeof req.fencingEpoch !== 'number' ||
+      !Number.isSafeInteger(req.fencingEpoch) ||
+      req.fencingEpoch < 1 ||
+      typeof req.saveSeq !== 'number' ||
+      !Number.isSafeInteger(req.saveSeq) ||
+      req.saveSeq < 1 ||
+      typeof req.d2sBase64 !== 'string' ||
+      req.d2sBase64.length === 0
+    ) {
+      return {
+        ok: false,
+        code: 'STALE_EPOCH',
+        message: 'Invalid remote save_char fencing parameters',
+      }
+    }
+
+    const runtime = this.runtimeByGameId.get(req.gameId)
+    if (runtime !== undefined && runtime.nodeId !== undefined && runtime.nodeId !== nodeId) {
+      return {
+        ok: false,
+        code: 'STALE_EPOCH',
+        message: `Save originated from non-owning node "${nodeId}"`,
+      }
+    }
+
+    const charKey = canonicalRealmKey(req.charName)
+    const seqKey = makeCharEpochKey(charKey, req.fencingEpoch)
+    const entry = this.clientsByKey.get(makeClientKey(req.gameId, req.clientId))
+    const byChar = this.clientByChar.get(charKey)
+    let isSandboxed = this.sandboxGameIds.has(req.gameId) || this.sandboxedCharEpochs.has(seqKey)
+
+    if (entry !== undefined) {
+      if (
+        entry.nodeId !== nodeId ||
+        entry.lockToken !== req.lockToken ||
+        entry.fencingEpoch !== req.fencingEpoch ||
+        canonicalRealmKey(entry.charName) !== charKey
+      ) {
+        return {
+          ok: false,
+          code: 'STALE_EPOCH',
+          message: `Character "${req.charName}" lock token or fencing epoch mismatch`,
+        }
+      }
+    } else if (byChar !== undefined) {
+      if (
+        byChar.nodeId !== nodeId ||
+        byChar.lockToken !== req.lockToken ||
+        byChar.fencingEpoch !== req.fencingEpoch
+      ) {
+        return {
+          ok: false,
+          code: 'STALE_EPOCH',
+          message: `Character "${req.charName}" lock token or fencing epoch mismatch`,
+        }
+      }
+      if (this.sandboxGameIds.has(byChar.gameId)) {
+        isSandboxed = true
+      }
+    } else {
+      // Post-`game_closed` draining save where neither `entry` nor `byChar` exists: verify
+      // ownership, `lockToken`, and `fencingEpoch` against the persisted lock before checking
+      // `lastAcceptedSaveSeqByCharEpoch` or touching `SaveCoordinator`.
+      let curLock: CharacterLockInfo | null
+      try {
+        curLock = await this.storage.locks.getCharLock(req.charName)
+      } catch (err) {
+        if (err instanceof RealmDomainError && err.httpStatus < 500) {
+          return {
+            ok: false,
+            code: 'STALE_EPOCH',
+            message: err.message,
+          }
+        }
+        return {
+          ok: false,
+          code: 'STORAGE_ERROR',
+          message: err instanceof Error ? err.message : 'Failed to verify character lock',
+        }
+      }
+      if (
+        curLock === null ||
+        curLock.state === 'admin_maintenance' ||
+        curLock.nodeId !== nodeId ||
+        curLock.lockToken !== req.lockToken ||
+        curLock.fencingEpoch !== req.fencingEpoch
+      ) {
+        return {
+          ok: false,
+          code: 'STALE_EPOCH',
+          message: `Character "${req.charName}" lock token or fencing epoch mismatch`,
+        }
+      }
+      if (
+        (curLock.gameId !== undefined && this.sandboxGameIds.has(curLock.gameId)) ||
+        this.sandboxedCharEpochs.has(seqKey)
+      ) {
+        isSandboxed = true
+      }
+    }
+
+    if (isSandboxed) {
+      this.logger.info('game-manager', 'Suppressed remote save_char for sandboxed game', {
+        nodeId,
+        gameId: req.gameId,
+        charName: req.charName,
+        fencingEpoch: req.fencingEpoch,
+        reason: req.reason,
+      })
+      return { ok: true, suppressed: true }
+    }
+
+    let d2sBytes: Uint8Array
+    try {
+      d2sBytes = decodeBytesBase64(req.d2sBase64)
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'CORRUPT_SAVE',
+        message: `Invalid d2sBase64 payload: ${err instanceof Error ? err.message : String(err)}`,
+      }
+    }
+
+    const prevAcceptedSeq = this.lastAcceptedSaveSeqByCharEpoch.get(seqKey)
+    if (prevAcceptedSeq !== undefined && req.saveSeq <= prevAcceptedSeq) {
+      return { ok: true, superseded: true }
+    }
+
+    // Registered synchronously (before any await) so every `clearSaveSeqForCharEpoch` call that
+    // runs while this handler is suspended is observed below.
+    let inFlight = this.inFlightRemoteSavesByCharEpoch.get(seqKey)
+    if (inFlight === undefined) {
+      inFlight = { count: 0, lockReleased: false }
+      this.inFlightRemoteSavesByCharEpoch.set(seqKey, inFlight)
+    }
+    inFlight.count++
+
+    let res: SaveExecutionResult
+    try {
+      const savePromise = this.saveCoordinator.enqueueSave({
+        gameId: req.gameId,
+        charName: req.charName,
+        accountName: req.accountName,
+        d2sBytes,
+        reason: req.reason,
+        expectedFencingEpoch: req.fencingEpoch,
+        expectedLockToken: req.lockToken,
+        saveSeq: req.saveSeq,
+      })
+      const closingSaves = this.closingSavePromisesByGameId.get(req.gameId)
+      if (closingSaves !== undefined) {
+        closingSaves.push(savePromise)
+      }
+      res = await savePromise
+    } finally {
+      inFlight.count--
+      if (inFlight.count <= 0 && this.inFlightRemoteSavesByCharEpoch.get(seqKey) === inFlight) {
+        this.inFlightRemoteSavesByCharEpoch.delete(seqKey)
+      }
+    }
+    if (res.superseded === true) {
+      return { ok: true, superseded: true }
+    }
+    if (res.ok) {
+      // Storage accepted the write under `(fencingEpoch, lockToken)`, so the lock was held at
+      // write time. Record the sequence for as long as the lock stays held, including after
+      // `game_closed` evicted the client entry while the node is still draining saves; otherwise
+      // a late replay of an older `saveSeq` could overwrite these bytes. Skip only when a lock
+      // release cleared this epoch while the handler was suspended, which would leave a dead key
+      // (Rev-B I6).
+      if (!inFlight.lockReleased) {
+        const latest = this.lastAcceptedSaveSeqByCharEpoch.get(seqKey) ?? 0
+        if (req.saveSeq > latest) {
+          this.lastAcceptedSaveSeqByCharEpoch.set(seqKey, req.saveSeq)
+        }
+      }
+      return {
+        ok: true,
+        ...(res.backupVersionId !== undefined ? { backupVersionId: res.backupVersionId } : {}),
+      }
+    }
+    if (res.staleEpoch === true) {
+      return {
+        ok: false,
+        code: 'STALE_EPOCH',
+        message: res.errorMessage ?? 'Stale fencing epoch',
+      }
+    }
+    const errMsg = res.errorMessage ?? 'Failed to persist character save'
+    const isCorrupt =
+      res.attempts === 1 &&
+      res.retries === 0 &&
+      /d2s|checksum|magic|version|corrupt|byte|truncated/i.test(errMsg)
+    return {
+      ok: false,
+      code: isCorrupt ? 'CORRUPT_SAVE' : 'STORAGE_ERROR',
+      message: errMsg,
+    }
+  }
+
+  /** Renews active/grace character leases for `nodeId` in a single atomic batch transaction. */
+  async handleRemoteRenewLeases(
+    nodeId: string,
+    req: RemoteRenewLeasesRequest,
+  ): Promise<RemoteRenewLeasesResponse> {
+    const nowMs = Date.now()
+    const newLeaseExpiresAt = nowMs + this.leaseTtlMs
+    if (req.leases.length === 0) {
+      return { results: [], serverTimeMs: nowMs }
+    }
+
+    // Rev-B C2: verify each lease belongs to an active, node-owned room & matching client entry
+    // before touching storage so orphaned ghost rooms after a heartbeat-timeout reconnect are
+    // immediately fenced and evicted with `LOCK_MISSING`.
+    const out: RemoteRenewLeaseItemResult[] = req.leases.map((item) => ({
+      charName: item.charName,
+      ok: false,
+      code: 'LOCK_MISSING',
+    }))
+    const items: RenewCharLockBatchItem[] = []
+    const eligibleIndices: number[] = []
+    for (let i = 0; i < req.leases.length; i++) {
+      const item = req.leases[i]!
+      const ownsGame = this.runtimeByGameId.get(item.gameId)?.nodeId === nodeId
+      const active = this.clientsByKey.get(makeClientKey(item.gameId, item.clientId))
+      const matchesClient =
+        active !== undefined &&
+        active.nodeId === nodeId &&
+        active.lockToken === item.lockToken &&
+        active.fencingEpoch === item.fencingEpoch &&
+        active.lockState !== 'released'
+      if (!ownsGame || !matchesClient) {
+        continue
+      }
+      eligibleIndices.push(i)
+      items.push({
+        charName: item.charName,
+        lockToken: item.lockToken,
+        fencingEpoch: item.fencingEpoch,
+        nodeId,
+        newLeaseExpiresAt,
+      })
+    }
+    if (items.length === 0) {
+      return { results: out, serverTimeMs: nowMs }
+    }
+
+    let batchRes: readonly RenewCharLockBatchResult[]
+    if (this.storage.locks.renewCharLocksBatch !== undefined) {
+      batchRes = await this.storage.locks.renewCharLocksBatch(items)
+    } else if (this.storage.locks.renewCharLock !== undefined) {
+      const fallback: RenewCharLockBatchResult[] = []
+      for (const item of items) {
+        try {
+          const updated = await this.storage.locks.renewCharLock(
+            item.charName,
+            item.lockToken,
+            item.newLeaseExpiresAt,
+            item.fencingEpoch,
+            item.nodeId,
+          )
+          fallback.push({
+            charName: item.charName,
+            ok: true,
+            ...(updated.fencingEpoch !== undefined ? { fencingEpoch: updated.fencingEpoch } : {}),
+            ...(updated.leaseExpiresAt !== undefined
+              ? { leaseExpiresAt: updated.leaseExpiresAt }
+              : {}),
+          })
+        } catch (err) {
+          const code =
+            err instanceof RealmDomainError && err.code === 'STALE_EPOCH'
+              ? 'STALE_EPOCH'
+              : err instanceof RealmDomainError && err.code === 'CHARACTER_LOCKED'
+                ? 'ADMIN_HOLD'
+                : 'LOCK_TOKEN_MISMATCH'
+          fallback.push({ charName: item.charName, ok: false, code })
+        }
+      }
+      batchRes = fallback
+    } else {
+      batchRes = items.map((item) => ({
+        charName: item.charName,
+        ok: true,
+        leaseExpiresAt: newLeaseExpiresAt,
+      }))
+    }
+
+    for (let i = 0; i < batchRes.length; i++) {
+      const r = batchRes[i]!
+      const origIdx = eligibleIndices[i]!
+      const orig = req.leases[origIdx]!
+      if (r.ok) {
+        const entry = this.clientsByKey.get(makeClientKey(orig.gameId, orig.clientId))
+        if (
+          entry !== undefined &&
+          entry.nodeId === nodeId &&
+          entry.lockToken === orig.lockToken &&
+          entry.fencingEpoch === orig.fencingEpoch
+        ) {
+          entry.leaseExpiresAt = r.leaseExpiresAt ?? newLeaseExpiresAt
+        }
+      }
+      out[origIdx] = {
+        charName: r.charName,
+        ok: r.ok,
+        ...(r.code !== undefined ? { code: r.code } : {}),
+        ...(r.leaseExpiresAt !== undefined ? { leaseExpiresAt: r.leaseExpiresAt } : {}),
+        ...(r.ok ? { leaseTtlMs: this.leaseTtlMs } : {}),
+      }
+    }
+    return { results: out, serverTimeMs: nowMs }
+  }
+
+  /** Releases a remote pending join lock if the Game Node cancelled before attaching to worker. */
+  async handleRemoteClientCancelJoin(
+    nodeId: string,
+    req: NodeToControlRpcMap['client_cancel_join']['req'],
+  ): Promise<{ readonly released: boolean }> {
+    const key = makeClientKey(req.gameId, req.clientId)
+    const entry = this.clientsByKey.get(key)
+    if (
+      entry !== undefined &&
+      entry.lockToken === req.lockToken &&
+      entry.fencingEpoch === req.fencingEpoch &&
+      (entry.nodeId === undefined || entry.nodeId === nodeId)
+    ) {
+      const preCapturedGame = this.games.getGameById(req.gameId)
+      this.games.removePlayer(req.gameId, entry.charName)
+      entry.disconnecting = true
+      this.removeActiveClientEntry(entry, preCapturedGame)
+      await this.releaseClientLockOnce(entry)
+      return { released: true }
+    }
+    const curLock = await this.storage.locks.getCharLock(req.charName).catch(() => undefined)
+    if (
+      curLock !== undefined &&
+      curLock !== null &&
+      curLock.lockToken === req.lockToken &&
+      curLock.fencingEpoch === req.fencingEpoch &&
+      (curLock.nodeId === undefined || curLock.nodeId === nodeId)
+    ) {
+      this.clearSaveSeqForCharEpoch(req.charName, curLock.fencingEpoch)
+      await this.releaseLockByToken(req.charName, req.lockToken)
+      this.clearSaveSeqForCharEpoch(req.charName, curLock.fencingEpoch)
+      this.wakeRemoteUnlockWaiters(req.charName, req.lockToken)
+      return { released: true }
+    }
+    if (
+      curLock !== undefined &&
+      (curLock === null ||
+        curLock.state === 'admin_maintenance' ||
+        curLock.fencingEpoch !== req.fencingEpoch)
+    ) {
+      this.clearSaveSeqForCharEpoch(req.charName, req.fencingEpoch)
+    }
+    if (curLock !== undefined && (curLock === null || curLock.state === 'admin_maintenance')) {
+      this.wakeRemoteUnlockWaiters(req.charName)
+    }
+    return { released: false }
+  }
+
+  /** Releases a remote character lock strictly AFTER Game Node drained its `RemoteSaveQueue`. */
+  async handleRemoteClientLeftUnlock(
+    nodeId: string,
+    req: NodeToControlRpcMap['client_left_unlock']['req'],
+  ): Promise<{ readonly released: boolean }> {
+    const key = makeClientKey(req.gameId, req.clientId)
+    const byChar = this.clientByChar.get(canonicalRealmKey(req.charName))
+    const entry =
+      this.clientsByKey.get(key) ??
+      (byChar !== undefined &&
+      byChar.gameId === req.gameId &&
+      byChar.lockToken === req.lockToken &&
+      byChar.fencingEpoch === req.fencingEpoch
+        ? byChar
+        : undefined)
+
+    if (
+      entry !== undefined &&
+      entry.lockToken === req.lockToken &&
+      entry.fencingEpoch === req.fencingEpoch &&
+      (entry.nodeId === undefined || entry.nodeId === nodeId)
+    ) {
+      const preCapturedGame = this.games.getGameById(req.gameId)
+      this.games.removePlayer(req.gameId, entry.charName)
+      entry.disconnecting = true
+      this.removeActiveClientEntry(entry, preCapturedGame)
+      await this.releaseClientLockOnce(entry)
+      return { released: true }
+    }
+
+    // Entry may already have been removed by `leave_game` / `game_closed`; verify exact lockToken + nodeId + fencingEpoch.
+    await this.saveCoordinator.waitForChar(req.charName)
+    const curLock = await this.storage.locks.getCharLock(req.charName).catch(() => undefined)
+    if (
+      curLock !== undefined &&
+      curLock !== null &&
+      curLock.lockToken === req.lockToken &&
+      curLock.fencingEpoch === req.fencingEpoch &&
+      (curLock.nodeId === undefined || curLock.nodeId === nodeId)
+    ) {
+      this.clearSaveSeqForCharEpoch(req.charName, curLock.fencingEpoch)
+      await this.releaseLockByToken(req.charName, req.lockToken)
+      this.clearSaveSeqForCharEpoch(req.charName, curLock.fencingEpoch)
+      this.wakeRemoteUnlockWaiters(req.charName, req.lockToken)
+      return { released: true }
+    }
+    if (
+      curLock !== undefined &&
+      (curLock === null ||
+        curLock.state === 'admin_maintenance' ||
+        curLock.fencingEpoch !== req.fencingEpoch)
+    ) {
+      this.clearSaveSeqForCharEpoch(req.charName, req.fencingEpoch)
+    }
+    if (curLock !== undefined && (curLock === null || curLock.state === 'admin_maintenance')) {
+      this.wakeRemoteUnlockWaiters(req.charName)
+    }
+    return { released: false }
+  }
+
+  /** Processes one-way lifecycle & feature events streamed from a remote Game Node. */
+  handleRemoteNodeEvent(nodeId: string, payload: NodeToControlEventPayload): void {
+    if (payload.event === 'heartbeat') return
+    if (payload.event === 'worker_crash') {
+      void this.handleRemoteWorkerCrash(nodeId, payload)
+      return
+    }
+    // Rev-B I7: enforce owning `nodeId` for ALL `gameId`-scoped remote node events.
+    if (this.runtimeByGameId.get(payload.gameId)?.nodeId !== nodeId) {
+      this.logger.warn('game-manager', 'Ignored remote node event for unowned or unknown game', {
+        nodeId,
+        event: payload.event,
+        gameId: payload.gameId,
+      })
+      return
+    }
+    switch (payload.event) {
+      case 'enter_game': {
+        const byKey = this.clientsByKey.get(makeClientKey(payload.gameId, payload.clientId))
+        const byChar = this.clientByChar.get(canonicalRealmKey(payload.info.charName))
+        const entry =
+          (byKey !== undefined && byKey.nodeId === nodeId ? byKey : undefined) ??
+          (byChar !== undefined && byChar.gameId === payload.gameId && byChar.nodeId === nodeId
+            ? byChar
+            : undefined)
+        if (entry === undefined) break
+        const wasEntered = entry.entered
+        entry.entered = true
+        entry.charClass = payload.info.charClass
+        entry.level = payload.info.level
+        entry.areaId = payload.areaId
+        const validClass = (
+          payload.info.charClass >= 0 && payload.info.charClass <= 6 ? payload.info.charClass : 0
+        ) as CharClassId
+        try {
+          this.games.addPlayer(payload.gameId, {
+            name: entry.charName,
+            accountName: entry.accountName,
+            charClass: validClass,
+            level: payload.info.level,
+          })
+        } catch (err) {
+          this.logger.warn('game-manager', 'Failed adding remote entered player to directory', {
+            nodeId,
+            gameId: payload.gameId,
+            charName: entry.charName,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        }
+        if (!wasEntered) {
+          this.emitPlayerEnteredGame(entry, this.games.getGameById(payload.gameId))
+        }
+        if (entry.lockState === 'pending') {
+          const leaseExpiresAt = Date.now() + this.leaseTtlMs
+          const transitionTask = this.storage.locks
+            .transitionCharLock(entry.charName, entry.lockToken, {
+              state: 'ingame',
+              owner: 'game',
+              gameId: payload.gameId,
+              workerId: payload.workerId,
+              nodeId,
+              leaseExpiresAt,
+            })
+            .then(() => {
+              if (entry.lockState === 'pending') {
+                entry.lockState = 'ingame'
+                entry.leaseExpiresAt = leaseExpiresAt
+              }
+              if (entry.lockTransitionPromise === transitionTask) {
+                entry.lockTransitionPromise = null
+              }
+            })
+            .catch((err: unknown) => {
+              if (entry.lockTransitionPromise === transitionTask) {
+                entry.lockTransitionPromise = null
+              }
+              if (entry.lockState === 'released' || entry.disconnecting) return
+              this.logger.error(
+                'game-manager',
+                'Failed to transition remote character lock to ingame; kicking client on node',
+                {
+                  nodeId,
+                  gameId: payload.gameId,
+                  charName: entry.charName,
+                  error: err instanceof Error ? err.message : String(err),
+                },
+              )
+              entry.disconnecting = true
+              void this.controlHub
+                ?.kickClientOnNode(payload.gameId, entry.clientId, 'Character lock transition failed')
+                .catch(() => {})
+            })
+          entry.lockTransitionPromise = transitionTask
+        }
+        break
+      }
+      case 'leave_game': {
+        const byKey = this.clientsByKey.get(makeClientKey(payload.gameId, payload.info.clientId))
+        const byChar = this.clientByChar.get(canonicalRealmKey(payload.info.charName))
+        const entry =
+          (byKey !== undefined && byKey.nodeId === nodeId ? byKey : undefined) ??
+          (byChar !== undefined && byChar.gameId === payload.gameId && byChar.nodeId === nodeId
+            ? byChar
+            : undefined)
+        const preCapturedGame = this.games.getGameById(payload.gameId)
+        this.games.removePlayer(payload.gameId, entry?.charName ?? payload.info.charName)
+        if (entry !== undefined) {
+          // Do NOT unlock early on one-way `leave_game`; await `client_left_unlock` RPC which
+          // arrives strictly AFTER the Game Node's `RemoteSaveQueue` drains the final save!
+          entry.disconnecting = true
+          this.emitPlayerLeftGameIfEntered(entry, preCapturedGame)
+        }
+        break
+      }
+      case 'update_ladder': {
+        if (this.sandboxGameIds.has(payload.gameId)) {
+          this.logger.info('game-manager', 'Suppressed remote update_ladder for sandboxed game', {
+            nodeId,
+            gameId: payload.gameId,
+            charName: payload.info.charName,
+          })
+          break
+        }
+        void this.ladder.updateFromKernel(payload.info).catch((err: unknown) => {
+          this.logger.error('game-manager', 'Failed to update ladder from remote node event', {
+            nodeId,
+            gameId: payload.gameId,
+            charName: payload.info.charName,
+            error: err instanceof Error ? err.message : String(err),
+          })
+        })
+        break
+      }
+      case 'level_up': {
+        const entry = this.clientByChar.get(canonicalRealmKey(payload.info.charName))
+        if (entry !== undefined && entry.gameId === payload.gameId && entry.nodeId === nodeId) {
+          entry.level = payload.info.level
+        }
+        this.games.updatePlayerLevel(payload.gameId, payload.info.charName, payload.info.level)
+        break
+      }
+      case 'save_unchanged': {
+        if (this.runtimeByGameId.has(payload.gameId)) {
+          this.saveCoordinator.recordSaveActivity(payload.gameId)
+        }
+        break
+      }
+      case 'game_closed': {
+        const meta = this.runtimeByGameId.get(payload.gameId)
+        const preCapturedGame = this.games.getGameById(payload.gameId)
+        this.latchSandboxedCharEpochsForGame(payload.gameId)
+        this.runtimeByGameId.delete(payload.gameId)
+        this.sandboxGameIds.delete(payload.gameId)
+        this.confirmedSandboxGameIds.delete(payload.gameId)
+        this.roomControlQueueByGameId.delete(payload.gameId)
+        this.initialMaxPlayersByGameId.delete(payload.gameId)
+        this.pausedGameIds.delete(payload.gameId)
+        this.saveCoordinator.removeGame(payload.gameId)
+        this.games.removeGame(payload.gameId)
+
+        for (const set of this.inFlightJoinsByChar.values()) {
+          for (const inf of set) {
+            if (inf.gameId === payload.gameId) inf.cancelled = true
+          }
+        }
+        for (const acc of Array.from(this.acceptedJoinsByChar.values())) {
+          if (acc.gameId !== payload.gameId) continue
+          acc.cancelled = true
+          void this.trackLockRelease(acc.releaseLockOnce())
+        }
+        for (const [sid, pending] of Array.from(this.pendingTickets.entries())) {
+          if (pending.gameId !== payload.gameId) continue
+          pending.consumedOrCancelled = true
+          this.pendingTickets.delete(sid)
+          this.sessions.revokeGameJoinToken(sid)
+          this.clearSaveSeqForCharEpoch(pending.charName, pending.fencingEpoch)
+          void this.trackLockRelease(
+            this.releaseLockByToken(pending.charName, pending.lockToken).finally(() => {
+              this.clearSaveSeqForCharEpoch(pending.charName, pending.fencingEpoch)
+            }),
+          )
+        }
+        for (const [, entry] of Array.from(this.clientsByKey.entries())) {
+          if (entry.gameId !== payload.gameId) continue
+          entry.disconnecting = true
+          this.removeActiveClientEntry(entry, preCapturedGame)
+        }
+
+        this.logger.info('game-manager', 'Closed remote realm game', {
+          nodeId,
+          gameId: payload.gameId,
+          gameName: meta?.name,
+          workerId: payload.workerId,
+          totalEnter: payload.info.totalEnter,
+          lifeSeconds: payload.info.lifeSeconds,
+        })
+        break
+      }
+      case 'room_control_state': {
+        this.handleWorkerRoomControlState(
+          payload.gameId,
+          payload.paused,
+          payload.sandbox,
+          payload.locked,
+          payload.maxPlayers,
+          payload.slowMo,
+        )
+        break
+      }
+      case 'world_event_soj_sold': {
+        this.handleWorkerWorldEventSojSold(payload)
+        break
+      }
+      case 'ingame_whisper': {
+        const entry = this.clientsByKey.get(makeClientKey(payload.gameId, payload.clientId))
+        if (
+          entry !== undefined &&
+          entry.nodeId === nodeId &&
+          typeof payload.clientIp === 'string' &&
+          payload.clientIp.length > 0 &&
+          payload.clientIp !== 'unknown'
+        ) {
+          entry.address = payload.clientIp
+        }
+        this.handleWorkerInGameWhisper(payload)
+        break
+      }
+      case 'lease_kicked': {
+        const key = makeClientKey(payload.gameId, payload.clientId)
+        const byKey = this.clientsByKey.get(key)
+        const byChar = this.clientByChar.get(canonicalRealmKey(payload.charName))
+        const entry =
+          (byKey !== undefined && byKey.nodeId === nodeId ? byKey : undefined) ??
+          (byChar !== undefined && byChar.gameId === payload.gameId && byChar.nodeId === nodeId
+            ? byChar
+            : undefined)
+        if (entry !== undefined) {
+          if (
+            entry.nodeId !== nodeId ||
+            entry.lockToken !== payload.lockToken ||
+            entry.fencingEpoch !== payload.fencingEpoch
+          ) {
+            this.logger.warn(
+              'game-manager',
+              'Ignored remote lease_kicked with mismatched nodeId, lockToken, or fencingEpoch',
+              {
+                nodeId,
+                gameId: payload.gameId,
+                clientId: payload.clientId,
+                charName: payload.charName,
+              },
+            )
+            break
+          }
+          const preCapturedGame = this.games.getGameById(payload.gameId)
+          this.games.removePlayer(payload.gameId, entry.charName)
+          entry.disconnecting = true
+          this.removeActiveClientEntry(entry, preCapturedGame)
+          void this.releaseClientLockOnce(entry)
+        } else {
+          void this.trackLockRelease(
+            (async () => {
+              await this.saveCoordinator.waitForChar(payload.charName)
+              const curLock = await this.storage.locks.getCharLock(payload.charName).catch(() => undefined)
+              if (
+                curLock !== undefined &&
+                curLock !== null &&
+                curLock.nodeId === nodeId &&
+                curLock.lockToken === payload.lockToken &&
+                curLock.fencingEpoch === payload.fencingEpoch
+              ) {
+                this.clearSaveSeqForCharEpoch(payload.charName, curLock.fencingEpoch)
+                await this.releaseLockByToken(payload.charName, payload.lockToken)
+                this.clearSaveSeqForCharEpoch(payload.charName, curLock.fencingEpoch)
+                if (this.runtimeByGameId.get(payload.gameId)?.nodeId === nodeId) {
+                  this.games.removePlayer(payload.gameId, payload.charName)
+                }
+                this.wakeRemoteUnlockWaiters(payload.charName, payload.lockToken)
+              } else if (curLock !== undefined) {
+                if (
+                  curLock === null ||
+                  curLock.state === 'admin_maintenance' ||
+                  curLock.fencingEpoch !== payload.fencingEpoch
+                ) {
+                  this.clearSaveSeqForCharEpoch(payload.charName, payload.fencingEpoch)
+                }
+                if (curLock === null || curLock.state === 'admin_maintenance') {
+                  this.wakeRemoteUnlockWaiters(payload.charName)
+                }
+              }
+            })(),
+          )
+        }
+        this.logger.warn('game-manager', 'Processed remote lease_kicked event from Game Node', {
+          nodeId,
+          gameId: payload.gameId,
+          clientId: payload.clientId,
+          charName: payload.charName,
+          fencingEpoch: payload.fencingEpoch,
+          reason: payload.reason,
+        })
+        break
+      }
+    }
+  }
+
+  private async handleRemoteWorkerCrash(
+    nodeId: string,
+    event: WorkerCrashEvent,
+  ): Promise<void> {
+    // Rev-B I7: filter `affectedGameSet` strictly to games owned by `nodeId`.
+    const affectedGameSet = new Set<number>()
+    for (const gid of event.affectedGameIds) {
+      if (this.runtimeByGameId.get(gid)?.nodeId === nodeId) {
+        affectedGameSet.add(gid)
+      }
+    }
+    if (affectedGameSet.size === 0) {
+      return
+    }
+
+    const locksToRecover = new Map<
+      string,
+      {
+        readonly charName: string
+        readonly lockToken: string
+        readonly fencingEpoch: number | undefined
+        readonly transitionPromise: Promise<void> | null
+        readonly entry?: ActiveClientEntry | undefined
+      }
+    >()
+
+    // Register crash-recovery barriers synchronously BEFORE any await (matching single-node `handleWorkerCrash`).
+    let resolveBarrier!: () => void
+    const barrierPromise = new Promise<void>((res) => {
+      resolveBarrier = res
+    })
+    const barrierChars = new Set<string>()
+    const registerBarrier = (charKey: string): void => {
+      const existing = this.crashRecoveryBarrierByChar.get(charKey)
+      if (existing !== undefined) {
+        this.crashRecoveryBarrierByChar.set(
+          charKey,
+          Promise.allSettled([existing, barrierPromise]).then(() => {}),
+        )
+      } else {
+        this.crashRecoveryBarrierByChar.set(charKey, barrierPromise)
+      }
+      barrierChars.add(charKey)
+    }
+
+    try {
+      const preCapturedGames = new Map<number, RealmGameRecord | null>()
+      for (const gid of affectedGameSet) {
+        preCapturedGames.set(gid, this.games.getGameById(gid))
+        this.latchSandboxedCharEpochsForGame(gid)
+      }
+      const crashedEntries: ActiveClientEntry[] = []
+
+      for (const [ckey, entry] of Array.from(this.clientsByKey.entries())) {
+        if (entry.nodeId !== nodeId || !affectedGameSet.has(entry.gameId)) continue
+        entry.disconnecting = true
+        entry.lockState = 'released'
+        this.clientsByKey.delete(ckey)
+        const charKey = canonicalRealmKey(entry.charName)
+        if (this.clientByChar.get(charKey) === entry) {
+          this.clientByChar.delete(charKey)
+        }
+        crashedEntries.push(entry)
+        registerBarrier(charKey)
+        locksToRecover.set(charKey, {
+          charName: entry.charName,
+          lockToken: entry.lockToken,
+          fencingEpoch: entry.fencingEpoch,
+          transitionPromise: entry.lockTransitionPromise,
+          entry,
+        })
+      }
+
+      for (const [charKey, acc] of Array.from(this.acceptedJoinsByChar.entries())) {
+        if (!affectedGameSet.has(acc.gameId)) continue
+        acc.cancelled = true
+        this.acceptedJoinsByChar.delete(charKey)
+        registerBarrier(charKey)
+        if (!locksToRecover.has(charKey)) {
+          locksToRecover.set(charKey, {
+            charName: acc.charName,
+            lockToken: acc.lockToken,
+            fencingEpoch: undefined,
+            transitionPromise: null,
+          })
+        }
+      }
+      for (const [charKey, set] of this.inFlightJoinsByChar.entries()) {
+        for (const inf of set) {
+          if (affectedGameSet.has(inf.gameId)) {
+            inf.cancelled = true
+            registerBarrier(charKey)
+          }
+        }
+      }
+
+      for (const [sid, pending] of Array.from(this.pendingTickets.entries())) {
+        if (pending.nodeId !== nodeId || !affectedGameSet.has(pending.gameId)) continue
+        pending.consumedOrCancelled = true
+        this.pendingTickets.delete(sid)
+        this.sessions.revokeGameJoinToken(sid)
+        const charKey = canonicalRealmKey(pending.charName)
+        registerBarrier(charKey)
+        if (!locksToRecover.has(charKey)) {
+          locksToRecover.set(charKey, {
+            charName: pending.charName,
+            lockToken: pending.lockToken,
+            fencingEpoch: pending.fencingEpoch,
+            transitionPromise: null,
+          })
+        }
+      }
+
+      for (const gid of affectedGameSet) {
+        this.runtimeByGameId.delete(gid)
+        this.sandboxGameIds.delete(gid)
+        this.confirmedSandboxGameIds.delete(gid)
+        this.roomControlQueueByGameId.delete(gid)
+        this.initialMaxPlayersByGameId.delete(gid)
+        this.pausedGameIds.delete(gid)
+        this.saveCoordinator.removeGame(gid)
+        this.games.removeGame(gid)
+      }
+      for (const entry of crashedEntries) {
+        this.emitPlayerLeftGameIfEntered(entry, preCapturedGames.get(entry.gameId) ?? null)
+      }
+
+      const nowMs = Date.now()
+      for (const item of locksToRecover.values()) {
+        try {
+          if (item.transitionPromise !== null) {
+            await item.transitionPromise.catch(() => {})
+          }
+          await this.saveCoordinator.waitForChar(item.charName)
+          await this.verifyOrRestoreCharacterD2s(item.charName, nowMs)
+          this.clearSaveSeqForCharEpoch(item.charName, item.fencingEpoch)
+          await this.releaseLockByToken(item.charName, item.lockToken)
+          this.clearSaveSeqForCharEpoch(item.charName, item.fencingEpoch)
+        } finally {
+          item.entry?.resolveRemoteUnlock?.()
+          this.wakeRemoteUnlockWaiters(item.charName, item.lockToken)
+        }
+      }
+
+      this.logger.error('game-manager', 'Completed remote Game Node worker crash recovery', {
+        alert: 'REMOTE_WORKER_CRASH_RECOVERED',
+        nodeId,
+        workerId: event.workerId,
+        exitCode: event.exitCode,
+        affectedGameIds: Array.from(affectedGameSet),
+        recoveredCount: locksToRecover.size,
+      })
+    } finally {
+      for (const charKey of barrierChars) {
+        if (this.crashRecoveryBarrierByChar.get(charKey) === barrierPromise) {
+          this.crashRecoveryBarrierByChar.delete(charKey)
+        }
+      }
+      resolveBarrier()
+    }
+  }
+
+  private cleanupNodeRuntimeAndTickets(
+    nodeId: string,
+    affectedGameIds: readonly number[],
+  ): void {
+    const affectedSet = new Set<number>(affectedGameIds)
+    for (const [gid, meta] of this.runtimeByGameId.entries()) {
+      if (meta.nodeId === nodeId) affectedSet.add(gid)
+    }
+
+    const preCapturedGames = new Map<number, RealmGameRecord | null>()
+    for (const gid of affectedSet) {
+      preCapturedGames.set(gid, this.games.getGameById(gid))
+      this.latchSandboxedCharEpochsForGame(gid)
+    }
+
+    // Cancel unconsumed pending join tickets & in-flight joins (zero Game Node ever received them).
+    for (const set of this.inFlightJoinsByChar.values()) {
+      for (const inf of set) {
+        if (inf.nodeId === nodeId || affectedSet.has(inf.gameId)) {
+          inf.cancelled = true
+        }
+      }
+    }
+    for (const acc of Array.from(this.acceptedJoinsByChar.values())) {
+      if (!affectedSet.has(acc.gameId)) continue
+      acc.cancelled = true
+      void this.trackLockRelease(acc.releaseLockOnce())
+    }
+    for (const [sid, pending] of Array.from(this.pendingTickets.entries())) {
+      if (pending.nodeId !== nodeId && !affectedSet.has(pending.gameId)) continue
+      pending.consumedOrCancelled = true
+      this.pendingTickets.delete(sid)
+      this.sessions.revokeGameJoinToken(sid)
+      this.clearSaveSeqForCharEpoch(pending.charName, pending.fencingEpoch)
+      void this.trackLockRelease(
+        this.releaseLockByToken(pending.charName, pending.lockToken).finally(() => {
+          this.clearSaveSeqForCharEpoch(pending.charName, pending.fencingEpoch)
+        }),
+      )
+    }
+
+    // Remove active clients hosted on this node from in-memory presence/directory.
+    for (const [, entry] of Array.from(this.clientsByKey.entries())) {
+      if (entry.nodeId !== nodeId && !affectedSet.has(entry.gameId)) continue
+      entry.disconnecting = true
+      this.removeActiveClientEntry(entry, preCapturedGames.get(entry.gameId) ?? null)
+    }
+
+    // Remove all games hosted on this node from directory & runtime maps.
+    for (const gid of affectedSet) {
+      this.runtimeByGameId.delete(gid)
+      this.sandboxGameIds.delete(gid)
+      this.confirmedSandboxGameIds.delete(gid)
+      this.roomControlQueueByGameId.delete(gid)
+      this.initialMaxPlayersByGameId.delete(gid)
+      this.pausedGameIds.delete(gid)
+      this.saveCoordinator.removeGame(gid)
+      this.games.removeGame(gid)
+    }
+  }
+
+  private async handleReclaimedLocks(
+    reclaimed: readonly ReclaimedLockEntry[],
+    nowMs: number,
+  ): Promise<void> {
+    for (let i = 0; i < reclaimed.length; i++) {
+      const item = reclaimed[i]!
+      const charKey = canonicalRealmKey(item.charName)
+      this.clearSaveSeqForCharEpoch(item.charName, item.previousEpoch)
+
+      // Clean any lingering in-memory client entry matching this reclaimed lock.
+      const active = this.clientByChar.get(charKey)
+      if (active !== undefined && active.lockToken === item.lockToken) {
+        const preCapturedGame = this.games.getGameById(active.gameId)
+        this.games.removePlayer(active.gameId, active.charName)
+        active.disconnecting = true
+        active.lockState = 'released'
+        this.removeActiveClientEntry(active, preCapturedGame)
+        active.resolveRemoteUnlock?.()
+      }
+
+      await this.saveCoordinator.waitForChar(item.charName)
+      this.clearSaveSeqForCharEpoch(item.charName, item.previousEpoch)
+      const check = await this.verifyOrRestoreCharacterD2s(item.charName, nowMs)
+      if (!check.d2sValid && check.restoredBackupId !== undefined) {
+        this.logger.error('game-manager', 'Restored corrupt .d2s from backup after cluster lock reclaim', {
+          alert: 'CORRUPT_SAVE_RESTORED',
+          charName: item.charName,
+          nodeId: item.nodeId,
+          restoredBackupId: check.restoredBackupId,
+        })
+      }
+      if (item.handedOffToAdmin) {
+        await this.notifyAdminHoldIfHandedOff(item.charName)
+      }
+      this.wakeRemoteUnlockWaiters(item.charName, item.lockToken)
+    }
+  }
+
+  /**
+   * Handles a Game Node heartbeat timeout / offline transition (Audit C4):
+   * - Cleans room directory, unconsumed pending tickets, and in-memory presence.
+   * - Reclaims ONLY locks whose `lease_expires_at <= nowMs` (NEVER `ignoreLeaseExpiry: true`!).
+   * - Unexpired locks remain protected until `runMaintenanceSweep` reclaims them after lease expiry.
+   */
+  async handleNodeOffline(
+    nodeId: string,
+    affectedGameIds: readonly number[],
+  ): Promise<void> {
+    this.cleanupNodeRuntimeAndTickets(nodeId, affectedGameIds)
+    const nowMs = Date.now()
+    if (this.storage.locks.forceReclaimExpiredOrNodeLocks !== undefined) {
+      const reclaimed = await this.storage.locks.forceReclaimExpiredOrNodeLocks({
+        nodeId,
+        expiredBeforeMs: nowMs,
+        nowMs,
+      })
+      if (reclaimed.length > 0) {
+        await this.handleReclaimedLocks(reclaimed, nowMs)
+      }
+    }
+    this.logger.warn('game-manager', 'Handled offline game node (lease-bounded reclamation)', {
+      nodeId,
+      affectedGameIds,
+    })
+  }
+
+  /**
+   * Handles a verified Game Node reboot with a distinct `nodeBootId` (Audit C4):
+   * Because a new `nodeBootId` proves the previous process is dead, immediately reclaims ALL
+   * locks held by `nodeId` (`ignoreLeaseExpiry: true`), bumping `fencing_epoch` and handing off
+   * any `pendingAdminHold` in-place to `admin_maintenance`.
+   */
+  async handleNodeRebooted(
+    nodeId: string,
+    prevGameIds: readonly number[],
+  ): Promise<void> {
+    this.cleanupNodeRuntimeAndTickets(nodeId, prevGameIds)
+    const nowMs = Date.now()
+    if (this.storage.locks.forceReclaimExpiredOrNodeLocks !== undefined) {
+      const reclaimed = await this.storage.locks.forceReclaimExpiredOrNodeLocks({
+        nodeId,
+        ignoreLeaseExpiry: true,
+        nowMs,
+      })
+      if (reclaimed.length > 0) {
+        await this.handleReclaimedLocks(reclaimed, nowMs)
+      }
+      this.logger.warn('game-manager', 'Reclaimed locks immediately after verified Game Node reboot', {
+        nodeId,
+        prevGameIds,
+        reclaimedCount: reclaimed.length,
+      })
     }
   }
 
@@ -2181,8 +3814,28 @@ export class GameManager {
 
     const pruned = await this.sessions.pruneExpired()
 
+    // Audit C4: reclaim cluster locks strictly AFTER their lease expires (including offline nodes).
+    if (
+      this.controlHub !== null &&
+      this.storage.locks.forceReclaimExpiredOrNodeLocks !== undefined
+    ) {
+      try {
+        const reclaimed = await this.storage.locks.forceReclaimExpiredOrNodeLocks({
+          expiredBeforeMs: nowMs,
+          nowMs,
+        })
+        if (reclaimed.length > 0) {
+          await this.handleReclaimedLocks(reclaimed, nowMs)
+        }
+      } catch (err) {
+        this.logger.warn('game-manager', 'Failed sweeping expired cluster character leases', {
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
+    }
+
     let periodicSaveGames = 0
-    if (!this.shuttingDown && this.scheduler !== null) {
+    if (!this.shuttingDown && (this.controlHub !== null || this.scheduler !== null)) {
       const due = this.saveCoordinator.getGamesDueForPeriodicSave(nowMs, (gid) => {
         if (this.sandboxGameIds.has(gid) || this.closingGameIds.has(gid)) return false
         const g = this.games.getGameById(gid)
@@ -2191,12 +3844,23 @@ export class GameManager {
       for (const gid of due) {
         this.saveCoordinator.recordSaveActivity(gid, nowMs)
         periodicSaveGames++
-        void this.scheduler.saveAllPlayers(gid).catch((err: unknown) => {
-          this.logger.warn('game-manager', 'Periodic saveAllPlayers failed', {
-            gameId: gid,
-            error: err instanceof Error ? err.message : String(err),
+        const remoteNodeId = this.getRemoteNodeIdForGame(gid)
+        if (this.controlHub !== null && remoteNodeId !== undefined) {
+          void this.controlHub.saveAllPlayersOnNode(gid).catch((err: unknown) => {
+            this.logger.warn('game-manager', 'Periodic remote saveAllPlayers failed', {
+              nodeId: remoteNodeId,
+              gameId: gid,
+              error: err instanceof Error ? err.message : String(err),
+            })
           })
-        })
+        } else if (this.scheduler !== null) {
+          void this.scheduler.saveAllPlayers(gid).catch((err: unknown) => {
+            this.logger.warn('game-manager', 'Periodic saveAllPlayers failed', {
+              gameId: gid,
+              error: err instanceof Error ? err.message : String(err),
+            })
+          })
+        }
       }
     }
 
@@ -2236,6 +3900,27 @@ export class GameManager {
     }
     for (const ic of this.inFlightCreateByGameId.values()) {
       ic.cancelled = true
+    }
+    if (this.controlHub !== null) {
+      const remoteGameIds = Array.from(this.runtimeByGameId.entries())
+        .filter(([, meta]) => meta.nodeId !== undefined)
+        .map(([gid]) => gid)
+      if (remoteGameIds.length > 0) {
+        const endBudgetMs =
+          deadlineMs !== undefined ? Math.max(200, deadlineMs - Date.now()) : undefined
+        await Promise.allSettled(
+          remoteGameIds.map(async (gid) => {
+            try {
+              const res = await this.controlHub!.endGameOnNode(gid, 'shutdown', endBudgetMs)
+              if (!res.closed) {
+                this.unendedRemoteGameIds.add(gid)
+              }
+            } catch {
+              this.unendedRemoteGameIds.add(gid)
+            }
+          }),
+        )
+      }
     }
     if (this.scheduler !== null) {
       await this.scheduler.endAllGames()
@@ -2316,7 +4001,9 @@ export class GameManager {
       if (!done) break
     }
 
-    // Close lingering active client sockets; release locks ONLY for chars with no in-flight save!
+    // Close lingering active client sockets; release locks ONLY for chars with no in-flight save
+    // and (for remote games) only when the remote game was cleanly ended (Rev-B M6).
+    const nowMs = Date.now()
     for (const entry of Array.from(this.clientsByKey.values())) {
       if (entry.logonTimer !== null) {
         clearTimeout(entry.logonTimer)
@@ -2333,6 +4020,20 @@ export class GameManager {
         )
         continue
       }
+      if (
+        entry.nodeId !== undefined &&
+        (this.unendedRemoteGameIds.has(entry.gameId) ||
+          (this.controlHub?.getNodeStatus(entry.nodeId)?.state === 'offline' &&
+            entry.leaseExpiresAt !== undefined &&
+            entry.leaseExpiresAt > nowMs))
+      ) {
+        this.logger.warn(
+          'game-manager',
+          'Preserving remote character lock on shutdown because game did not end cleanly (next boot will recover)',
+          { charName: entry.charName, gameId: entry.gameId, nodeId: entry.nodeId },
+        )
+        continue
+      }
       await this.awaitBounded(this.releaseClientLockOnce(entry), deadlineMs)
     }
     this.clientsByKey.clear()
@@ -2341,6 +4042,7 @@ export class GameManager {
     // Safety sweep: release remaining pending/ingame locks owned by this bootId ONLY when drained.
     try {
       const remaining = await this.storage.locks.listLocks()
+      const sweepNowMs = Date.now()
       for (const lock of remaining) {
         if (lock.bootId !== this.bootId || lock.state === 'admin_maintenance') continue
         if (this.saveCoordinator.hasInFlightForChar(lock.charName)) {
@@ -2348,6 +4050,20 @@ export class GameManager {
             'game-manager',
             'Preserving persisted lock on shutdown because save is still in flight',
             { charName: lock.charName, gameId: lock.gameId },
+          )
+          continue
+        }
+        if (
+          lock.nodeId !== undefined &&
+          ((lock.gameId !== undefined && this.unendedRemoteGameIds.has(lock.gameId)) ||
+            (this.controlHub?.getNodeStatus(lock.nodeId)?.state === 'offline' &&
+              lock.leaseExpiresAt !== undefined &&
+              lock.leaseExpiresAt > sweepNowMs))
+        ) {
+          this.logger.warn(
+            'game-manager',
+            'Preserving persisted remote lock on shutdown because game did not end cleanly (next boot will recover)',
+            { charName: lock.charName, gameId: lock.gameId, nodeId: lock.nodeId },
           )
           continue
         }
@@ -2364,7 +4080,9 @@ export class GameManager {
 
   listRooms(nowMs = Date.now()): readonly AdminRoomSummary[] {
     const statsByWorker = new Map<number, WorkerStatsSnapshot>()
-    if (this.scheduler !== null) {
+    const remoteWorkers =
+      this.controlHub !== null ? this.controlHub.getAggregatedWorkers() : []
+    if (this.controlHub === null && this.scheduler !== null) {
       for (const s of this.scheduler.getWorkerStats()) {
         statsByWorker.set(s.workerId, s)
       }
@@ -2373,7 +4091,16 @@ export class GameManager {
     return records.map((rec) => {
       const meta = this.runtimeByGameId.get(rec.gameId)
       const workerId = meta?.workerId ?? rec.workerId ?? 0
-      const wStats = statsByWorker.get(workerId)
+      const nodeId = meta?.nodeId ?? this.controlHub?.getNodeIdForGame(rec.gameId)
+      const nodeSnap =
+        nodeId !== undefined && this.controlHub !== null
+          ? this.controlHub.getNodeStatus(nodeId)
+          : null
+      const region = meta?.region ?? nodeSnap?.region
+      const wStats =
+        nodeId !== undefined
+          ? remoteWorkers.find((w) => w.games.some((g) => g.gameId === rec.gameId))
+          : statsByWorker.get(workerId)
       const gStats = wStats?.games.find((g) => g.gameId === rec.gameId)
       let pendingCount = 0
       for (const p of this.pendingTickets.values()) {
@@ -2394,9 +4121,11 @@ export class GameManager {
         uptimeSec: Math.max(0, Math.floor((nowMs - rec.createdAt) / 1000)),
         workerId,
         threadId: meta?.threadId ?? wStats?.threadId ?? 0,
+        ...(nodeId !== undefined ? { nodeId } : {}),
+        ...(region !== undefined ? { region } : {}),
         hasFullDrlg: meta?.hasFullDrlg ?? false,
-        tickAvgMs: wStats?.histogram.avgMs ?? 0,
-        tickP99Ms: wStats?.histogram.p99Ms ?? 0,
+        tickAvgMs: wStats?.histogram.avgMs ?? nodeSnap?.tickAvgMs ?? 0,
+        tickP99Ms: wStats?.histogram.p99Ms ?? nodeSnap?.tickP99Ms ?? 0,
         sandbox: this.sandboxGameIds.has(rec.gameId) || gStats?.sandbox === true,
         paused: this.pausedGameIds.has(rec.gameId) || gStats?.paused === true,
         locked: rec.locked,
@@ -2411,10 +4140,22 @@ export class GameManager {
     if (rec === null) return null
     const meta = this.runtimeByGameId.get(gameId)
     const workerId = meta?.workerId ?? rec.workerId ?? 0
-    const allStats =
-      this.scheduler !== null ? await this.scheduler.refreshWorkerStats(1_500, workerId) : []
-    const wStats = allStats.find((s) => s.workerId === workerId)
+    const remoteNodeId = meta?.nodeId ?? this.controlHub?.getNodeIdForGame(gameId)
+    const isRemote = this.controlHub !== null && remoteNodeId !== undefined
+
+    let wStats: WorkerStatsSnapshot | undefined
+    if (isRemote) {
+      await this.controlHub!.refreshAllNodeStats(1_500).catch(() => {})
+      wStats = this.controlHub!
+        .getAggregatedWorkers()
+        .find((s) => s.games.some((g) => g.gameId === gameId))
+    } else if (this.scheduler !== null) {
+      const allStats = await this.scheduler.refreshWorkerStats(1_500, workerId)
+      wStats = allStats.find((s) => s.workerId === workerId)
+    }
     const gStats = wStats?.games.find((g) => g.gameId === gameId)
+    const nodeSnap = isRemote ? this.controlHub!.getNodeStatus(remoteNodeId) : null
+    const region = meta?.region ?? nodeSnap?.region
 
     const liveByClient = new Map<number, { readonly areaId: number; readonly rttMs: number; readonly level: number }>()
     if (gStats !== undefined) {
@@ -2463,7 +4204,14 @@ export class GameManager {
     }
     let controls = fallbackControls
     let controlsFromWorker = false
-    if (this.scheduler !== null) {
+    if (isRemote) {
+      try {
+        controls = await this.controlHub!.getRoomControlsOnNode(gameId)
+        controlsFromWorker = true
+      } catch {
+        controls = fallbackControls
+      }
+    } else if (this.scheduler !== null) {
       try {
         controls = await this.scheduler.getRoomControls(gameId)
         controlsFromWorker = true
@@ -2497,9 +4245,11 @@ export class GameManager {
       uptimeSec: Math.max(0, Math.floor((Date.now() - rec.createdAt) / 1000)),
       workerId,
       threadId: meta?.threadId ?? wStats?.threadId ?? 0,
+      ...(remoteNodeId !== undefined ? { nodeId: remoteNodeId } : {}),
+      ...(region !== undefined ? { region } : {}),
       hasFullDrlg: meta?.hasFullDrlg ?? gStats?.hasFullDrlg ?? false,
-      tickAvgMs: wStats?.histogram.avgMs ?? 0,
-      tickP99Ms: wStats?.histogram.p99Ms ?? 0,
+      tickAvgMs: wStats?.histogram.avgMs ?? nodeSnap?.tickAvgMs ?? 0,
+      tickP99Ms: wStats?.histogram.p99Ms ?? nodeSnap?.tickP99Ms ?? 0,
       sandbox: controls.sandbox,
       paused: controls.paused,
       locked: controls.locked,
@@ -2515,10 +4265,16 @@ export class GameManager {
     const out: AdminOnlinePlayerView[] = []
     for (const c of this.clientsByKey.values()) {
       const meta = this.runtimeByGameId.get(c.gameId)
+      const nodeId = c.nodeId ?? meta?.nodeId
+      const region =
+        meta?.region ??
+        (nodeId !== undefined ? this.controlHub?.getNodeRegion(nodeId) : undefined)
       out.push({
         gameId: c.gameId,
         gameName: meta?.name ?? '',
         workerId: c.workerId,
+        ...(nodeId !== undefined ? { nodeId } : {}),
+        ...(region !== undefined ? { region } : {}),
         clientId: c.clientId,
         charName: c.charName,
         accountName: c.accountName,
@@ -2610,7 +4366,88 @@ export class GameManager {
         incrementedKickCount = true
       }
 
-      if (this.scheduler !== null) {
+      if (entry.nodeId !== undefined && this.controlHub !== null) {
+        try {
+          const kicked = await this.controlHub.kickClientOnNode(
+            entry.gameId,
+            entry.clientId,
+            reason,
+          )
+          entry.disconnecting = true
+          if (kicked) {
+            // Wait for Game Node to drain its final save and invoke `client_left_unlock`.
+            await this.awaitRemoteUnlock(entry, Math.min(10_000, this.leaseTtlMs))
+            await this.saveCoordinator.waitForChar(entry.charName)
+            if (entry.lockReleasePromise !== null) {
+              await entry.lockReleasePromise
+            }
+            return true
+          }
+          const nodeSnap = this.controlHub.getNodeStatus(entry.nodeId)
+          const nodeLive =
+            nodeSnap !== null &&
+            nodeSnap.state !== 'offline' &&
+            this.runtimeByGameId.has(entry.gameId)
+          if (!nodeLive) {
+            // Rev-B C1 / Audit C4: never unlock early when node went offline or runtime vanished concurrently.
+            this.logger.warn(
+              'game-manager',
+              'Game Node offline or game removed when kickClientOnNode returned false; preserving lock until lease expiry or reboot',
+              {
+                nodeId: entry.nodeId,
+                gameId: entry.gameId,
+                charName: entry.charName,
+              },
+            )
+            return true
+          }
+          // Node reported client already gone; safely wait for in-flight saves & release lock.
+          await this.saveCoordinator.waitForChar(entry.charName)
+          const preCapturedGame = this.games.getGameById(entry.gameId)
+          this.games.removePlayer(entry.gameId, entry.charName)
+          this.removeActiveClientEntry(entry, preCapturedGame)
+          await this.releaseClientLockOnce(entry)
+          return true
+        } catch (err) {
+          const nodeSnap = this.controlHub.getNodeStatus(entry.nodeId)
+          const nodeOffline =
+            nodeSnap === null ||
+            nodeSnap.state === 'offline' ||
+            !this.runtimeByGameId.has(entry.gameId) ||
+            (err instanceof RealmDomainError && err.httpStatus === 503)
+          if (!nodeOffline) {
+            this.logger.error(
+              'game-manager',
+              'kickClientOnNode RPC failed on live Game Node; keeping lock intact',
+              {
+                nodeId: entry.nodeId,
+                gameId: entry.gameId,
+                clientId: entry.clientId,
+                charName: entry.charName,
+                error: err instanceof Error ? err.message : String(err),
+              },
+            )
+            throw err
+          }
+          // Audit C4: node died/disconnected mid-kick. NEVER unlock early before lease expiry!
+          // Leave lock intact so `pendingAdminHold` hands off cleanly upon lease expiry or node reboot.
+          entry.disconnecting = true
+          this.logger.warn(
+            'game-manager',
+            'Game Node went offline during kickPlayer; preserving lock until lease expiry or reboot',
+            {
+              nodeId: entry.nodeId,
+              gameId: entry.gameId,
+              charName: entry.charName,
+            },
+          )
+          return true
+        } finally {
+          if (incrementedKickCount) {
+            entry.kickInProgressCount = Math.max(0, entry.kickInProgressCount - 1)
+          }
+        }
+      } else if (this.scheduler !== null) {
         try {
           await this.scheduler.kickClient(entry.gameId, entry.clientId)
           entry.disconnecting = true
@@ -2845,7 +4682,33 @@ export class GameManager {
         // Attach noop rejection handler immediately so timeout during kickPlayer NEVER emits unhandledRejection (C3).
         holdPromise.catch(() => {})
 
-        const kicked = await raceDeadline(this.kickPlayer(canonicalName, reason))
+        // The hold can be handed off before `kickPlayer` settles: on a cluster room the node may
+        // release the lock through the `renew_leases` ADMIN_HOLD answer while the `kick_client`
+        // RPC is still delayed or lost. The handoff only happens after the final save drained and
+        // re-keys the lock to `adminHoldToken`, so nothing the still-running kick does afterwards
+        // (it only knows the previous lock token) can release it. Take whichever settles first.
+        const kickPromise = this.kickPlayer(canonicalName, reason)
+        kickPromise.catch(() => {})
+        const first = await raceDeadline(
+          Promise.race([
+            kickPromise.then((kickedNow) => ({ kind: 'kick' as const, kicked: kickedNow })),
+            holdPromise.then((heldLock) => ({ kind: 'hold' as const, lock: heldLock })),
+          ]),
+        )
+        if (first.kind === 'hold') {
+          kickPromise.catch((err: unknown) => {
+            this.logger.warn(
+              'game-manager',
+              'kickPlayer failed after the admin maintenance hold was already handed off',
+              {
+                charName: canonicalName,
+                error: err instanceof Error ? err.message : String(err),
+              },
+            )
+          })
+          return { acquired: true, kicked: true, lock: first.lock }
+        }
+        const kicked = first.kicked
         // Check if handoff already completed during kickPlayer.
         const afterKick = await raceDeadline(this.storage.locks.getCharLock(canonicalName))
         if (
@@ -2900,17 +4763,21 @@ export class GameManager {
     )
   }
 
-  /** Returns the authoritative room-control snapshot from the hosting worker shard. */
+  /** Returns the authoritative room-control snapshot from the hosting worker shard or Game Node. */
   async getRoomControls(gameId: number): Promise<RoomControlSnapshot> {
     if (this.closingGameIds.has(gameId)) {
       throw new RealmDomainError('BAD_REQUEST', `Room ${gameId} is closing`, 409, {
         apiCode: 'ROOM_CLOSING',
       })
     }
-    if (!this.runtimeByGameId.has(gameId) || this.scheduler === null) {
+    const remoteNodeId = this.getRemoteNodeIdForGame(gameId)
+    const isRemote = this.controlHub !== null && remoteNodeId !== undefined
+    if (!this.runtimeByGameId.has(gameId) || (!isRemote && this.scheduler === null)) {
       throw new RealmDomainError('GAME_NOT_FOUND', `Room ${gameId} not found`, 404)
     }
-    const snap = await this.scheduler.getRoomControls(gameId)
+    const snap = isRemote
+      ? await this.controlHub!.getRoomControlsOnNode(gameId)
+      : await this.scheduler!.getRoomControls(gameId)
     this.handleWorkerRoomControlState(
       gameId,
       snap.paused,
@@ -2964,7 +4831,9 @@ export class GameManager {
         apiCode: 'ROOM_CLOSING',
       })
     }
-    if (!this.runtimeByGameId.has(gameId) || this.scheduler === null) {
+    const remoteNodeId = this.getRemoteNodeIdForGame(gameId)
+    const isRemote = this.controlHub !== null && remoteNodeId !== undefined
+    if (!this.runtimeByGameId.has(gameId) || (!isRemote && this.scheduler === null)) {
       throw new RealmDomainError('GAME_NOT_FOUND', `Room ${gameId} not found`, 404)
     }
     const wasConfirmedSandbox = this.confirmedSandboxGameIds.has(gameId)
@@ -3008,7 +4877,9 @@ export class GameManager {
       this.sandboxGameIds.add(gameId)
     }
     try {
-      const res = await this.scheduler.executeRoomControl(gameId, command)
+      const res = isRemote
+        ? await this.controlHub!.executeRoomControlOnNode(gameId, command)
+        : await this.scheduler!.executeRoomControl(gameId, command)
       if (!res.snapshot.sandbox && mayEnableSandbox && !this.confirmedSandboxGameIds.has(gameId)) {
         this.sandboxGameIds.delete(gameId)
       }
@@ -3143,7 +5014,12 @@ export class GameManager {
           this.pausedGameIds.delete(gameId)
           this.saveCoordinator.removeGame(gameId)
           const saveReason: RealmSaveReason = opts?.saveReason ?? 'admin_close'
-          if (
+          const remoteNodeId = this.getRemoteNodeIdForGame(gameId)
+          if (this.controlHub !== null && remoteNodeId !== undefined) {
+            await this.controlHub
+              .endGameOnNode(gameId, saveReason)
+              .catch(() => ({ closed: false, drainedSaves: 0 }))
+          } else if (
             this.scheduler !== null &&
             this.scheduler.getWorkerIdForGame(gameId) !== undefined
           ) {
@@ -3186,25 +5062,28 @@ export class GameManager {
         const kickedPlayers = attachedEntries.length
 
         // Step 3: Optional pre-close S2C 0x26 broadcast.
+        const remoteNodeId = runtime?.nodeId ?? this.controlHub?.getNodeIdForGame(gameId)
+        const isRemote = this.controlHub !== null && remoteNodeId !== undefined
         let broadcastSent = false
         let broadcastRecipients = 0
         const broadcastMessage = opts?.broadcastMessage
         if (
           broadcastMessage !== undefined &&
           broadcastMessage.length > 0 &&
-          this.scheduler !== null
+          (isRemote || this.scheduler !== null)
         ) {
           try {
-            broadcastRecipients = await this.scheduler.broadcastChat(
-              gameId,
-              'all',
-              broadcastMessage,
-              {
-                senderName: 'Server',
-                chatType: 4,
-                color: 4,
-              },
-            )
+            broadcastRecipients = isRemote
+              ? await this.controlHub!.broadcastChatOnNode(gameId, 'all', broadcastMessage, {
+                  senderName: 'Server',
+                  chatType: 4,
+                  color: 4,
+                })
+              : await this.scheduler!.broadcastChat(gameId, 'all', broadcastMessage, {
+                  senderName: 'Server',
+                  chatType: 4,
+                  color: 4,
+                })
             broadcastSent = true
           } catch (err) {
             this.logger.warn(
@@ -3219,10 +5098,45 @@ export class GameManager {
           }
         }
 
-        // Step 4: Atomic kernel save + kick + room destroy via scheduler.endGame.
+        // Step 4: Atomic kernel save + kick + room destroy via ControlHub or scheduler.endGame.
         const saveReason: RealmSaveReason = opts?.saveReason ?? 'admin_close'
         let endGameReturned = false
-        if (this.scheduler !== null) {
+        if (isRemote) {
+          try {
+            const endRes = await this.controlHub!.endGameOnNode(gameId, saveReason)
+            endGameReturned = endRes.closed
+          } catch (err) {
+            const nodeSnap = this.controlHub!.getNodeStatus(remoteNodeId)
+            const nodeGone =
+              nodeSnap === null ||
+              nodeSnap.state === 'offline' ||
+              !this.runtimeByGameId.has(gameId)
+            if (!nodeGone) {
+              this.logger.error(
+                'game-manager',
+                'endGameOnNode RPC failed on live Game Node during forceCloseRoom; keeping locks intact',
+                {
+                  nodeId: remoteNodeId,
+                  gameId,
+                  roomName,
+                  error: err instanceof Error ? err.message : String(err),
+                },
+              )
+              throw err
+            }
+            this.logger.warn(
+              'game-manager',
+              'Game Node went offline concurrently during forceCloseRoom',
+              {
+                nodeId: remoteNodeId,
+                gameId,
+                roomName,
+                error: err instanceof Error ? err.message : String(err),
+              },
+            )
+            await this.controlHub!.waitForLifecycleHandlers()
+          }
+        } else if (this.scheduler !== null) {
           try {
             endGameReturned = await this.scheduler.endGame(gameId, saveReason)
           } catch (err) {
@@ -3267,7 +5181,9 @@ export class GameManager {
           for (const item of settledSaves) {
             if (item.status === 'fulfilled') {
               if (item.value.ok) {
-                savedCharKeys.add(canonicalRealmKey(item.value.charName))
+                if (item.value.superseded !== true) {
+                  savedCharKeys.add(canonicalRealmKey(item.value.charName))
+                }
               } else {
                 saveFailures++
               }
@@ -3284,26 +5200,44 @@ export class GameManager {
             // Preserve C6 lock-on-disk recovery invariant during shutdown.
             continue
           }
+          if (isRemote && entry.nodeId !== undefined && endGameReturned) {
+            await this.awaitRemoteUnlock(entry, Math.min(5_000, this.leaseTtlMs))
+          }
           await this.saveCoordinator.waitForChar(entry.charName)
           if (this.shuttingDown && this.saveCoordinator.hasInFlightForChar(entry.charName)) {
             continue
           }
           if (entry.lockReleasePromise !== null) {
             await entry.lockReleasePromise
-          } else {
+          } else if (!isRemote || endGameReturned) {
             await this.releaseClientLockOnce(entry)
           }
         }
 
-        // Defensive cleanup if endGame returned false and game is gone on worker while metadata remained.
+        // Defensive cleanup if endGame returned false and game is gone on worker/node while metadata remained.
+        const remoteStillHasGame =
+          isRemote && this.controlHub!.getNodeIdForGame(gameId) !== undefined
         const workerStillHasGame =
-          this.scheduler !== null && this.scheduler.getWorkerIdForGame(gameId) !== undefined
+          !isRemote &&
+          this.scheduler !== null &&
+          this.scheduler.getWorkerIdForGame(gameId) !== undefined
+        if (isRemote && !endGameReturned && remoteStillHasGame) {
+          throw new RealmDomainError(
+            'SERVER_FULL',
+            `Game node "${remoteNodeId}" did not close room ${gameId}`,
+            503,
+          )
+        }
         if (
           !endGameReturned &&
+          !remoteStillHasGame &&
           !workerStillHasGame &&
           (this.runtimeByGameId.has(gameId) || this.games.getGameById(gameId) !== null)
         ) {
           const preCapturedGame = this.games.getGameById(gameId)
+          if (isRemote) {
+            this.latchSandboxedCharEpochsForGame(gameId)
+          }
           this.runtimeByGameId.delete(gameId)
           this.sandboxGameIds.delete(gameId)
           this.confirmedSandboxGameIds.delete(gameId)
@@ -3317,7 +5251,10 @@ export class GameManager {
             entry.disconnecting = true
             this.removeActiveClientEntry(entry, preCapturedGame)
             entry.sink.close(1000, reason, true)
-            if (!(this.shuttingDown && this.saveCoordinator.hasInFlightForChar(entry.charName))) {
+            if (
+              !isRemote &&
+              !(this.shuttingDown && this.saveCoordinator.hasInFlightForChar(entry.charName))
+            ) {
               await (entry.lockReleasePromise ?? this.releaseClientLockOnce(entry))
             }
           }
@@ -3590,10 +5527,9 @@ export class GameManager {
     sojCount: number,
     emitS2c0x26: boolean,
   ): Promise<WorldEventNotifyBatchResult> {
-    if (this.scheduler === null || gameIds.length === 0) {
+    if ((this.controlHub === null && this.scheduler === null) || gameIds.length === 0) {
       return { notifiedRooms: 0, notifiedClients: 0 }
     }
-    const scheduler = this.scheduler
     const targetIds = gameIds.filter(
       (gid) =>
         this.runtimeByGameId.has(gid) &&
@@ -3604,7 +5540,15 @@ export class GameManager {
       return { notifiedRooms: 0, notifiedClients: 0 }
     }
     const settled = await Promise.allSettled(
-      targetIds.map((gid) => scheduler.notifyWorldEventSoj(gid, sojCount, emitS2c0x26)),
+      targetIds.map((gid) => {
+        if (this.controlHub !== null && this.getRemoteNodeIdForGame(gid) !== undefined) {
+          return this.controlHub.notifyWorldEventSojOnNode(gid, sojCount, emitS2c0x26)
+        }
+        if (this.scheduler !== null) {
+          return this.scheduler.notifyWorldEventSoj(gid, sojCount, emitS2c0x26)
+        }
+        return Promise.resolve({ accepted: false, deliveredClients: 0 })
+      }),
     )
     let notifiedRooms = 0
     let notifiedClients = 0
@@ -3631,8 +5575,10 @@ export class GameManager {
     gameId: number,
     opts: WorldEventTriggerRoomOptions,
   ): Promise<WorldEventSingleRoomTriggerResult> {
+    const isRemote =
+      this.controlHub !== null && this.getRemoteNodeIdForGame(gameId) !== undefined
     if (
-      this.scheduler === null ||
+      (!isRemote && this.scheduler === null) ||
       !this.runtimeByGameId.has(gameId) ||
       this.closingGameIds.has(gameId) ||
       (this.sandboxGameIds.has(gameId) && opts.allowSandbox !== true)
@@ -3640,7 +5586,9 @@ export class GameManager {
       return { armed: false, alreadyWalked: false, alreadySpawned: false, deliveredClients: 0 }
     }
     try {
-      return await this.scheduler.triggerWorldEventDclone(gameId, opts)
+      return isRemote
+        ? await this.controlHub!.triggerWorldEventDcloneOnNode(gameId, opts)
+        : await this.scheduler!.triggerWorldEventDclone(gameId, opts)
     } catch (err) {
       this.logger.warn('game-manager', 'Failed to trigger Diablo Clone in room', {
         gameId,
@@ -3655,10 +5603,9 @@ export class GameManager {
     gameIds: readonly number[],
     opts: WorldEventTriggerRoomOptions,
   ): Promise<WorldEventTriggerBatchResult> {
-    if (this.scheduler === null || gameIds.length === 0) {
+    if ((this.controlHub === null && this.scheduler === null) || gameIds.length === 0) {
       return { triggeredRooms: 0, alreadyWalkedRooms: 0, deliveredWalkClients: 0 }
     }
-    const scheduler = this.scheduler
     const targetIds = gameIds.filter(
       (gid) =>
         this.runtimeByGameId.has(gid) &&
@@ -3669,7 +5616,20 @@ export class GameManager {
       return { triggeredRooms: 0, alreadyWalkedRooms: 0, deliveredWalkClients: 0 }
     }
     const settled = await Promise.allSettled(
-      targetIds.map((gid) => scheduler.triggerWorldEventDclone(gid, opts)),
+      targetIds.map((gid) => {
+        if (this.controlHub !== null && this.getRemoteNodeIdForGame(gid) !== undefined) {
+          return this.controlHub.triggerWorldEventDcloneOnNode(gid, opts)
+        }
+        if (this.scheduler !== null) {
+          return this.scheduler.triggerWorldEventDclone(gid, opts)
+        }
+        return Promise.resolve({
+          armed: false,
+          alreadyWalked: false,
+          alreadySpawned: false,
+          deliveredClients: 0,
+        })
+      }),
     )
     let triggeredRooms = 0
     let alreadyWalkedRooms = 0
@@ -3783,15 +5743,23 @@ export class GameManager {
       readonly senderName: string
     },
   ): Promise<boolean> {
-    if (this.scheduler === null || this.shuttingDown || this.closingGameIds.has(gameId)) {
+    if (this.shuttingDown || this.closingGameIds.has(gameId)) {
       return false
     }
     const entry = this.clientsByKey.get(makeClientKey(gameId, clientId))
     if (entry === undefined || !this.isClientDeliverable(entry)) {
       return false
     }
+    const isRemote =
+      this.controlHub !== null &&
+      (entry.nodeId !== undefined || this.getRemoteNodeIdForGame(gameId) !== undefined)
+    if (!isRemote && this.scheduler === null) {
+      return false
+    }
     try {
-      const sent = await this.scheduler.broadcastChat(gameId, clientId, message, opts)
+      const sent = isRemote
+        ? await this.controlHub!.broadcastChatOnNode(gameId, clientId, message, opts)
+        : await this.scheduler!.broadcastChat(gameId, clientId, message, opts)
       return sent > 0
     } catch (err) {
       this.logger.warn('game-manager', 'Targeted S2C 0x26 delivery failed', {
@@ -3947,14 +5915,21 @@ export class GameManager {
       readonly color?: number | undefined
     },
   ): Promise<number> {
-    if (this.scheduler === null) return 0
+    if (this.controlHub === null && this.scheduler === null) return 0
+    const sendOne = (gid: number): Promise<number> => {
+      if (this.controlHub !== null && this.getRemoteNodeIdForGame(gid) !== undefined) {
+        return this.controlHub.broadcastChatOnNode(gid, 'all', message, opts)
+      }
+      if (this.scheduler !== null) {
+        return this.scheduler.broadcastChat(gid, 'all', message, opts)
+      }
+      return Promise.resolve(0)
+    }
     if (gameId !== 'all') {
-      return await this.scheduler.broadcastChat(gameId, 'all', message, opts)
+      return await sendOne(gameId)
     }
     const gids = Array.from(this.runtimeByGameId.keys())
-    const counts = await Promise.all(
-      gids.map((gid) => this.scheduler!.broadcastChat(gid, 'all', message, opts).catch(() => 0)),
-    )
+    const counts = await Promise.all(gids.map((gid) => sendOne(gid).catch(() => 0)))
     let total = 0
     for (const c of counts) total += c
     return total
@@ -3989,6 +5964,19 @@ export class GameManager {
 
   get pendingTicketCount(): number {
     return this.pendingTickets.size
+  }
+
+  /**
+   * Number of `(character, fencingEpoch)` pairs with remote save-sequence bookkeeping: accepted
+   * sequences for held locks plus handlers still awaiting persistence. Returns to 0 once every
+   * remote lock is released and no remote save is in flight.
+   */
+  get remoteSaveSeqTrackedCount(): number {
+    let count = this.lastAcceptedSaveSeqByCharEpoch.size
+    for (const key of this.inFlightRemoteSavesByCharEpoch.keys()) {
+      if (!this.lastAcceptedSaveSeqByCharEpoch.has(key)) count++
+    }
+    return count
   }
 
   get graceClientCount(): number {

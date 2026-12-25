@@ -8,10 +8,14 @@
  * Strictly erasable TypeScript; imports only `node:*` and `src/server-host/index.ts` (Rule 13).
  */
 
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import type { DrlgBundleData113c } from '../src/server-host/index.ts'
+
+export const SYNTHETIC_DRLG_HASH = 'synthetic-test-world'
+const HASH_SEPARATOR = new Uint8Array([0])
 
 export interface SharedDrlgBundle {
   readonly manifestJson: string
@@ -135,4 +139,39 @@ export function toDrlgBundleData(
     manifestJson: shared.manifestJson,
     binData: new Uint8Array(shared.sharedBinBuffer),
   }
+}
+
+/**
+ * Computes the canonical SHA-256 hex digest of a loaded `SharedDrlgBundle`
+ * (`sha256(utf8(manifestJson) + 0x00 + binBytes)`), or returns `SYNTHETIC_DRLG_HASH`
+ * when `shared === null`.
+ */
+export function computeDrlgBundleHash(shared: SharedDrlgBundle | null): string {
+  if (shared === null) return SYNTHETIC_DRLG_HASH
+  const hash = createHash('sha256')
+  hash.update(shared.manifestJson, 'utf8')
+  hash.update(HASH_SEPARATOR)
+  hash.update(new Uint8Array(shared.sharedBinBuffer))
+  return hash.digest('hex')
+}
+
+/**
+ * Computes the canonical SHA-256 hex digest directly from a `drlgBundleDir` on disk
+ * (supporting `.gz` fallbacks) and immediately releases the buffers so a Control Plane
+ * process retains 0 MB of DRLG memory while still enforcing cluster-wide DRLG parity.
+ */
+export function computeDrlgDirHash(drlgBundleDir: string): string {
+  const absDir = resolve(drlgBundleDir)
+  const manifestRaw = readFileWithGzipFallback(absDir, 'drlg-bundle.json')
+  const binRaw = readFileWithGzipFallback(absDir, 'drlg-bundle.bin')
+  if (binRaw.bytes.byteLength === 0) {
+    throw new Error('Invalid drlg-bundle.bin: binary data is empty')
+  }
+  const manifestJson = manifestRaw.bytes.toString('utf8')
+  validateManifestJson(manifestJson)
+  const hash = createHash('sha256')
+  hash.update(manifestJson, 'utf8')
+  hash.update(HASH_SEPARATOR)
+  hash.update(binRaw.bytes)
+  return hash.digest('hex')
 }

@@ -21,7 +21,10 @@ import { isMonsterSubmergedMode113c } from '../../common/units/monai-113c.ts'
 import { resolveLevelAmbient } from '../../common/world/ambient-light.ts'
 import type { Environment } from '../../common/world/environment.ts'
 import { levelDisplayName } from '../../common/world/level-names-zh.ts'
-import { resolveLevelWarpName, resolveLvlWarpBounds } from '../../common/world/level-warps-meta.ts'
+import {
+  resolveLevelWarpName,
+  resolveLvlWarpBoundsStrict113c,
+} from '../../common/world/level-warps-meta.ts'
 import { CANONICAL_LEVEL_LIGHTING } from '../../common/world/levels-meta.ts'
 import {
   getNpcPlaceholderHcIdx,
@@ -890,7 +893,7 @@ export function buildRenderableUnits(
         }
       }
       const warpNames = toLevelId !== undefined ? resolveLevelWarpName(toLevelId) : undefined
-      const bounds = resolveLvlWarpBounds(warpId)
+      const bounds = resolveLvlWarpBoundsStrict113c(warpId)
       const warpName =
         u.name && u.name.trim() !== ''
           ? u.name
@@ -910,9 +913,9 @@ export function buildRenderableUnits(
         y: uy,
         mode: u.mode,
         direction: interp ? interp.dir64 : u.direction,
-        radiusX: bounds.radiusX,
-        radiusY: bounds.radiusY,
-        ...(bounds.selectDX > 0 && bounds.selectDY > 0
+        radiusX: bounds ? bounds.radiusX : 0,
+        radiusY: bounds ? bounds.radiusY : 0,
+        ...(bounds !== null
           ? {
               hitBox: {
                 left: bounds.selectX,
@@ -921,8 +924,11 @@ export function buildRenderableUnits(
                 height: bounds.selectDY,
               },
             }
-          : {}),
-        isHovered,
+          : {
+              isSel: false,
+              noSel: true,
+            }),
+        isHovered: bounds !== null && isHovered,
       })
       continue
     }

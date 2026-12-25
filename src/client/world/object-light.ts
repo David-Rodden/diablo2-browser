@@ -398,14 +398,6 @@ export function tickObjectAnimWithEffects113c(
     const finalized = tickDoorAnim0x6FAD5400(unit, record, nowMs)
     return { transitionedToMode2: finalized === 2, doorFinalizedMode: finalized }
   }
-  if (unit.mode === 0 && (record.frameCnt[0] ?? 1) === 0) {
-    // Red Portals (565, 566) and other FrameCnt0=0 objects auto-promote from mode 0 -> mode 2.
-    unit.mode = 2
-    resetObjectAnim(unit, record)
-    setObjectLight(unit, record, objectLitForMode(record, 2))
-    restartModeClocks(unit, nowMs)
-    return { transitionedToMode2: true }
-  }
   if (unit.objectAnim === undefined || unit.objectAnim.mode !== unit.mode) resetObjectAnim(unit, record)
   const anim = unit.objectAnim!
   const mode = modeIndex(record, unit.mode)

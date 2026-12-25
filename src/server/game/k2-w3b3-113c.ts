@@ -1457,7 +1457,7 @@ export function MISSILES_ConvertPhysToElemDamageByCalc_6FC59CE0_113c(
 
   const dmg = pDamage >>> 0
   const nPhys = readI32(m, (dmg + 0x08) >>> 0)
-  let nConvert = mulDiv113c(nPhys, nPct, 100) | 0
+  let nConvert = mulDiv113c(nPct, nPhys, 100) | 0
   if (nConvert >= nPhys) {
     nConvert = nPhys
   }

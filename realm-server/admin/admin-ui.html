@@ -1158,6 +1158,14 @@
       color: #dec7fa;
       margin-top: 0;
     }
+    .inline-alert.cluster-empty-notice {
+      margin-top: 0;
+      margin-bottom: 10px;
+      border-color: rgba(90, 158, 230, 0.42);
+      background: var(--sky-dim);
+      color: #b7d7f9;
+    }
+    .nowrap { white-space: nowrap; }
 
     /* Responsive adjustments for 800x600 */
     @media (max-width: 900px) {
@@ -1318,6 +1326,42 @@
             </div>
           </div>
 
+          <div class="card hidden" id="cluster-nodes-card">
+            <div class="card-header">
+              <div class="mock-title-wrap">
+                <h2 class="card-title" data-i18n="nodes.title">Cluster Game Nodes</h2>
+                <span class="badge badge-muted" id="cluster-nodes-summary-badge">0 / 0</span>
+                <span class="badge badge-muted hidden" id="cluster-storage-badge"></span>
+              </div>
+              <span class="muted" id="cluster-nodes-subtitle" data-i18n="nodes.subtitle">Multi-node topology, tick latency, and per-node drain controls</span>
+            </div>
+
+            <div class="inline-alert rbac-notice hidden" id="cluster-nodes-rbac-notice"></div>
+            <div class="inline-alert cluster-empty-notice hidden" id="cluster-nodes-empty-notice"></div>
+            <div class="inline-alert hidden" id="cluster-nodes-feedback"></div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th data-i18n="th.nodeId">Node ID</th>
+                    <th data-i18n="th.region">Region</th>
+                    <th data-i18n="th.state">State</th>
+                    <th data-i18n="th.rooms">Rooms</th>
+                    <th data-i18n="th.players">Players</th>
+                    <th data-i18n="th.tickP95P99">Tick P95 / P99</th>
+                    <th data-i18n="th.rss">RSS</th>
+                    <th data-i18n="th.heartbeat">Heartbeat</th>
+                    <th data-i18n="th.action">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="cluster-nodes-tbody">
+                  <tr><td colspan="9" class="empty-row" data-i18n="nodes.empty">No Game Nodes connected yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
           <div class="card">
             <div class="card-header">
               <h2 class="card-title" data-i18n="status.histTitle">Tick Duration Histogram (40 ms Budget / 25 FPS)</h2>
@@ -1393,6 +1437,7 @@
             <div class="card-header">
               <div class="mock-title-wrap">
                 <h2 class="card-title" id="room-detail-title">Room Detail</h2>
+                <span class="badge badge-sky hidden" id="room-detail-node-badge"></span>
                 <span class="badge badge-purple hidden" id="room-detail-mock-badge">MOCK</span>
                 <span class="badge badge-sky hidden" id="room-detail-paused-badge">PAUSED</span>
                 <span class="badge badge-warn hidden" id="room-detail-locked-badge">LOCKED</span>
@@ -2158,6 +2203,12 @@
           'th.result': 'Result',
           'th.summary': 'Summary',
           'th.paramsRedacted': 'Params (Redacted)',
+          'th.nodeId': 'Node ID',
+          'th.region': 'Region',
+          'th.rooms': 'Rooms',
+          'th.tickP95P99': 'Tick P95 / P99',
+          'th.rss': 'RSS',
+          'th.heartbeat': 'Heartbeat',
           'status.histTitle': 'Tick Duration Histogram (40 ms Budget / 25 FPS)',
           'status.histAria': 'Tick duration histogram',
           'status.workersTitle': 'Worker Pool Shards',
@@ -2238,6 +2289,24 @@
           'drain.updateSuccess': 'Server drain settings updated (active rooms: {rooms}).',
           'drain.disableSuccess': 'Server drain mode cancelled; new games are open.',
           'drain.errInvalidTimeout': 'Custom timeout must be a valid number between 1 and 86400 seconds.',
+          'nodes.title': 'Cluster Game Nodes',
+          'nodes.subtitle': 'Multi-node topology, tick latency, and per-node drain controls',
+          'nodes.summaryBadge': '{online} / {total} online',
+          'nodes.storageSqlite': 'SQLite WAL',
+          'nodes.storageFile': 'File Storage',
+          'nodes.empty': 'No Game Nodes connected yet.',
+          'nodes.emptyControlNotice': 'Control Plane is running in cluster mode, but no Game Nodes are currently connected. New game creation requires at least one online Game Node.',
+          'nodes.stateOnline': 'Online',
+          'nodes.stateDraining': 'Draining',
+          'nodes.stateOffline': 'Offline',
+          'nodes.btnDrain': 'Drain',
+          'nodes.btnResume': 'Resume',
+          'nodes.drainSuccess': 'Node "{nodeId}" is now draining (no new games will be scheduled).',
+          'nodes.resumeSuccess': 'Node "{nodeId}" resumed and is accepting new games.',
+          'nodes.hbAgeSec': '{sec}s',
+          'nodes.rssMb': '{mb} MB',
+          'nodes.nodeMetaTooltip': 'Boot: {bootId} · Mode: {mode}',
+          'nodes.drainReasonTooltip': 'Drain reason: {reason}',
           'rooms.activeTitle': 'Active Game Rooms',
           'rooms.hint': 'Click any room row to inspect players and send a room broadcast',
           'rooms.loadMock': 'Load Mock Preview Room',
@@ -2247,6 +2316,10 @@
           'rooms.quickBcPlaceholder': 'Quick S2C 0x26 announcement to this room...',
           'rooms.sendToRoom': 'Send to Room',
           'rooms.noPlayers': 'No players currently attached to this room.',
+          'rooms.kvNode': 'Node / Region',
+          'rooms.nodeBadge': 'Node: {nodeId}',
+          'rooms.nodeRegionBadge': 'Node: {nodeId} ({region})',
+          'rooms.regionBadge': 'Region: {region}',
           'rooms.kvFrame': 'Frame',
           'rooms.kvTickAvg': 'Tick Avg',
           'rooms.kvTickP99': 'Tick P99',
@@ -2823,6 +2896,12 @@
           'th.result': '结果',
           'th.summary': '摘要',
           'th.paramsRedacted': '参数（已脱敏）',
+          'th.nodeId': '节点 ID',
+          'th.region': '地域',
+          'th.rooms': '房间',
+          'th.tickP95P99': '帧 P95 / P99',
+          'th.rss': '内存 RSS',
+          'th.heartbeat': '心跳延迟',
           'status.histTitle': '帧耗时直方图（40 ms 预算 / 25 FPS）',
           'status.histAria': '帧耗时直方图',
           'status.workersTitle': 'Worker 池分片',
@@ -2903,6 +2982,24 @@
           'drain.updateSuccess': '已更新服务端排空设置（活跃房间：{rooms}）。',
           'drain.disableSuccess': '已取消排空模式，现已恢复创建新房间。',
           'drain.errInvalidTimeout': '自定义倒计时必须为 1 到 86400 之间的有效秒数。',
+          'nodes.title': '集群游戏节点',
+          'nodes.subtitle': '多节点拓扑、帧耗时遥测与单节点排空控制',
+          'nodes.summaryBadge': '{online} / {total} 在线',
+          'nodes.storageSqlite': 'SQLite WAL',
+          'nodes.storageFile': '文件存储',
+          'nodes.empty': '暂未连接任何游戏节点。',
+          'nodes.emptyControlNotice': '控制面正以集群模式运行，当前尚未连接任何游戏节点。创建新房间至少需要一个在线的游戏节点。',
+          'nodes.stateOnline': '在线',
+          'nodes.stateDraining': '排空中',
+          'nodes.stateOffline': '离线',
+          'nodes.btnDrain': '排空',
+          'nodes.btnResume': '恢复',
+          'nodes.drainSuccess': '节点「{nodeId}」已进入排空状态（不再分配新房间）。',
+          'nodes.resumeSuccess': '节点「{nodeId}」已恢复接收新房间分配。',
+          'nodes.hbAgeSec': '{sec}秒',
+          'nodes.rssMb': '{mb} MB',
+          'nodes.nodeMetaTooltip': '启动 ID：{bootId} · 模式：{mode}',
+          'nodes.drainReasonTooltip': '排空原因：{reason}',
           'rooms.activeTitle': '活跃游戏房间',
           'rooms.hint': '点击任意房间行可查看玩家并发送房间广播',
           'rooms.loadMock': '加载演示房间',
@@ -2912,6 +3009,10 @@
           'rooms.quickBcPlaceholder': '向该房间发送快捷 S2C 0x26 公告...',
           'rooms.sendToRoom': '发送到房间',
           'rooms.noPlayers': '该房间当前没有在线玩家。',
+          'rooms.kvNode': '所属节点 / 地域',
+          'rooms.nodeBadge': '节点：{nodeId}',
+          'rooms.nodeRegionBadge': '节点：{nodeId}（{region}）',
+          'rooms.regionBadge': '地域：{region}',
           'rooms.kvFrame': '当前帧',
           'rooms.kvTickAvg': '帧均值',
           'rooms.kvTickP99': '帧 P99',
@@ -3356,6 +3457,14 @@
         auditLoaded: false,
         broadcastHistory: [],
         lastStatus: null,
+        clusterRole: '',
+        clusterStorageBackend: '',
+        nodes: [],
+        nodesLoaded: false,
+        nodeDrainInFlight: Object.create(null),
+        lastNodesFeedback: null,
+        authEpoch: 0,
+        statusSeq: 0,
         lastRooms: null,
         lastRoomDetail: null,
         lastPlayers: null,
@@ -3606,6 +3715,7 @@
         renderRbacNotice('audit-rbac-notice', Boolean(authed && !hasPerm('audit:read')), 'audit:read', 'rbac.tabDenied');
 
         renderDrainCard();
+        renderClusterNodes();
 
         renderRbacNotice('players-kick-rbac-notice', Boolean(authed && hasPerm('players:read') && !hasPerm('players:kick')), 'players:kick');
         applyRbacDisabled($('players-kick-reason'), 'players:kick');
@@ -4014,6 +4124,7 @@
           renderStatus();
         } else {
           renderDrainCard();
+          renderClusterNodes();
           renderEmptyRow($('workers-tbody'), 9, t('status.authPrompt'));
         }
         if (state.lastRooms !== null) {
@@ -4106,6 +4217,7 @@
         }
         $('status-kpis').replaceChildren(frag);
         renderDrainCard();
+        renderClusterNodes();
 
         var hist = s.tickHistogram || { labels: [], counts: [], buckets: [], tickCount: 0, overrunCount: 0, avgMs: 0, p50Ms: 0, p95Ms: 0, p99Ms: 0, maxMs: 0 };
         var statsEl = $('hist-stats');
@@ -4476,11 +4588,259 @@
         });
       }
 
+      function renderClusterNodesFeedback() {
+        var box = $('cluster-nodes-feedback');
+        if (!box) return;
+        var fb = state.lastNodesFeedback;
+        if (!fb) {
+          box.classList.add('hidden');
+          box.textContent = '';
+          return;
+        }
+        box.className = 'inline-alert ' + (fb.kind || '');
+        box.textContent = fb.key ? t(fb.key, fb.params) : fb.raw;
+      }
+
+      function setClusterNodesFeedback(keyOrRaw, kind, params, isRaw) {
+        if (!keyOrRaw) {
+          state.lastNodesFeedback = null;
+        } else if (isRaw) {
+          state.lastNodesFeedback = { raw: String(keyOrRaw), kind: kind || '' };
+        } else {
+          state.lastNodesFeedback = { key: keyOrRaw, params: params || null, kind: kind || '' };
+        }
+        renderClusterNodesFeedback();
+      }
+
+      function formatHeartbeatAge(node) {
+        var ageMs = 0;
+        if (node && typeof node.heartbeatAgeMs === 'number' && Number.isFinite(node.heartbeatAgeMs)) {
+          ageMs = Math.max(0, node.heartbeatAgeMs);
+        } else if (node && typeof node.lastHeartbeatAt === 'number' && Number.isFinite(node.lastHeartbeatAt)) {
+          ageMs = Math.max(0, Date.now() - node.lastHeartbeatAt);
+        }
+        var secStr = ageMs < 60000 ? (ageMs / 1000).toFixed(1) : String(Math.round(ageMs / 1000));
+        return t('nodes.hbAgeSec', { sec: secStr });
+      }
+
+      function renderClusterNodes() {
+        var card = $('cluster-nodes-card');
+        if (!card) return;
+        var nodes = Array.isArray(state.nodes) ? state.nodes : [];
+        var shouldShow = Boolean(
+          state.me &&
+          hasPerm('overview:read') &&
+          state.nodesLoaded &&
+          (state.clusterRole === 'control' || nodes.length > 0)
+        );
+        card.classList.toggle('hidden', !shouldShow);
+
+        var emptyNotice = $('cluster-nodes-empty-notice');
+        var summaryBadge = $('cluster-nodes-summary-badge');
+        var storageBadge = $('cluster-storage-badge');
+        var tbody = $('cluster-nodes-tbody');
+
+        if (!shouldShow) {
+          renderRbacNotice('cluster-nodes-rbac-notice', false, 'server:drain');
+          if (emptyNotice) {
+            emptyNotice.classList.add('hidden');
+            emptyNotice.textContent = '';
+          }
+          if (storageBadge) {
+            storageBadge.classList.add('hidden');
+            storageBadge.textContent = '';
+          }
+          if (summaryBadge) {
+            summaryBadge.className = 'badge badge-muted';
+            summaryBadge.textContent = t('nodes.summaryBadge', { online: 0, total: 0 });
+          }
+          renderClusterNodesFeedback();
+          if (tbody) renderEmptyRow(tbody, 9, t('nodes.empty'));
+          return;
+        }
+
+        renderRbacNotice('cluster-nodes-rbac-notice', Boolean(state.me && hasPerm('overview:read') && !hasPerm('server:drain')), 'server:drain');
+        renderClusterNodesFeedback();
+
+        var onlineCount = 0;
+        for (var c = 0; c < nodes.length; c++) {
+          if (nodes[c] && nodes[c].state === 'online') onlineCount++;
+        }
+        if (summaryBadge) {
+          var summaryCls = nodes.length === 0
+            ? 'badge-warn'
+            : (onlineCount === 0 ? 'badge-danger' : (onlineCount < nodes.length ? 'badge-warn' : 'badge-ok'));
+          summaryBadge.className = 'badge ' + summaryCls;
+          summaryBadge.textContent = t('nodes.summaryBadge', { online: onlineCount, total: nodes.length });
+        }
+        if (storageBadge) {
+          if (state.clusterStorageBackend === 'sqlite') {
+            storageBadge.className = 'badge badge-gold';
+            storageBadge.textContent = t('nodes.storageSqlite');
+          } else if (state.clusterStorageBackend === 'file') {
+            storageBadge.className = 'badge badge-muted';
+            storageBadge.textContent = t('nodes.storageFile');
+          } else {
+            storageBadge.className = 'badge badge-muted hidden';
+            storageBadge.textContent = '';
+          }
+        }
+
+        if (!nodes.length) {
+          if (emptyNotice) {
+            emptyNotice.textContent = t('nodes.emptyControlNotice');
+            emptyNotice.classList.remove('hidden');
+          }
+          renderEmptyRow(tbody, 9, t('nodes.empty'));
+          return;
+        }
+
+        if (emptyNotice) {
+          emptyNotice.classList.add('hidden');
+          emptyNotice.textContent = '';
+        }
+
+        var frag = document.createDocumentFragment();
+        for (var i = 0; i < nodes.length; i++) {
+          (function (node) {
+            var tr = el('tr');
+            var nodeId = String(node.nodeId || '');
+            var isDraining = Boolean(node.draining || node.state === 'draining');
+            var inFlight = Boolean(state.nodeDrainInFlight[nodeId]);
+
+            var idTd = el('td', 'mono nowrap', nodeId);
+            var tipParts = [t('nodes.nodeMetaTooltip', { bootId: node.nodeBootId || '—', mode: node.workerMode || '—' })];
+            if (node.drainReason) {
+              tipParts.push(t('nodes.drainReasonTooltip', { reason: node.drainReason }));
+            }
+            idTd.title = tipParts.join(' · ');
+            tr.appendChild(idTd);
+
+            var regTd = el('td', 'nowrap');
+            regTd.appendChild(badge(String(node.region || 'default'), 'sky'));
+            tr.appendChild(regTd);
+
+            var stTd = el('td', 'nowrap');
+            var stWrap = el('span', 'badge-group');
+            if (node.state === 'online') {
+              stWrap.appendChild(badge(t('nodes.stateOnline'), 'ok'));
+            } else if (node.state === 'draining') {
+              stWrap.appendChild(badge(t('nodes.stateDraining'), 'warn'));
+            } else if (node.state === 'offline') {
+              stWrap.appendChild(badge(t('nodes.stateOffline'), 'danger'));
+              if (node.draining) {
+                stWrap.appendChild(badge(t('nodes.stateDraining'), 'warn'));
+              }
+            } else {
+              stWrap.appendChild(badge(String(node.state || ''), 'muted'));
+            }
+            stTd.appendChild(stWrap);
+            tr.appendChild(stTd);
+
+            tr.appendChild(el('td', 'mono nowrap', (Number(node.activeGames) || 0) + ' / ' + (Number(node.maxGames) || 0)));
+            tr.appendChild(el('td', 'mono nowrap', String(Number(node.activeClients) || 0)));
+            tr.appendChild(el('td', 'mono nowrap', (Number(node.tickP95Ms) || 0).toFixed(2) + ' / ' + (Number(node.tickP99Ms) || 0).toFixed(2) + ' ms'));
+            tr.appendChild(el('td', 'mono nowrap', t('nodes.rssMb', { mb: ((Number(node.rssBytes) || 0) / 1048576).toFixed(1) })));
+            tr.appendChild(el('td', 'mono nowrap', formatHeartbeatAge(node)));
+
+            var actTd = el('td', 'nowrap');
+            var toggleBtn = el(
+              'button',
+              'btn btn-sm ' + (isDraining ? 'btn-ok' : 'btn-danger') + ' btn-node-drain-toggle',
+              t(isDraining ? 'nodes.btnResume' : 'nodes.btnDrain')
+            );
+            toggleBtn.type = 'button';
+            toggleBtn.setAttribute('data-node-id', nodeId);
+            toggleBtn.setAttribute('data-node-action', isDraining ? 'resume' : 'drain');
+            applyRbacDisabled(toggleBtn, 'server:drain', { extraDisabled: inFlight });
+            toggleBtn.addEventListener('click', function () {
+              handleNodeDrainToggle(node);
+            });
+            actTd.appendChild(toggleBtn);
+            tr.appendChild(actTd);
+
+            frag.appendChild(tr);
+          })(nodes[i]);
+        }
+        tbody.replaceChildren(frag);
+      }
+
+      function handleNodeDrainToggle(node) {
+        if (!node || !node.nodeId || !hasPerm('server:drain')) return;
+        var nodeId = String(node.nodeId);
+        if (state.nodeDrainInFlight[nodeId]) return;
+        var nextEnabled = !Boolean(node.draining || node.state === 'draining');
+        var reqGen = state.authEpoch;
+        state.nodeDrainInFlight[nodeId] = true;
+        setClusterNodesFeedback('', '');
+        renderClusterNodes();
+
+        apiFetch('/admin/api/nodes/' + encodeURIComponent(nodeId) + '/drain', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: nextEnabled })
+        }).then(function (res) {
+          if (reqGen !== state.authEpoch) return;
+          delete state.nodeDrainInFlight[nodeId];
+          state.statusSeq++;
+          if (res && res.node && res.node.nodeId) {
+            var nextNodes = [];
+            var replaced = false;
+            for (var i = 0; i < state.nodes.length; i++) {
+              if (state.nodes[i] && state.nodes[i].nodeId === res.node.nodeId) {
+                nextNodes.push(res.node);
+                replaced = true;
+              } else {
+                nextNodes.push(state.nodes[i]);
+              }
+            }
+            if (!replaced) nextNodes.push(res.node);
+            state.nodes = nextNodes;
+          }
+          var toastKey = nextEnabled ? 'nodes.drainSuccess' : 'nodes.resumeSuccess';
+          setClusterNodesFeedback(toastKey, 'ok', { nodeId: nodeId });
+          toast(t(toastKey, { nodeId: nodeId }), 'ok');
+          renderClusterNodes();
+          return loadStatus().then(function () {
+            if (reqGen === state.authEpoch) setLastUpdatedNow();
+          }).catch(function () {});
+        }).catch(function (err) {
+          if (reqGen !== state.authEpoch) return;
+          delete state.nodeDrainInFlight[nodeId];
+          renderClusterNodes();
+          if (err && !err.isAuthRequired && !err.isAuth401) {
+            setClusterNodesFeedback(err.message, 'error', null, true);
+            toast(err.message, 'error');
+          }
+        });
+      }
+
       function loadStatus() {
         if (state.me && !hasPerm('overview:read')) return Promise.resolve();
-        return apiFetch('/admin/api/status').then(function (data) {
+        var reqGen = state.authEpoch;
+        var reqSeq = ++state.statusSeq;
+        var statusReq = apiFetch('/admin/api/status');
+        var nodesReq = hasPerm('overview:read')
+          ? apiFetch('/admin/api/nodes').catch(function (err) {
+              if (err && (err.isAuth401 || err.isAuthRequired)) throw err;
+              return null;
+            })
+          : Promise.resolve(null);
+        return Promise.all([statusReq, nodesReq]).then(function (results) {
+          if (reqGen !== state.authEpoch || reqSeq !== state.statusSeq || !state.me) return;
+          var data = results[0];
+          var nodesData = results[1];
           var s = data.status;
           state.lastStatus = s;
+          var role = (s && s.role) || (nodesData && nodesData.role) || data.role || 'all';
+          var storageBackend = (s && s.storageBackend) || (nodesData && (nodesData.storageBackend || nodesData.storage)) || data.storageBackend || '';
+          var nodesList = (s && Array.isArray(s.nodes))
+            ? s.nodes
+            : (nodesData && Array.isArray(nodesData.nodes) ? nodesData.nodes : []);
+          state.clusterRole = String(role);
+          state.clusterStorageBackend = String(storageBackend);
+          state.nodes = nodesList;
+          state.nodesLoaded = true;
           if (s.status === 'ok') setConnState('online', 'conn.connected');
           else if (s.status === 'draining') setConnState('warn', 'conn.draining');
           else if (s.status === 'shutting_down') setConnState('error', 'status.stateShuttingDown');
@@ -4495,6 +4855,11 @@
         state.selectedRoomId = null;
         state.lastRoomDetail = null;
         $('room-detail-card').classList.add('hidden');
+        var detailNodeBadge = $('room-detail-node-badge');
+        if (detailNodeBadge) {
+          detailNodeBadge.textContent = '';
+          detailNodeBadge.classList.add('hidden');
+        }
         $('room-mock-card').classList.add('hidden');
         $('mock-active-chips').replaceChildren();
         var mockBody = $('mock-body');
@@ -4791,6 +5156,17 @@
         var isReal = Boolean(!r.isMock && r.gameId !== MOCK_ROOM_ID);
         $('room-detail-card').classList.remove('hidden');
         $('room-detail-title').textContent = t('rooms.detailTitle', { id: r.gameId, name: r.name });
+        var detailNodeBadge = $('room-detail-node-badge');
+        var nodeBadgeText = '';
+        if (r.nodeId && r.region) {
+          nodeBadgeText = t('rooms.nodeRegionBadge', { nodeId: r.nodeId, region: r.region });
+        } else if (r.nodeId) {
+          nodeBadgeText = t('rooms.nodeBadge', { nodeId: r.nodeId });
+        } else if (r.region) {
+          nodeBadgeText = t('rooms.regionBadge', { region: r.region });
+        }
+        detailNodeBadge.textContent = nodeBadgeText;
+        detailNodeBadge.classList.toggle('hidden', !nodeBadgeText);
         $('room-detail-mock-badge').classList.toggle('hidden', !r.isMock);
         var pausedBadge = $('room-detail-paused-badge');
         pausedBadge.textContent = t('mock.badgePaused');
@@ -4812,7 +5188,7 @@
           clearRbacDisabled($('room-quick-broadcast-input'), false);
           clearRbacDisabled($('btn-room-quick-broadcast'), false);
         }
-        renderKv($('room-detail-kv'), [
+        var roomKvPairs = [
           [t('th.difficulty'), formatDiff(r.difficulty)],
           [t('th.mode'), formatModeBadges(r)],
           [t('th.players'), r.playerCount + ' / ' + r.maxPlayers],
@@ -4821,7 +5197,14 @@
           [t('th.uptime'), formatDuration(r.uptimeSec)],
           [t('rooms.kvTickAvg'), (Number(r.tickAvgMs) || 0).toFixed(2) + ' ms'],
           [t('rooms.kvTickP99'), (Number(r.tickP99Ms) || 0).toFixed(2) + ' ms']
-        ]);
+        ];
+        if (r.nodeId || r.region) {
+          roomKvPairs.splice(3, 0, [
+            t('rooms.kvNode'),
+            r.nodeId && r.region ? (r.nodeId + ' (' + r.region + ')') : String(r.nodeId || r.region)
+          ]);
+        }
+        renderKv($('room-detail-kv'), roomKvPairs);
         var tbody = $('room-players-tbody');
         var players = r.players || [];
         if (!players.length) {
@@ -7506,6 +7889,14 @@
         state.auditLoaded = false;
         state.broadcastHistory = [];
         state.lastStatus = null;
+        state.clusterRole = '';
+        state.clusterStorageBackend = '';
+        state.nodes = [];
+        state.nodesLoaded = false;
+        state.nodeDrainInFlight = Object.create(null);
+        state.lastNodesFeedback = null;
+        state.authEpoch++;
+        state.statusSeq++;
         state.lastRooms = null;
         state.lastRoomDetail = null;
         state.lastPlayers = null;
@@ -7540,9 +7931,15 @@
         $('hist-chart').replaceChildren();
         $('status-boot-id').textContent = '';
         $('status-drlg-info').textContent = '';
+        renderClusterNodes();
         renderEmptyRow($('workers-tbody'), 9, t('status.authPrompt'));
         renderEmptyRow($('rooms-tbody'), 10, t('rooms.empty'));
         $('room-detail-card').classList.add('hidden');
+        var clearNodeBadge = $('room-detail-node-badge');
+        if (clearNodeBadge) {
+          clearNodeBadge.textContent = '';
+          clearNodeBadge.classList.add('hidden');
+        }
         $('room-detail-kv').replaceChildren();
         $('room-players-tbody').replaceChildren();
         $('room-quick-broadcast-input').value = '';

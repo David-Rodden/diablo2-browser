@@ -1,4 +1,3 @@
-import { SKILLS_EvaluateSkillLevel113c } from '../common/skills.ts'
 /**
  * @file src/server/game/k3-p52-handlers-113c.ts
  * Clean-room 1:1 binary dispatch helpers for Milestone 34 (`[K3]`) longitudinal
@@ -11,7 +10,7 @@ import {
   DUNGEON_CheckRoomIsTownMemPort113c,
   STATLIST_GetStatListFromUnitAndStateMemPort113c,
 } from '../common/k0-d2common-memports.ts'
-import { PATH_GetPosX113c, PATH_GetPosY113c, PATH_SetTargetUnit113c } from '../common/path.ts'
+import { PATH_GetPosX113c, PATH_GetPosY113c } from '../common/path.ts'
 import { UNITS_GetLeftSkill113c, UNITS_GetRightSkill113c } from '../common/quest-record.ts'
 import {
   SKILLS_GetHighestLevelSkillFromUnitAndIdFastcall113c,
@@ -23,21 +22,16 @@ import {
   SKILLS_SetParam0C113c,
 } from '../common/skills.ts'
 import {
-  STATLIST_ExpireStateListsOnModeChange113c,
   STATLIST_GetStatValue113c,
   STATLIST_GetUnitStat113c,
   STATLIST_SetUnitStat113c,
 } from '../common/statlist.ts'
-import {
-  UNITS_GetRoom113c,
-  UNITS_SetUnitAnimMode113c,
-  UNITS_UpdateAnimFrame113c,
-} from '../common/unit.ts'
+import { UNITS_GetRoom113c } from '../common/unit.ts'
 import { D2GameStrc, D2SkillStrc, D2UnitStrc } from '../mem/layout.generated.ts'
 import type { Memory113c, SparseMemory113c } from '../mem/sparse-memory.ts'
+import { PLAYER_StartModeOnUnit113c } from './c2s-packet-113c.ts'
 import { SUNIT_GetServerUnit113c } from './game-strc.ts'
 import {
-  NET_SendUnitTargetedSkillAction113c,
   PLAYER_Event0C_ExpireTimedStats113c,
   SUNIT_AreUnitsInSamePartyOrAligned113c,
 } from './k2-gap-itemdef-113c.ts'
@@ -55,10 +49,7 @@ import {
 import { MISSILE_InitMissileRangeAndFrameFlag_6FC59600_113c } from './k2-w2b1-113c.ts'
 import { SKILLS_RefreshPassiveSkillsAndIconsOnUnit_6FCBE370_113c } from './k2-w2b4-113c.ts'
 import { PETS_RecalcAndClampAllPlayerPetCountsFromSkills_6FCB6FA0_113c } from './k2-w9b1-113c.ts'
-import {
-  MONSTER_ClearModeEvents113c,
-  SKILLS_SetUsedSkill113c,
-} from './monster-events.ts'
+import { SKILLS_SetUsedSkill113c } from './monster-events.ts'
 import {
   D2GAME_IAT_GDW_BITMASKS_VA_113C,
   D2GAME_IAT_SGPT_DATATABLES_VA_113C,
@@ -118,9 +109,10 @@ export function PLAYER_TryStartDodgeOrAvoidModeK3_113c(
   pDefender: number,
   pAttacker: number,
   wResultFlags: number,
-  scheduleAnimEvents: (m: Memory113c, pGame: number, pPlayer: number) => void,
+  _scheduleAnimEvents: (m: Memory113c, pGame: number, pPlayer: number) => void,
   syncPathUnit?: (mode: number, flags: number) => void,
 ): number {
+  void _scheduleAnimEvents
   const stateId = (wResultFlags & 0x80) !== 0 ? 0x41 : (wResultFlags & 0x100) !== 0 ? 0x42 : 0
   if (stateId === 0 || pGame === 0 || pDefender === 0) return 0
   const pStatList = STATLIST_GetStatListFromUnitAndStateMemPort113c(m, pDefender, stateId)
@@ -130,64 +122,34 @@ export function PLAYER_TryStartDodgeOrAvoidModeK3_113c(
   if (pSkill === 0) return 0
   SKILLS_SetParam0C113c(m, pSkill, (m.get(pSkill, D2SkillStrc.dwParam0C) | 4) >>> 0)
 
-  if (PLAYER_CanStartModeAndSkillK3_113c(m, pDefender, pGame, 13, pSkill) === 0) {
-    return 0
-  }
-  const pPlayerData = m.get(pDefender, D2UnitStrc.pUnitData) >>> 0
-  if (pPlayerData !== 0) {
-    m.setU32((pPlayerData + 0x150) >>> 0, 0)
-    m.setU32((pPlayerData + 0x154) >>> 0, 0)
-  }
-  SKILLS_SetUsedSkill113c(m, pDefender, pSkill)
-
-  const pPath = m.get(pDefender, D2UnitStrc.pPath) >>> 0
-  if (pPath !== 0) {
-    const isDeadMonsterCorpse =
-      pAttacker !== 0 &&
-      m.get(pAttacker, D2UnitStrc.dwUnitType) === 1 &&
-      m.get(pAttacker, D2UnitStrc.dwAnimMode) === 12
-    PATH_SetTargetUnit113c(m, pPath, isDeadMonsterCorpse ? 0 : pAttacker)
-  }
-  if (m.get(pDefender, D2UnitStrc.dwAnimMode) !== 13) {
-    STATLIST_ExpireStateListsOnModeChange113c(m, pDefender, 0)
-  }
-  m.set(pDefender, D2UnitStrc.dwAnimMode, 13)
-  UNITS_SetUnitAnimMode113c(m, pDefender, 0, 0)
-  UNITS_UpdateAnimFrame113c(m, pDefender)
-  MONSTER_ClearModeEvents113c(m, pGame, pDefender)
-  scheduleAnimEvents(m, pGame, pDefender)
-  const nextFlags = (m.get(pDefender, D2UnitStrc.dwFlags) & ~0x40) >>> 0
-  m.set(pDefender, D2UnitStrc.dwFlags, nextFlags)
-  const rawClient = pPlayerData !== 0 ? (m.u32((pPlayerData + 0x9c) >>> 0) >>> 0) : 0
-  const pClient = rawClient !== 0 ? rawClient : (m.u32((pGame + 0x88) >>> 0) >>> 0)
-  if (pClient !== 0) {
-    const defId = m.u32((pDefender + 0x0c) >>> 0) >>> 0
-    if (m.u32((pClient + 0x174) >>> 0) === 0) {
-      m.setU32((pClient + 0x16c) >>> 0, 0)
-      m.setU32((pClient + 0x170) >>> 0, defId)
-      m.setU32((pClient + 0x174) >>> 0, pDefender >>> 0)
-    }
-    if (m.u32((pClient + 0x1a8) >>> 0) === 0) {
-      m.setU32((pClient + 0x1a8) >>> 0, pGame >>> 0)
-    }
-    NET_SendUnitTargetedSkillAction113c(
-      m,
-      pClient,
-      0,
-      0,
-      defId,
-      pAttacker !== 0 ? m.u32(pAttacker) & 0xff : 1,
-      pAttacker !== 0 ? m.u32((pAttacker + 0x0c) >>> 0) : 0xffffffff,
-      nSkillId & 0xffff,
-      0,
-      // `0x6FC98430` sends the skill's effective level (a level-20 Dodge with +3 skills reports 23).
-      SKILLS_EvaluateSkillLevel113c(m, pDefender, pSkill, 1) & 0xff,
-    )
-  }
-  if (syncPathUnit !== undefined) {
-    syncPathUnit(13, nextFlags)
-  }
-  return 1
+  const att = pAttacker >>> 0
+  const attType = att !== 0 ? (m.u32(att) >>> 0) : 6
+  const attId = att !== 0 ? (m.u32((att + 0x0c) >>> 0) >>> 0) : 0xffffffff
+  const callees =
+    syncPathUnit !== undefined
+      ? {
+          onAfterModeStarted: (mem: Memory113c, plr: number) => {
+            syncPathUnit(
+              mem.get(plr, D2UnitStrc.dwAnimMode) >>> 0,
+              mem.get(plr, D2UnitStrc.dwFlags) >>> 0,
+            )
+          },
+        }
+      : undefined
+  return PLAYER_StartModeOnUnit113c(
+    m,
+    pGame,
+    pDefender,
+    0,
+    13,
+    0,
+    0,
+    0,
+    pSkill,
+    callees,
+    attType,
+    attId,
+  )
 }
 
 /**

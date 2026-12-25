@@ -6771,13 +6771,13 @@ export interface DifficultyDepthDeferredFloor {
  * Per-difficulty (`0` Normal, `1` Nightmare, `2` Hell) anti-regression floors enforced by
  * `checkDifficultyDepthGate` and `report-parity-metrics.ts --check`.
  *
- * Ratcheted to the post-M1..M6 `#2218` zero-divergence corpus (`381 / 381` recordings,
- * `1,008,367 / 1,008,367` F3+ frames): full `132 / 132` Normal-playable levels on Normal &
- * Nightmare, `requiredPlayersX: [1, 4, 8]`, `>= 2` recordings per `charClass 0..6`,
- * `minLongRecordings: 1` (`>= 45,000` F3+ frames), and `minMultiClientRecordings: 1` across all
- * 3 difficulties; Hell (`d=2`) `L1..L132` floor is locked at `109 / 132` (`113 / 136` incl.
- * Hell-only Ubers `L133..L136`), with the 23 missing levels from 3 isolated Hell sweeps tracked
- * in `DIFFICULTY_DEPTH_DEFERRED_FLOORS_113C`.
+ * Ratcheted to the completed `#2218` zero-divergence corpus (`384 / 384` recordings,
+ * `1,077,226 / 1,077,226` F3+ frames): full
+ * `132 / 132` Normal-playable levels on Normal, Nightmare, and Hell (`136 / 136` on Hell incl.
+ * Hell-only Ubers `L133..L136`), `requiredPlayersX: [1, 4, 8]`, `>= 2` recordings per
+ * `charClass 0..6` (including `>= 2` primary/active-combat per class on Hell after `a2g1` Amazon
+ * replacement), `minLongRecordings: 1` (`>= 45,000` F3+ frames), and `minMultiClientRecordings: 1`
+ * across all 3 difficulties.
  */
 export const DIFFICULTY_DEPTH_FLOORS_113C: Readonly<
   Record<0 | 1 | 2, DifficultyDepthFloorConfig>
@@ -6797,7 +6797,7 @@ export const DIFFICULTY_DEPTH_FLOORS_113C: Readonly<
     minMultiClientRecordings: 1,
   },
   2: {
-    minNormalPlayableLevels: 109,
+    minNormalPlayableLevels: 132,
     requiredPlayersX: [1, 4, 8],
     minRecordingsPerCharClass: { 0: 2, 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 2 },
     minLongRecordings: 1,
@@ -6809,45 +6809,7 @@ export const DIFFICULTY_DEPTH_FLOORS_113C: Readonly<
  * Explicit ledger of any per-difficulty depth floor deferred below full target solely because of
  * an unfixed `src/server/` divergence tracked in a standalone Gitea issue. Empty when unblocked.
  */
-export const DIFFICULTY_DEPTH_DEFERRED_FLOORS_113C: readonly DifficultyDepthDeferredFloor[] = [
-  {
-    difficulty: 2,
-    dimension: 'normalPlayableLevels',
-    target: '132 / 132',
-    achievedBaseline: '109 / 132 (113 / 136 incl. Ubers L133..L136)',
-    issue: 2219,
-    reason:
-      'k9-diff-hell-a2g2-sweep isolated (7 missing Hell levels: L42, L56, L57, L60, L62..L64; L43 already covered) — Scarab/CE minion isUnique (bTrigger) not forwarded at F4577; co-blocked by #2220 (SUNIT_FreeUnit113c swapped args NULL base).',
-  },
-  {
-    difficulty: 2,
-    dimension: 'normalPlayableLevels',
-    target: '132 / 132',
-    achievedBaseline: '109 / 132 (113 / 136 incl. Ubers L133..L136)',
-    issue: 2221,
-    reason:
-      'k9-diff-hell-a3g2-sweep isolated (8 missing Hell levels: L77, L78, L86..L91) — Flayer Shaman Inferno (skill 178) merc-vs-player target selection at F2538; co-blocked by #2222 (STATE_STUNNED +1f MONMODE_GETHIT at F1362) and #2220 (SUNIT_FreeUnit113c NULL base).',
-  },
-  {
-    difficulty: 2,
-    dimension: 'normalPlayableLevels',
-    target: '132 / 132',
-    achievedBaseline: '109 / 132 (113 / 136 incl. Ubers L133..L136)',
-    issue: 2223,
-    reason:
-      'k9-diff-hell-a2g5-sweep isolated (8 missing Hell levels: L66..L73 incl. Duriel) — Paladin Blessed Hammer (112) missing Concentration (113) 50% ED; co-blocked by #2219 (Scarab/CE minions), #2220 (SUNIT_FreeUnit113c NULL base), and #2224 (Act 2 merc mid-Jab TP warp reset / stale S2C 0x4D).',
-  },
-  {
-    difficulty: 2,
-    dimension: 'charClassRecordings',
-    target: '>= 2 primary/active-combat recordings per class (7 / 7)',
-    achievedBaseline:
-      '6 / 7 classes >= 2 primary; Hell Amazon (charClass=0) 1 / 2 primary/active-combat (3 / 2 any-client incl. idle town MP)',
-    issue: 2225,
-    reason:
-      'k9-diff-hell-a2g1-sweep (Avoid 18) and k9-diff-hell-a4g1-sweep (Dodge 13 extra S2C 0x0D) were reassigned away from Amazon due to #2225 (Amazon passive Avoid/Dodge/Evade mode=13 freeze, missing trigger, and S2C 0x4C/0x0D emission; co-tracked with #2227 Magic Arrow 4/256 rounding); Hell Amazon retains 1 active-combat SP sweep (k9-diff-hell-g1-sweep) plus 2 MP appearances.',
-  },
-]
+export const DIFFICULTY_DEPTH_DEFERRED_FLOORS_113C: readonly DifficultyDepthDeferredFloor[] = []
 
 export interface DifficultyDepthGateOptions {
   /**

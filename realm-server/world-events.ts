@@ -435,10 +435,19 @@ export type WorldEventStoreReadResult =
       }
     }
 
+/** Persistence abstraction for Battle.net World Events state (file-backed or SQLite-backed). */
+export interface WorldEventStore {
+  readonly filePath: string
+  cleanOrphanTempFiles(): Promise<number>
+  read(): Promise<WorldEventStoreReadResult>
+  quarantineCorrupt(nowMs: number): Promise<string | null>
+  write(data: WorldEventsFileData): Promise<void>
+}
+
 /**
  * Crash-safe, symlink-hardened atomic JSON store for `<dataDir>/meta/world-events.json`.
  */
-export class FileWorldEventStore {
+export class FileWorldEventStore implements WorldEventStore {
   readonly dataDir: string
   readonly metaDir: string
   readonly filePath: string
@@ -728,7 +737,7 @@ export interface WorldEventManagerOptions {
   readonly config: RealmWorldEventsConfig
   readonly logger: RealmLogger
   /** Optional injected store (defaults to `new FileWorldEventStore(dataDir)`). */
-  readonly store?: FileWorldEventStore | undefined
+  readonly store?: WorldEventStore | undefined
   /** Optional wall-clock override (defaults to `() => Date.now()`). */
   readonly nowMs?: (() => number) | undefined
   /** Optional unbiased delta roller in `[min, max]` inclusive (defaults to `crypto.randomInt`). */
@@ -770,7 +779,7 @@ export class WorldEventManager {
   readonly enabled: boolean
   readonly scope: RealmWorldEventScope
   readonly config: RealmWorldEventsConfig
-  readonly store: FileWorldEventStore
+  readonly store: WorldEventStore
   readonly filePath: string
 
   private readonly logger: RealmLogger

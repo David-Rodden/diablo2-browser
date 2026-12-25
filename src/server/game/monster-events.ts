@@ -912,6 +912,38 @@ function lookupMonsterAiRecordPtrs113c(
   return { tablesLoaded: true, pMonStats, pMonStats2 }
 }
 
+function handleStunnedMonsterAiThink113c(
+  m: Memory113c,
+  pGame: number,
+  pUnit: number,
+): boolean {
+  if (STATES_CheckState113c(m, pUnit, STATE_STUNNED_113C) === 0) return false
+  const hooks = monsterAiPipelineHooks113c
+  if (hooks !== undefined) {
+    // D2Game:0x6FCBCD94..0x6FCBCDB2: STATE_STUNNED (0x15) calls AI_Stall(pGame, pUnit, 3)
+    // and returns 1 without dereferencing pAiTickArgs (ebx).
+    if (pGame !== 0) {
+      hooks.handleStunDoorOrLeaderFollow(m, pUnit, pGame, 0)
+    }
+    return true
+  }
+  // Unhooked fallback matching 0x6FCBCD90 -> 0x6FD122C0 (AI_Stall(3)):
+  if (m.get(pUnit, D2UnitStrc.dwAnimMode) !== 1) {
+    SKILLS_SetUsedSkill113c(m, pUnit, 0)
+    UNITS_ChangeAnimMode113c(m, pUnit, 1)
+    m.set(pUnit, D2UnitStrc.dwFlags, (m.get(pUnit, D2UnitStrc.dwFlags) | 0x80000) >>> 0) // D2Game:0x6FC95F9B
+    if (pGame !== 0) {
+      MONSTER_ClearModeEvents113c(m, pGame, pUnit)
+    }
+  }
+  if (pGame !== 0) {
+    EVENT_DeleteEventByArg14_113c(m, pGame, pUnit, MON_EVENT_AI_THINK, 0)
+    const frame = m.get(pGame, D2GameStrc.dwGameFrame) >>> 0
+    EVENT_SetEventFull113c(m, pGame, pUnit, MON_EVENT_AI_THINK, (frame + 3) >>> 0, 0, 0, 0)
+  }
+  return true
+}
+
 function runLegacyMonsterAiThinkFallback113c(
   m: Memory113c,
   pGame: number,
@@ -931,18 +963,7 @@ function runLegacyMonsterAiThinkFallback113c(
 ): void {
   if (pUnit === 0 || m.get(pUnit, D2UnitStrc.dwUnitType) !== UNIT_MONSTER) return
   if (SUNIT_IsDeadOrDying113c(m, pUnit) !== 0) return
-  if (STATES_CheckState113c(m, pUnit, STATE_STUNNED_113C) !== 0) {
-    SKILLS_SetUsedSkill113c(m, pUnit, 0)
-    if (m.get(pUnit, D2UnitStrc.dwAnimMode) !== 1) {
-      UNITS_ChangeAnimMode113c(m, pUnit, 1)
-    }
-    if (pGame !== 0) {
-      EVENT_DeleteEventByArg14_113c(m, pGame, pUnit, MON_EVENT_AI_THINK, 0)
-      const frame = m.get(pGame, D2GameStrc.dwGameFrame) >>> 0
-      EVENT_SetEventFull113c(m, pGame, pUnit, MON_EVENT_AI_THINK, (frame + 15) >>> 0, 0, 0, 0)
-    }
-    return
-  }
+  if (handleStunnedMonsterAiThink113c(m, pGame, pUnit)) return
   if (pAiGeneral === 0) return
   const pfnThink = m.get(pAiGeneral, D2AiGeneralStrc.pfnThink)
   cb?.(m, pGame, pUnit, pAiGeneral, pfnThink, arg14, arg18)
@@ -1009,16 +1030,7 @@ export function AI_RunMonsterAI113c(
       if (hooks.handleStunDoorOrLeaderFollow(m, pUnit, pGame, sp) !== 0) return
       if (hooks.dispatchTargetByAiFlag(m, pUnit, sp, pGame) !== 0) return
       if (hooks.acquireOrValidateCombatTarget(m, sp, pUnit, pGame) !== 0) return
-    } else if (STATES_CheckState113c(m, pUnit, STATE_STUNNED_113C) !== 0) {
-      SKILLS_SetUsedSkill113c(m, pUnit, 0)
-      if (m.get(pUnit, D2UnitStrc.dwAnimMode) !== 1) {
-        UNITS_ChangeAnimMode113c(m, pUnit, 1)
-      }
-      if (pGame !== 0) {
-        EVENT_DeleteEventByArg14_113c(m, pGame, pUnit, MON_EVENT_AI_THINK, 0)
-        const frame = m.get(pGame, D2GameStrc.dwGameFrame) >>> 0
-        EVENT_SetEventFull113c(m, pGame, pUnit, MON_EVENT_AI_THINK, (frame + 15) >>> 0, 0, 0, 0)
-      }
+    } else if (handleStunnedMonsterAiThink113c(m, pGame, pUnit)) {
       return
     }
 

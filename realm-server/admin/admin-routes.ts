@@ -73,7 +73,7 @@ import { mergeTickHistograms } from '../game-worker.ts'
 import { parseIncomingUrl } from '../http-routes.ts'
 import { normalizeIpAddress } from '../rate-limit.ts'
 import type { RealmServerHandle, RealmServerStatusSnapshot } from '../server.ts'
-import type { TickLatencyHistogramSnapshot } from '../worker-protocol.ts'
+import type { TickLatencyHistogramSnapshot, WorkerStatsSnapshot } from '../worker-protocol.ts'
 import {
   MAX_ADMIN_SOJ_DELTA,
   MAX_WORLD_EVENT_NEXT_THRESHOLD,
@@ -156,6 +156,7 @@ const MAX_ROOM_CONTROL_OPT_KEYS = 32
 const ENCODED_CTRL_CHAR_RE = /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i
 const ENCODED_BACKSLASH_RE = /%5c/i
 const PRINTABLE_ASCII_RE = /^[\x20-\x7e]{1,15}$/
+const CLUSTER_NODE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/
 const POSITIVE_INT_RE = /^[1-9]\d*$/
 const NON_NEGATIVE_INT_HEADER_RE = /^\d+$/
 const CANONICAL_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/
@@ -738,7 +739,10 @@ function sanitizeLockInfo(lock: CharacterLockInfo | null): Record<string, unknow
     acquiredAt: lock.acquiredAt,
     ...(lock.gameId !== undefined ? { gameId: lock.gameId } : {}),
     ...(lock.workerId !== undefined ? { workerId: lock.workerId } : {}),
+    ...(lock.nodeId !== undefined ? { nodeId: lock.nodeId } : {}),
+    ...(lock.fencingEpoch !== undefined ? { fencingEpoch: lock.fencingEpoch } : {}),
     ...(lock.expiresAt !== undefined ? { expiresAt: lock.expiresAt } : {}),
+    ...(lock.leaseExpiresAt !== undefined ? { leaseExpiresAt: lock.leaseExpiresAt } : {}),
     ...(lock.pendingAdminHold === true ? { pendingAdminHold: true } : {}),
   }
 }
@@ -1463,7 +1467,11 @@ export function createAdminRequestHandler(
 
       // ── Rooms ────────────────────────────────────────────────────────────
       if (method === 'GET' && pathname === '/admin/api/rooms') {
-        await realm.scheduler.refreshWorkerStats(1_000).catch(() => [])
+        if (realm.controlHub !== null) {
+          await realm.controlHub.refreshAllNodeStats(1_000).catch(() => [])
+        } else {
+          await realm.scheduler.refreshWorkerStats(1_000).catch(() => [])
+        }
         const rooms = realm.listRooms().map((r) => formatRoomSummary(r))
         sendJson(req, res, 200, { ok: true, rooms })
         return
@@ -1799,9 +1807,15 @@ export function createAdminRequestHandler(
 
       // ── Players ──────────────────────────────────────────────────────────
       if (method === 'GET' && pathname === '/admin/api/players') {
-        const allStats = await realm.scheduler
-          .refreshWorkerStats(1_000)
-          .catch(() => realm.scheduler.getWorkerStats())
+        let allStats: readonly WorkerStatsSnapshot[]
+        if (realm.controlHub !== null) {
+          await realm.controlHub.refreshAllNodeStats(1_000).catch(() => [])
+          allStats = realm.controlHub.getAggregatedWorkers()
+        } else {
+          allStats = await realm.scheduler
+            .refreshWorkerStats(1_000)
+            .catch(() => realm.scheduler.getWorkerStats())
+        }
         const liveByGameClient = new Map<
           string,
           { readonly areaId: number; readonly rttMs: number; readonly level: number }
@@ -3025,6 +3039,93 @@ export function createAdminRequestHandler(
         return
       }
 
+      // ── Cluster Nodes (SPEC_2212 §5.2) ───────────────────────────────────
+      if (method === 'GET' && pathname === '/admin/api/nodes') {
+        const nodes = realm.listClusterNodes()
+        sendJson(req, res, 200, {
+          ok: true,
+          role: realm.config.role,
+          storageBackend: realm.config.storage,
+          storage: realm.config.storage,
+          nodes,
+        })
+        return
+      }
+
+      if (pathname.startsWith('/admin/api/nodes/')) {
+        const parts = pathname.slice('/admin/api/nodes/'.length).split('/')
+        if (parts.length === 2 && parts[1] === 'drain' && method === 'POST') {
+          const nodeId = decodePathParam(parts[0]!, 'nodeId')
+          auditParams.nodeId = nodeId
+          if (!CLUSTER_NODE_ID_RE.test(nodeId)) {
+            throw new AdminHttpError(
+              400,
+              'BAD_REQUEST',
+              'Invalid nodeId (must match /^[a-z0-9][a-z0-9_-]{0,31}$/)',
+            )
+          }
+          const body = await readJsonObjectBody(req, deps.maxJsonBodyBytes)
+          const hasEnabled = body.enabled !== undefined
+          const hasDraining = body.draining !== undefined
+          if (hasEnabled && typeof body.enabled !== 'boolean') {
+            throw new AdminHttpError(400, 'BAD_REQUEST', 'enabled must be a boolean')
+          }
+          if (hasDraining && typeof body.draining !== 'boolean') {
+            throw new AdminHttpError(400, 'BAD_REQUEST', 'draining must be a boolean')
+          }
+          if (!hasEnabled && !hasDraining) {
+            throw new AdminHttpError(400, 'BAD_REQUEST', 'enabled boolean is required')
+          }
+          if (hasEnabled && hasDraining && body.enabled !== body.draining) {
+            throw new AdminHttpError(
+              400,
+              'BAD_REQUEST',
+              'enabled and draining must match when both are provided',
+            )
+          }
+          const enabled = (hasEnabled ? body.enabled : body.draining) as boolean
+          auditParams.enabled = enabled
+          const reason = parseOptionalReason(body.reason)
+          if (enabled && reason !== undefined) {
+            auditParams.reason = reason
+          }
+          if (realm.isShuttingDown) {
+            throw new AdminHttpError(503, 'SERVER_DOWN', 'Realm server is shutting down')
+          }
+          const node = await realm.setClusterNodeDraining(
+            nodeId,
+            enabled,
+            enabled ? (reason ?? null) : null,
+          )
+          if (node === null) {
+            throw new AdminHttpError(404, 'NOT_FOUND', `Cluster node "${nodeId}" not found`)
+          }
+          auditParams.region = node.region
+          auditParams.state = node.state
+          auditParams.draining = node.draining
+          auditSummary = enabled
+            ? `Enabled drain on cluster node "${node.nodeId}" (region=${node.region}${reason !== undefined ? `, reason=${reason}` : ''})`
+            : `Disabled drain on cluster node "${node.nodeId}" (region=${node.region})`
+          await flushAuditAndSendJson(
+            req,
+            res,
+            {
+              required: true,
+              actor,
+              role,
+              method,
+              path: pathname,
+              params: auditParams,
+              ok: true,
+              statusCode: 200,
+              summary: auditSummary,
+            },
+            { ok: true, node },
+          )
+          return
+        }
+      }
+
       // ── Server Status & Audit ────────────────────────────────────────────
       if (method === 'GET' && pathname === '/admin/api/status') {
         const snap = await realm.refreshStatus()
@@ -3036,6 +3137,9 @@ export function createAdminRequestHandler(
           ok: true,
           draining: snap.draining,
           drain: snap.drain,
+          ...(snap.role !== undefined ? { role: snap.role } : {}),
+          ...(snap.storageBackend !== undefined ? { storageBackend: snap.storageBackend } : {}),
+          ...(snap.nodes !== undefined ? { nodes: snap.nodes } : {}),
           status: {
             ...snap,
             connections: {

@@ -51,6 +51,7 @@ import { tickCurseCenter113c } from './curse-center-113c.ts'
 import { computeOverlayLoopFrame113c } from '../view/unit-drawables.ts'
 import {
   advanceCltDo16JabSeqEvents0x6FAC4F40,
+  clearUnitSkSrvDoFuncFlag0x40_113c,
   forceStopLeap0x6FB77290,
   runCltDo43Leap0x6FB76ED0,
   runCltDo44LeapAttack0x6FB76D00,
@@ -7190,7 +7191,7 @@ export function stepDiscreteSimulationTickImpl(this: ClientWorldInternal, _tickD
               const dashEnd = cs.chargeDashEndFrame ?? 4
               const nextFrame = ((cs.dwFrame ?? 0) >> 8) + 1
               cs.dwFrame = nextFrame >= dashEnd ? 0 : nextFrame << 8
-              unit.flags = (unit.flags & ~0x40) >>> 0
+              clearUnitSkSrvDoFuncFlag0x40_113c(this, unit)
               if (stepped.reached) {
                 unit.usedSkillFlags = (curFlags & ~0x1003) >>> 0
                 unit.states.remove(18)

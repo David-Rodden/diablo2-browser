@@ -51,6 +51,11 @@ export interface AdminAuditAppendInput {
   readonly summary: string
 }
 
+export interface AdminAuditLogOptions {
+  /** Best-effort post-fsync hook (e.g. SQLite `audit_log` mirror for Litestream replication). */
+  readonly onAppended?: ((entry: AdminAuditEntry) => void) | undefined
+}
+
 export const DEFAULT_AUDIT_READ_LIMIT = 100
 export const MAX_AUDIT_READ_LIMIT = 1000
 
@@ -238,14 +243,16 @@ async function readExactRange(
 export class AdminAuditLog {
   readonly filePath: string
   private readonly dirPath: string
+  private readonly onAppended?: ((entry: AdminAuditEntry) => void) | undefined
   private tail: Promise<void> = Promise.resolve()
 
-  constructor(filePath: string) {
+  constructor(filePath: string, options?: AdminAuditLogOptions) {
     if (typeof filePath !== 'string' || filePath.trim().length === 0) {
       throw new RangeError('AdminAuditLog requires a non-empty filePath')
     }
     this.filePath = resolve(filePath.trim())
     this.dirPath = dirname(this.filePath)
+    this.onAppended = options?.onAppended
   }
 
   /** Appends and `fsync`s a single sanitized JSONL audit entry in strict FIFO order. */
@@ -297,6 +304,21 @@ export class AdminAuditLog {
         await handle.sync()
       } finally {
         await handle.close()
+      }
+      if (this.onAppended !== undefined) {
+        try {
+          const hookResult: unknown = this.onAppended(entry)
+          if (
+            hookResult !== null &&
+            (typeof hookResult === 'object' || typeof hookResult === 'function') &&
+            'then' in hookResult &&
+            typeof (hookResult as PromiseLike<unknown>).then === 'function'
+          ) {
+            void Promise.resolve(hookResult).catch(() => {})
+          }
+        } catch {
+          // Best-effort secondary mirror (e.g. SQLite) must never break primary fsynced JSONL durability.
+        }
       }
       return entry
     }

@@ -198,10 +198,14 @@ import {
 import { DEFAULT_SKILLS_113C } from '../../common/units/default-skills-113c.ts'
 import type { CharacterClassCode } from '../../common/units/classes.ts'
 import {
+  clearUnitSkSrvDoFuncFlag0x40_113c,
   cltStSucceeds113c,
   forceStopLeap0x6FB77290,
+  hasUnitSkSrvDoFuncFlag0x40_113c,
   refreshChannelCltSt15Or8_113c,
   runCltDo45Whirlwind0x6FB764B0,
+  setUnitSkSrvDoFuncFlag0x40_113c,
+  updateUnitDwFlags113c,
 } from './world-skill-missiles.ts'
 import { resolveExplicitTargetUnit0x6FB55F70 } from './skill-targeting-113c.ts'
 import {
@@ -224,8 +228,6 @@ import {
 
 /** `D2Unit.dwFlags` (`+0xC4`) bit 1 set by S2C 0x62 unitType 1 (D2Client.dll 0x6faf93a6). */
 const UNITFLAG_SELECTABLE = 0x00000002
-/** `D2Unit.dwFlags` (`+0xC4`) bit 6 saved/restored across `0x6fb79030` (`0x6fb790bc` / `0x6fb791f7`). */
-const UNITFLAG_SKSRVDOFUNC = 0x00000040
 /** `D2Unit.dwFlags` (`+0xC4`) bit 9 set on hirelings (`0x6fafef6d: |= 0x202`) and skipped by S2C `0xAB` (`0x6fb5d0db`). */
 const UNITFLAG_HIRELING_0x200 = 0x00000200
 /**
@@ -293,7 +295,7 @@ function executeTriggeredSkill0x6FB79030(
   const savedTargetUnit = caster.targetUnit
   const savedTargetX = caster.targetX
   const savedTargetY = caster.targetY
-  const savedFlag0x40 = (caster.flags & UNITFLAG_SKSRVDOFUNC) !== 0
+  const savedFlag0x40 = hasUnitSkSrvDoFuncFlag0x40_113c(world, caster)
   const isSelf = caster.unitType === 'player' && (caster.id === world.selfId || world.selfId === 0)
   const wireLevel = Math.max(0, level)
   const wireParam = param & 0xffff
@@ -433,9 +435,11 @@ function executeTriggeredSkill0x6FB79030(
     caster.targetUnit = savedTargetUnit
     caster.targetX = savedTargetX
     caster.targetY = savedTargetY
-    caster.flags = savedFlag0x40
-      ? ((caster.flags | UNITFLAG_SKSRVDOFUNC) >>> 0)
-      : ((caster.flags & ~UNITFLAG_SKSRVDOFUNC) >>> 0)
+    if (savedFlag0x40) {
+      setUnitSkSrvDoFuncFlag0x40_113c(world, caster)
+    } else {
+      clearUnitSkSrvDoFuncFlag0x40_113c(world, caster)
+    }
   }
 }
 /** `pItemData+0x18` bitmask flags not re-exported by `netproto/index.ts` (matching `D2Common.dll 0x6fd7c4c3`). */
@@ -3276,7 +3280,7 @@ export function noteOutgoingCommandImpl(
         if (unit) {
           unit.wantsInteract = false
           // D2Client.dll 0x6FAF7BAD (`or ecx, 2`), 0x6FAF7C2B (`and ebx, ~0x40`), 0x6FAF7C35..0x6FAF7C57 (MONMODE_NEUTRAL = 1).
-          unit.flags = ((unit.flags | UNITFLAG_SELECTABLE) & ~0x40) >>> 0
+          updateUnitDwFlags113c(this, unit, 0x40, UNITFLAG_SELECTABLE)
           if (!unit.dead && unit.mode !== 0 && unit.mode !== 12) {
             unit.mode = 1
           }
@@ -7379,7 +7383,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
             applyRevive: (u) => {
               // D2Client.dll 0x6FB23560: clear 0x40, unconditionally force mode 1 (Neutral),
               // set 0x80000000 (UNITFLAG_ISREVIVE), and refresh dynamic path collision (#10704).
-              u.flags = ((u.flags & ~0x40) | 0x80000000) >>> 0
+              updateUnitDwFlags113c(this, u, 0x40, 0x80000000)
               if (u.unitType !== 'monster') {
                 u.mode = 1
                 return
@@ -9239,7 +9243,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           owner.moving = false
           owner.targetX = owner.x
           owner.targetY = owner.y
-          owner.flags = ((owner.flags & ~0x40) | 0x10000) >>> 0
+          updateUnitDwFlags113c(this, owner, 0x40, 0x10000)
           if (isLocalOwner) {
             this._isSelfDead = true
             this._self.isDead = true
@@ -12249,7 +12253,7 @@ export function applyUnitModeImmediateImpl(
       this.clearUnitCastState(unit)
       // D2Client.dll 0x6FADA6C0: clear UNITFLAG_SKSRVDOFUNC (0x40) on player anim mode change.
       if (unit.unitType === 'player') {
-        unit.flags = (unit.flags & ~UNITFLAG_SKSRVDOFUNC) >>> 0
+        clearUnitSkSrvDoFuncFlag0x40_113c(this, unit)
       }
       unit.mode = resolvedMode
       // D2Client.dll 0x6FADA6C0 -> 0x6FADA590: elemental hit-class overlays on player DT(0)/GH(4)/KB(19).

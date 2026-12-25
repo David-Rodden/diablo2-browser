@@ -25,8 +25,10 @@ export interface PrometheusExtraMetrics {
 }
 
 const WORKER_STATES = ['starting', 'ready', 'crashed', 'stopping', 'stopped'] as const
+const CLUSTER_NODE_STATES = ['online', 'draining', 'offline'] as const
 
 type WorkerStateKey = (typeof WORKER_STATES)[number]
+type ClusterNodeStateKey = (typeof CLUSTER_NODE_STATES)[number]
 
 function escapeHelpText(text: string): string {
   return text.replace(/\\/g, '\\\\').replace(/\n/g, '\\n')
@@ -180,7 +182,7 @@ export function formatPrometheusMetrics(
     stopped: 0,
   }
   for (const w of status.workers) {
-    if (Object.prototype.hasOwnProperty.call(workerStateCounts, w.state)) {
+    if (Object.hasOwn(workerStateCounts, w.state)) {
       workerStateCounts[w.state]++
     }
   }
@@ -305,6 +307,82 @@ export function formatPrometheusMetrics(
       'Total number of character saves that failed permanently or exhausted retries.',
       nonNegInt(extra.savePersistentFailuresTotal),
     )
+  }
+
+  // ── Cluster Node Gauges (Control Plane / Multi-Node Only, Audit I8) ─────
+  const clusterNodes = status.nodes
+  const emitClusterMetrics = status.role === 'control'
+  if (emitClusterMetrics) {
+    const nodesList = clusterNodes ?? []
+    const nodeStateCounts: Record<ClusterNodeStateKey, number> = {
+      online: 0,
+      draining: 0,
+      offline: 0,
+    }
+    for (const node of nodesList) {
+      if (Object.hasOwn(nodeStateCounts, node.state)) {
+        nodeStateCounts[node.state]++
+      }
+    }
+    pushMetricHeader(
+      lines,
+      'd2_realm_cluster_nodes',
+      'Current number of cluster game nodes by lifecycle state.',
+      'gauge',
+    )
+    for (const state of CLUSTER_NODE_STATES) {
+      lines.push(`d2_realm_cluster_nodes{state="${state}"} ${nodeStateCounts[state]}`)
+    }
+
+    if (nodesList.length > 0) {
+      pushMetricHeader(
+        lines,
+        'd2_realm_cluster_node_active_games',
+        'Current number of active game rooms hosted on each cluster game node.',
+        'gauge',
+      )
+      for (const node of nodesList) {
+        const labels = `node_id="${escapeLabelValue(node.nodeId)}",region="${escapeLabelValue(node.region)}"`
+        lines.push(`d2_realm_cluster_node_active_games{${labels}} ${nonNegInt(node.activeGames)}`)
+      }
+
+      pushMetricHeader(
+        lines,
+        'd2_realm_cluster_node_active_clients',
+        'Current number of active game clients connected to each cluster game node.',
+        'gauge',
+      )
+      for (const node of nodesList) {
+        const labels = `node_id="${escapeLabelValue(node.nodeId)}",region="${escapeLabelValue(node.region)}"`
+        lines.push(
+          `d2_realm_cluster_node_active_clients{${labels}} ${nonNegInt(node.activeClients)}`,
+        )
+      }
+
+      pushMetricHeader(
+        lines,
+        'd2_realm_cluster_node_tick_p99_seconds',
+        '99th percentile 25 FPS tick duration in seconds on each cluster game node.',
+        'gauge',
+      )
+      for (const node of nodesList) {
+        const labels = `node_id="${escapeLabelValue(node.nodeId)}",region="${escapeLabelValue(node.region)}"`
+        lines.push(
+          `d2_realm_cluster_node_tick_p99_seconds{${labels}} ${nonNegFinite(nonNegFinite(node.tickP99Ms) / 1000)}`,
+        )
+      }
+
+      pushMetricHeader(
+        lines,
+        'd2_realm_cluster_node_rss_bytes',
+        'Resident memory size in bytes on each cluster game node.',
+        'gauge',
+      )
+      for (const node of nodesList) {
+        const labels = `node_id="${escapeLabelValue(node.nodeId)}",region="${escapeLabelValue(node.region)}"`
+        lines.push(`d2_realm_cluster_node_rss_bytes{${labels}} ${nonNegInt(node.rssBytes)}`)
+      }
+    }
   }
 
   // ── Process & Node.js Memory Gauges ─────────────────────────────────────
