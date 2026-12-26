@@ -900,6 +900,7 @@ export function resolveCharacterStatTotal(
     readonly unitStats?: StatListReaderLike | null | undefined
     readonly selfStats?: StatListReaderLike | null | undefined
     readonly equipment?: Iterable<EquippedItemLike> | null | undefined
+    readonly charms?: Iterable<EquippedItemLike> | null | undefined
     readonly sockets?: ReadonlyMap<number, readonly EquippedItemLike[]> | null | undefined
     readonly setBonusStats?: readonly EquippedItemStatLike[] | null | undefined
   },
@@ -937,6 +938,13 @@ export function resolveCharacterStatTotal(
           }
         }
       }
+    }
+  }
+
+  if (sources.charms) {
+    for (const charm of sources.charms) {
+      if (!charm || isItemInactive113c(charm) || charm.inSocket) continue
+      addFromItem(charm, false)
     }
   }
 
@@ -1361,6 +1369,7 @@ export function resolveCharacterAnimSpeedParams(
     readonly unitStats?: StatListReaderLike | null | undefined
     readonly selfStats?: StatListReaderLike | null | undefined
     readonly equipment?: Iterable<EquippedItemLike> | null | undefined
+    readonly charms?: Iterable<EquippedItemLike> | null | undefined
     readonly sockets?: ReadonlyMap<number, readonly EquippedItemLike[]> | null | undefined
     readonly setBonusStats?: readonly EquippedItemStatLike[] | null | undefined
     readonly weaponCode?: string | null | undefined
@@ -1420,6 +1429,7 @@ export function resolveCharacterAnimSpeedParams(
   const selfDelta68 = selfBase68 === 100 ? selfVal68 - 100 : selfVal68
   const equipOnlySkillIas = resolveCharacterStatTotal(STAT_SKILL_IAS, {
     equipment: normalizedSources.equipment,
+    charms: normalizedSources.charms,
     sockets: normalizedSources.sockets,
     setBonusStats: normalizedSources.setBonusStats,
   })

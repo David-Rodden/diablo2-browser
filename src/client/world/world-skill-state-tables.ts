@@ -1098,4 +1098,5 @@ export type ClientWorldInternal = Record<string, any> & {
   ): ClientUnit | undefined
   resolveEventNowMs(nowMs?: number): number
   resolvePlayerActiveEquipment(unitId: number, isSelf: boolean): Iterable<ItemData> | undefined
+  resolvePlayerVelocityStat67(unitId?: number, excludingShrineSkill?: boolean): number
 }

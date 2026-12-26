@@ -112,7 +112,9 @@ import {
 } from '../../common/items/active-weapon-113c.ts'
 import { isSkillAllowedInTown } from '../../common/skills/skills-meta.ts'
 import {
+  STAT_FASTERMOVEVELOCITY,
   computeActionFrameTicks,
+  computeFrwDiminishing113c,
   computeOneShotDurationMs,
   computeSequenceDurationMs,
   getCharAnimClip113c,
@@ -575,6 +577,74 @@ export function computeChargeVelocity113c(
   const dwVelocity = Math.trunc((baseVel * totalPct) / 100)
   const stepSpeed = dwVelocity / 4096
   return { dwVelocity, stepSpeed }
+}
+
+/**
+ * Resolves live 1.13c Whirlwind (#151) movement velocity (`D2Common.#10819` `0x6FD83331..0x6FD833CF`
+ * via `D2Game.dll` `SrvSt38` `0x6FC48290` → `0x6FC648E0` and `D2Client.dll` `StateSet`/`StateRem`):
+ * - Entering `PLRMODE_SEQUENCE` (mode 18) strips `STATLIST_MODE` (flag `0x04`), so there is NO
+ *   `+50%` Run bonus; `UNITS_IsMovingMode` (`0x6FD80C70`) still returns `1` for Whirlwind
+ *   (`(dwFlags & 0x01) !== 0 && (dwFlags & 0x1000) === 0`).
+ * - Players use `CharStats.WalkVelocity = 6` (`6 << 8 = 1536`) scaled by
+ *   `max(25, stat67 + effItemFrw)` where `stat67` includes base 100, `Increased Speed #148`,
+ *   active `S2C 0xA8` velocity buffs/slows, and armor speed penalty, and `effItemFrw` applies
+ *   `trunc(150 * frw / (150 + frw))` across equipped items, sockets, set bonuses, and active charms.
+ * - Monsters (e.g. Talic `#540`) use `MonStats.Velocity << 8` scaled by `max(25, npcStat67 + effItemFrw)`
+ *   where `npcStat67` starts at base `75` (`0x6FAFD1FF`).
+ * - Fixed-point velocity: `dwVelocity = trunc(((baseWalk << 8) * velocityPercent) / 100)`,
+ *   `stepSpeed = dwVelocity / 4096` sub-tiles per 25Hz tick.
+ */
+export function resolveWhirlwindStepSpeed113c(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+): { dwVelocity: number; stepSpeed: number; velocityPercent: number } {
+  if (unit.unitType === 'player') {
+    const speedInfo = world.resolvePlayerAnimSpeed('wl', unit.id, 151)
+    const velocityPercent = Math.max(25, Math.trunc(speedInfo.velocityPercent ?? 100))
+    const baseWalk = 6
+    const dwVelocity = Math.trunc(((baseWalk << 8) * velocityPercent) / 100)
+    const stepSpeed = Math.max(0.0625, dwVelocity / 4096)
+    return { dwVelocity, stepSpeed, velocityPercent }
+  }
+  const monRow = MONSTATS_113C_ROWS[unit.classId]
+  const baseWalk = Math.max(1, monRow?.velocity || 6)
+  const npcUnit = world.npcMotion?.getUnit?.(unit.id)
+  let stat67: number
+  if (unit.velocityPercent !== undefined && Math.trunc(unit.velocityPercent) !== 0) {
+    stat67 = Math.trunc(unit.velocityPercent)
+  } else if (npcUnit) {
+    stat67 = Math.trunc(npcUnit.stat67)
+  } else {
+    const hasBase = unit.stats.has(67)
+    stat67 = hasBase ? Math.trunc(unit.stats.get(67)) : 75 + Math.trunc(unit.stats.get(67))
+  }
+  const itemFrw = (npcUnit?.stat96 ?? 0) || unit.stats.get(STAT_FASTERMOVEVELOCITY)
+  const velocityPercent = Math.max(25, stat67 + computeFrwDiminishing113c(itemFrw))
+  const dwVelocity = Math.trunc(((baseWalk << 8) * velocityPercent) / 100)
+  const stepSpeed = Math.max(0.0625, dwVelocity / 4096)
+  return { dwVelocity, stepSpeed, velocityPercent }
+}
+
+/**
+ * Resolves signed `STAT_VELOCITYPERCENT` (stat 67) for Charge (`#107`/`#352`), matching
+ * `D2Game.dll` `0x6FCB97B8` & `D2Client.dll` `0x6FADC0C2` (`STATLIST_GetUnitStatSigned(pUnit, 67, 0)`):
+ * excludes item FRW (`stat 96`) and the `+50%` Run bonus, with base `100` for players and `75` for monsters.
+ */
+export function resolveChargeStat67_113c(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+): number {
+  if (unit.unitType === 'player') {
+    return world.resolvePlayerVelocityStat67(unit.id)
+  }
+  if (unit.velocityPercent !== undefined && Math.trunc(unit.velocityPercent) !== 0) {
+    return Math.trunc(unit.velocityPercent)
+  }
+  const npcUnit = world.npcMotion?.getUnit?.(unit.id)
+  if (npcUnit) {
+    return Math.trunc(npcUnit.stat67)
+  }
+  return unit.stats.has(67) ? Math.trunc(unit.stats.get(67)) : 75 + Math.trunc(unit.stats.get(67))
 }
 
 export function emitSkillCastSoundImpl(this: ClientWorldInternal, opts: {
@@ -8776,16 +8846,13 @@ export function applySkillCastToUnitImpl(
   }
 
   let wwStepSpeed: number | undefined
+  let wwVelocity: number | undefined
   if (skillId === 151) {
-    // 0x6FB77480..0x6FB774BE: CharStats.WalkVelocity (6 -> 0.375 sub-tiles/tick base for all players)
-    // or MonStats.Velocity (e.g. 10 -> 0.625 for Talic) scaled by stat 67 velocityPercent.
-    const stat67 = unit.velocityPercent ?? (isSelf ? this._self.velocityPercent : 0) ?? 0
-    const monRow = unit.unitType === 'monster' ? MONSTATS_113C_ROWS[unit.classId] : undefined
-    const baseWalk =
-      unit.unitType === 'monster'
-        ? Math.max(1, monRow?.velocity || 6)
-        : 6
-    wwStepSpeed = Math.max(0.0625, (baseWalk * Math.max(25, 100 + stat67)) / 100 / 16)
+    // D2Game SrvSt38 (0x6FC48290 -> 0x6FC648E0 -> D2Common.#10819 0x6FD83110):
+    // WalkVelocity (6 -> 1536 fp8) / MonStats.Velocity scaled by max(25, stat67 + effItemFrw), no +50% Run bonus.
+    const wwVel = resolveWhirlwindStepSpeed113c(this, unit)
+    wwStepSpeed = wwVel.stepSpeed
+    wwVelocity = wwVel.dwVelocity
   }
 
   if (isChargeInPlace) {
@@ -8810,7 +8877,7 @@ export function applySkillCastToUnitImpl(
       const runVel = resolveLeapRunVelocity0x6FB75F82(unit) ?? 9
       leapParams = computeLeapTrajectoryParams113c(octDist, runVel > 0 ? runVel : 1)
     } else if (skillId === 107 || skillId === 352) {
-      const stat67 = unit.velocityPercent ?? (isSelf ? this._self.velocityPercent : 0) ?? 0
+      const stat67 = resolveChargeStat67_113c(this, unit)
       const monRow = unit.unitType === 'monster' ? MONSTATS_113C_ROWS[unit.classId] : undefined
       const baseRun =
         unit.unitType === 'monster'
@@ -8894,6 +8961,7 @@ export function applySkillCastToUnitImpl(
       ? {
           whirlwindBaseDir64: unit.direction,
           chargeStepSpeed: wwStepSpeed ?? 0.375,
+          ...(wwVelocity !== undefined ? { chargeVelocity: wwVelocity } : {}),
         }
       : {}),
     ...(leapParams !== undefined

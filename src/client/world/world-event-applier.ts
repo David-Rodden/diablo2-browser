@@ -3722,9 +3722,9 @@ function syncMonsterNpcMotionState113c(world: ClientWorldInternal, unit: ClientU
   for (const st of unit.states.values()) {
     npcUnit.states.add(st)
   }
-  const base67 = unit.stats.has(67) ? unit.stats.getBase(67) : (unit.velocityPercent ?? 75)
-  const base68 = unit.stats.has(68) ? unit.stats.getBase(68) : 100
-  const base69 = unit.stats.has(69) ? unit.stats.getBase(69) : 100
+  const base67 = unit.stats.has(67) ? unit.stats.getBase(67) : (unit.velocityPercent ?? 75 + npcUnit.assignDelta67)
+  const base68 = unit.stats.has(68) ? unit.stats.getBase(68) : 100 + npcUnit.assignDelta68
+  const base69 = unit.stats.has(69) ? unit.stats.getBase(69) : 100 + npcUnit.assignDelta69
   let delta67 = unit.stats.get(67) - unit.stats.getBase(67)
   let delta68 = unit.stats.get(68) - unit.stats.getBase(68)
   let delta69 = unit.stats.get(69) - unit.stats.getBase(69)
@@ -3746,11 +3746,11 @@ function syncMonsterNpcMotionState113c(world: ClientWorldInternal, unit: ClientU
   npcUnit.stat67 = base67 + delta67
   npcUnit.stat68 = base68 + delta68
   npcUnit.stat69 = base69 + delta69
-  npcUnit.stat93 = unit.stats.get(93)
-  npcUnit.stat96 = unit.stats.get(96)
-  npcUnit.stat99 = unit.stats.get(99)
-  npcUnit.stat102 = unit.stats.get(102)
-  npcUnit.stat105 = unit.stats.get(105)
+  npcUnit.stat93 = unit.stats.get(93) + npcUnit.assignDelta93
+  npcUnit.stat96 = unit.stats.get(96) + npcUnit.assignDelta96
+  npcUnit.stat99 = unit.stats.get(99) + npcUnit.assignDelta99
+  npcUnit.stat102 = unit.stats.get(102) + npcUnit.assignDelta102
+  npcUnit.stat105 = unit.stats.get(105) + npcUnit.assignDelta105
   world.npcMotion.updateAnimRateAndVelocity10819(npcUnit)
   if (npcUnit.wAnimSpeed > 0) {
     unit.animStepSpeed256 = npcUnit.wAnimSpeed

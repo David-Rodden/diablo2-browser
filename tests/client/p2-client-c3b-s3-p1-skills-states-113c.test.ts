@@ -1073,11 +1073,12 @@ describe('Wave C3b — Issue #2190 (18 findings: Active States, CltSt/Do Dispatc
     expect(barbM.mode).toBe(7) // Attack1 fallback
     expect(barbM.states.has(174)).toBe(false)
 
-    // Talic (#540) monster Whirlwind traverses smoothly at MonStats.Velocity/16 (0.625/tick) with npcMotion synced
+    // Talic (#540) monster Whirlwind traverses smoothly at D2Common.#10819 velocity (MonStats.Velocity=10,
+    // monster base stat67=75 -> trunc(2560 * 75 / 100) / 4096 = 0.46875/tick -> 26 ticks for 12 subtiles) with npcMotion synced
     const wTalic = createWorld(120)
     const talic = addMonster(wTalic, 415, 540, 100, 100)
     ;(wTalic as any).applySkillCastToUnit(talic, 151, 112, 100, 1, true, 1000)
-    for (let t = 1; t <= 22; t++) wTalic.tick(40, 1000 + t * 40)
+    for (let t = 1; t <= 26; t++) wTalic.tick(40, 1000 + t * 40)
     expect(talic.x).toBeCloseTo(112, 1)
     expect(wTalic.npcMotion.getUnit(talic.id)!.preciseX).toBeCloseTo(112, 1)
 
