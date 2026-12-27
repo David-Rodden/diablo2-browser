@@ -1788,7 +1788,16 @@ export function bindHudWindowEvents(hud: HudManager): void {
 
   on(window, 'mousemove', (e) => {
     if (!hud.isInputFocused()) return
-    const pt = hud.clientToLogical((e as MouseEvent).clientX, (e as MouseEvent).clientY)
+    const me = e as MouseEvent
+    if (
+      typeof me.buttons === 'number' &&
+      (me.buttons & 1) === 0 &&
+      (me.buttons & 2) === 0 &&
+      hud.cursor.state === 'CLICK_DOWN'
+    ) {
+      hud.cursor.handleMouseUp()
+    }
+    const pt = hud.clientToLogical(me.clientX, me.clientY)
     hud.handleMouseMove(pt.x, pt.y)
 
     const intercept =
@@ -1814,15 +1823,20 @@ export function bindHudWindowEvents(hud: HudManager): void {
     }
   })
 
-  on(window, 'mouseup', (e) => {
-    if (!hud.isInputFocused()) return
-    hud.cursor.handleMouseUp()
-    const pt = hud.clientToLogical((e as MouseEvent).clientX, (e as MouseEvent).clientY)
-    // `handleHudMouseUp` first: a latched panel close `X` must fire on this release
-    // before `releaseMomentaryVendorButton` pops the vendor/cube pressed cells.
-    hud.handleHudMouseUp(pt.x, pt.y, (e as MouseEvent).button, Boolean((e as MouseEvent).shiftKey))
-    hud.worldPanels.releaseMomentaryVendorButton()
-  })
+  on(
+    window,
+    'mouseup',
+    (e) => {
+      if (!hud.isInputFocused()) return
+      hud.cursor.handleMouseUp()
+      const pt = hud.clientToLogical((e as MouseEvent).clientX, (e as MouseEvent).clientY)
+      // `handleHudMouseUp` first: a latched panel close `X` must fire on this release
+      // before `releaseMomentaryVendorButton` pops the vendor/cube pressed cells.
+      hud.handleHudMouseUp(pt.x, pt.y, (e as MouseEvent).button, Boolean((e as MouseEvent).shiftKey))
+      hud.worldPanels.releaseMomentaryVendorButton()
+    },
+    true,
+  )
 
   on(
     window,

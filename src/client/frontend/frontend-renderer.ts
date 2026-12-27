@@ -1690,8 +1690,8 @@ export class FrontendRenderer {
     switch (this.state.stage) {
       case 'main_menu': {
         // Exact Expansion Main Menu coordinates from D2Launch.dll (0x6fa61190..0x6fa612d0)
-        // Single Player is disabled by default (`singlePlayerEnabled === false`, grayed out via DRAWMODE_TRANS50)
-        // unless enabled by server/deployment configuration and wired to `onSinglePlayer`.
+        // Single Player is enabled by default via server/deployment configuration (`singlePlayerEnabled === true`)
+        // and is only active when also wired to `onSinglePlayer`; an explicit false disables it.
         const singlePlayerActive =
           Boolean(this.state.singlePlayerEnabled) &&
           Boolean(this.asyncHandlers?.onSinglePlayer)

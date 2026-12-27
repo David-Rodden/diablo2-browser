@@ -402,6 +402,8 @@ export interface PointerModifierState {
   readonly shiftKey?: boolean | undefined
   readonly ctrlKey?: boolean | undefined
   readonly altKey?: boolean | undefined
+  /** Optional `MouseEvent.buttons` bitmask (bit 0 = LMB, bit 1 = RMB) used to clear missed `mouseup` latches. */
+  readonly buttons?: number | undefined
 }
 
 const TOUCH_KIND_TO_UNIT_TYPE: Readonly<Record<InteractableCandidateKind, ClientUnit['unitType']>> = {
@@ -543,6 +545,14 @@ export class CommandMapper {
     }
     if (modifiers.ctrlKey === false && this.ctrlHeld) {
       this.ctrlHeld = false
+    }
+    if (typeof modifiers.buttons === 'number') {
+      if (this.leftMouseDown && (modifiers.buttons & 1) === 0) {
+        this.handlePointerUp(0)
+      }
+      if (this.rightMouseDown && (modifiers.buttons & 2) === 0) {
+        this.handlePointerUp(2)
+      }
     }
   }
 
@@ -3203,6 +3213,9 @@ export class CommandMapper {
 
     // 1. Check external UI interception first
     if (this.isExternalUiIntercepted?.(screenX, resolvedY)) {
+      if ((resolvedButton === 0 && this.leftMouseDown) || (resolvedButton === 2 && this.rightMouseDown)) {
+        this.handlePointerUp(resolvedButton)
+      }
       return null
     }
 
@@ -3234,6 +3247,9 @@ export class CommandMapper {
     )
     if (this.hudManager.isPointInterceptedByHud(screenX, resolvedY) || hasModalHudSpeechOrCursor) {
       if (resolvedButton === 0 || resolvedButton === 2) {
+        if ((resolvedButton === 0 && this.leftMouseDown) || (resolvedButton === 2 && this.rightMouseDown)) {
+          this.handlePointerUp(resolvedButton)
+        }
         this.hudManager.handleClick(screenX, resolvedY, resolvedButton, {
           shiftKey: this.shiftHeld,
           ctrlKey: this.ctrlHeld,

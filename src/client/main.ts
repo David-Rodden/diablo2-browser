@@ -2065,6 +2065,7 @@ export async function startPlayApp(options?: {
     const leaveLocalGame = flowState.playMode === 'single' && session.phase === 'ingame'
     const selectedName = flowState.roster[flowState.selectedSlotIndex]?.name
     inGameView = false
+    session.commandMapper.resetModifiers()
     ownHeroArtKicked = false
     releaseInGameSceneCaches()
     flowState.sceneReady = false
@@ -2131,6 +2132,7 @@ export async function startPlayApp(options?: {
       })
     }
     inGameView = false
+    session.commandMapper.resetModifiers()
     ownHeroArtKicked = false
     releaseInGameSceneCaches()
     flowState.sceneReady = false
@@ -3195,6 +3197,32 @@ export async function startPlayApp(options?: {
     )
   }
 
+  const isInteractiveDomFormTarget = (target: EventTarget | null): boolean => {
+    if (!target || typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) {
+      return false
+    }
+    const tag = target.tagName
+    return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON'
+  }
+
+  const pointerModifiersFromEvent = (e: MouseEvent) => ({
+    shiftKey: e.shiftKey,
+    ctrlKey: e.ctrlKey,
+    altKey: e.altKey,
+    ...(typeof e.buttons === 'number' ? { buttons: e.buttons } : {}),
+  })
+
+  const releaseStaleMouseButtons = (e?: MouseEvent | PointerEvent): void => {
+    if (!session.commandMapper.isPointerDown()) return
+    if (e && typeof e.buttons === 'number') {
+      if ((e.buttons & 1) === 0) session.commandMapper.handlePointerUp(0)
+      if ((e.buttons & 2) === 0) session.commandMapper.handlePointerUp(2)
+      return
+    }
+    session.commandMapper.handlePointerUp(0)
+    session.commandMapper.handlePointerUp(2)
+  }
+
   trackListener(stageEl, 'mousemove', (e: MouseEvent) => {
     if (!inGameView) {
       const pt = toFrontendCoords(e)
@@ -3202,11 +3230,12 @@ export async function startPlayApp(options?: {
       return
     }
     const pt = toStageCoords(e)
-    session.commandMapper.handlePointerMove(pt.x, pt.y, performance.now(), {
-      shiftKey: e.shiftKey,
-      ctrlKey: e.ctrlKey,
-      altKey: e.altKey,
-    })
+    session.commandMapper.handlePointerMove(
+      pt.x,
+      pt.y,
+      performance.now(),
+      pointerModifiersFromEvent(e),
+    )
   })
 
   // Issue #1310: When holding LMB/RMB in-game and the cursor slips into the 4:3 pillarbox
@@ -3225,11 +3254,12 @@ export async function startPlayApp(options?: {
     const raw = rawToStageCoords(e)
     const clampedX = Math.max(0, Math.min(profile.width, raw.x))
     const clampedY = Math.max(0, Math.min(profile.height, raw.y))
-    session.commandMapper.handlePointerMove(clampedX, clampedY, performance.now(), {
-      shiftKey: e.shiftKey,
-      ctrlKey: e.ctrlKey,
-      altKey: e.altKey,
-    })
+    session.commandMapper.handlePointerMove(
+      clampedX,
+      clampedY,
+      performance.now(),
+      pointerModifiersFromEvent(e),
+    )
   })
 
   // The victory screen's handler table (D2Client 0x6fba4828) maps WM_RBUTTONDOWN/UP like the left button.
@@ -3249,12 +3279,17 @@ export async function startPlayApp(options?: {
     if (e.defaultPrevented) return
     ;(e as { _d2HandledByCommandMapper?: boolean })._d2HandledByCommandMapper = true
     const pt = toStageCoords(e)
-    session.commandMapper.handlePointerDown(pt.x, pt.y, e.button, performance.now(), {
-      shiftKey: e.shiftKey,
-      ctrlKey: e.ctrlKey,
-      altKey: e.altKey,
-    })
-    if (session.hudManager.isPointInterceptedByHud(pt.x, pt.y)) {
+    session.commandMapper.handlePointerDown(
+      pt.x,
+      pt.y,
+      e.button,
+      performance.now(),
+      pointerModifiersFromEvent(e),
+    )
+    if (
+      session.hudManager.isPointInterceptedByHud(pt.x, pt.y) ||
+      (e.button === 0 && chatInputEl.hidden && !isInteractiveDomFormTarget(e.target))
+    ) {
       e.preventDefault()
     }
   })
@@ -3270,29 +3305,50 @@ export async function startPlayApp(options?: {
     session.commandMapper.handlePointerUp(e.button)
   })
 
-  trackListener(window, 'mouseup', (e: MouseEvent) => {
-    if (!instanceFocused) return
-    if (!inGameView) return
-    if (!session.commandMapper.isPointerDown()) return
-    const targetNode = e.target as Node | null
-    if (targetNode && typeof stageEl.contains === 'function' && stageEl.contains(targetNode)) {
-      return
+  // Capture-phase window mouseup ensures a child overlay calling stopPropagation(), a target
+  // inside `#play-stage`, or a rapid focus/view flip can never leave LMB/RMB stuck down.
+  trackListener(
+    window,
+    'mouseup',
+    (e: MouseEvent) => {
+      if (!session.commandMapper.isPointerDown()) return
+      session.commandMapper.handlePointerUp(e.button)
+    },
+    true,
+  )
+
+  trackListener(
+    window,
+    'pointercancel',
+    (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return
+      releaseStaleMouseButtons()
+    },
+    true,
+  )
+
+  trackListener(
+    window,
+    'dragend',
+    () => {
+      releaseStaleMouseButtons()
+    },
+    true,
+  )
+
+  trackListener(document, 'pointerlockchange', () => {
+    if (document.pointerLockElement !== stageEl) {
+      releaseStaleMouseButtons()
     }
-    session.commandMapper.handlePointerUp(e.button)
+  })
+
+  trackListener(document, 'mouseleave', (e: MouseEvent) => {
+    releaseStaleMouseButtons(e)
   })
 
   trackListener(stageEl, 'contextmenu', (e: Event) => {
     e.preventDefault()
   })
-
-  // Direct touch support on `#play-stage` for mobile & Chrome DevTools touch emulation
-  const isInteractiveDomFormTarget = (target: EventTarget | null): boolean => {
-    if (!target || typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) {
-      return false
-    }
-    const tag = target.tagName
-    return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON'
-  }
 
   // #1966: every finger is routed independently by `Touch.identifier` (left-thumb joystick +
   // right-thumb skill wheel / L2 hold at the same time) instead of collapsing `changedTouches[0]`
@@ -3479,7 +3535,7 @@ export async function startPlayApp(options?: {
 
   trackListener(window, 'blur', () => {
     reconcileModalOverlays()
-    if (inGameView) {
+    if (inGameView || session.commandMapper.isPointerDown()) {
       session.commandMapper.resetModifiers()
       session.commandMapper.handlePointerUp(0)
       session.commandMapper.handlePointerUp(2)
