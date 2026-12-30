@@ -414,6 +414,7 @@ interface SkillSelectabilitySummary {
   readonly classicCastableCount: number
   readonly lodSelectableCount: number
   readonly lodCastableCount: number
+  readonly nonCastableSkillIds: ReadonlySet<number>
 }
 
 const cachedSkillSelectabilityByMpqDir = new Map<string, SkillSelectabilitySummary>()
@@ -431,16 +432,20 @@ function getSkillSelectabilitySummary(mpqDir: string): SkillSelectabilitySummary
   let classicCastableCount = 0
   let lodSelectableCount = 0
   let lodCastableCount = 0
+  const nonCastableSkillIds = new Set<number>()
 
   for (const row of skillsTable.rows) {
     const skillName = textCell(row, 'skill').trim()
     if (!skillName || skillName === 'Expansion') continue
     const id = numberCell(row, 'Id', -1)
     if (id < 0) continue
-    const cc = textCell(row, 'charclass').trim().toLowerCase()
-    if (!LOD_SKILL_CLASSES.has(cc)) continue
     const isPassive = numberCell(row, 'passive', 0) === 1
     const isAura = numberCell(row, 'aura', 0) === 1
+    if (isPassive || isAura) {
+      nonCastableSkillIds.add(id)
+    }
+    const cc = textCell(row, 'charclass').trim().toLowerCase()
+    if (!LOD_SKILL_CLASSES.has(cc)) continue
     if (!isPassive) {
       lodSelectableCount += 1
       if (CLASSIC_SKILL_CLASSES.has(cc)) classicSelectableCount += 1
@@ -456,6 +461,7 @@ function getSkillSelectabilitySummary(mpqDir: string): SkillSelectabilitySummary
     classicCastableCount,
     lodSelectableCount,
     lodCastableCount,
+    nonCastableSkillIds,
   }
   cachedSkillSelectabilityByMpqDir.set(key, summary)
   return summary
@@ -4772,11 +4778,16 @@ function aggregateContentCoverage(
   }
 
   // Dimension 3: Skills (filtered against valid Skills.txt rows; classic / LoD / all)
+  const selectability = getSkillSelectabilitySummary(extracted.mpqDir)
   const validSelectedAll = sortNumsAsc(
     [...selectedAllSkills].filter((id) => extracted.validSkillIdSet.has(id)),
   )
+  // Exclude passive and aura skills from cast counts so accepted no-op cast packets
+  // (e.g. C2S 0x0D while a Paladin aura is bound to right-click) match the castable denominator (#2241).
   const validCastAll = sortNumsAsc(
-    [...castAllSkills].filter((id) => extracted.validSkillIdSet.has(id)),
+    [...castAllSkills].filter(
+      (id) => extracted.validSkillIdSet.has(id) && !selectability.nonCastableSkillIds.has(id),
+    ),
   )
 
   const classifySkillIds = (
@@ -4810,7 +4821,6 @@ function aggregateContentCoverage(
 
   const selGrouped = classifySkillIds(validSelectedAll)
   const castGrouped = classifySkillIds(validCastAll)
-  const selectability = getSkillSelectabilitySummary(extracted.mpqDir)
 
   const skills: SkillCoverageMetrics = {
     selectedAllIds: validSelectedAll,
@@ -5426,6 +5436,7 @@ function aggregateDivergedSupplemental(
   const act1HostileSet = new Set<number>(extracted.act1AllHostileMonsterIds)
   const lvlSet = new Set<number>()
   const monSet = new Set<number>()
+  const selectability = getSkillSelectabilitySummary(extracted.mpqDir)
   const selSkillSet = new Set<number>()
   const castSkillSet = new Set<number>()
 
@@ -5440,7 +5451,9 @@ function aggregateDivergedSupplemental(
       if (extracted.validSkillIdSet.has(id)) selSkillSet.add(id)
     }
     for (const id of t.castSkillIds) {
-      if (extracted.validSkillIdSet.has(id)) castSkillSet.add(id)
+      if (extracted.validSkillIdSet.has(id) && !selectability.nonCastableSkillIds.has(id)) {
+        castSkillSet.add(id)
+      }
     }
   }
 

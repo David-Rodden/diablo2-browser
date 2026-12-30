@@ -72,6 +72,7 @@ import { PLAYER_SOUND_TABLE_0x6FBA7694 } from '../audio/d2gs-play-sound-113c.ts'
 import { SkillHotkeysHud } from '../ui/hotkeys.ts'
 import {
   collectAutoPickupCandidates,
+  computeCompactD2rHudMetrics,
   computeJoystickWorldSubTileTarget,
   hitTestCompactD2rHud,
   hitTestTouchGroundLabels,
@@ -385,6 +386,12 @@ export interface ActiveTouchEntry {
   longPressTriggered?: boolean | undefined
   castDuringHold?: boolean | undefined
   readonly slot?: SkillWheelSlotDescriptor | undefined
+  readonly utilityGesture?: {
+    readonly grip: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+    readonly travel: number
+    readonly areaId: number
+    maxDistance: number
+  } | undefined
 }
 
 const D2_ITEM_QUALITY_NAMES: Readonly<Record<number, string>> = {
@@ -5535,6 +5542,13 @@ export class CommandMapper {
         hud.syncPublishedState()
         return track('hud')
       }
+      if (hit?.kind === 'utilityBarToggle') {
+        const m = computeCompactD2rHudMetrics(profile.width, profile.height, buildCompactHudLayoutOptions(hud))
+        tc.dragUtilityBar(0)
+        return track('hud', {
+          utilityGesture: { grip: m.utilityGrip, travel: m.utilityTravel, areaId: this.world.areaId, maxDistance: 0 },
+        })
+      }
       if (hit?.kind === 'l2BankSwitch') {
         tc.toggleSkillBank()
         triggerMobileHaptic('tap', tc.hapticsEnabled)
@@ -5695,6 +5709,14 @@ export class CommandMapper {
         return
       }
       case 'hud':
+        if (entry.utilityGesture) {
+          const dx = screenX - entry.startX
+          const dy = screenY - entry.startY
+          const gesture = entry.utilityGesture
+          gesture.maxDistance = Math.max(gesture.maxDistance, Math.hypot(dx, dy))
+          tc?.dragUtilityBar(Math.abs(dx) > 1.5 * Math.abs(dy) ? dx / gesture.travel : 0)
+          return
+        }
         this.hudManager.handleMouseMove(screenX, screenY)
         return
       case 'world':
@@ -5705,7 +5727,13 @@ export class CommandMapper {
     }
   }
 
-  handleTouchEnd(touchId: number, screenX: number, screenY: number, nowMs = performance.now()): void {
+  handleTouchEnd(
+    touchId: number,
+    screenX: number,
+    screenY: number,
+    nowMs = performance.now(),
+    cancelled = false,
+  ): void {
     const pid = touchId + TOUCH_POINTER_ID_OFFSET
     const entry = this.activeTouches.get(pid)
     if (!entry) return
@@ -5752,6 +5780,32 @@ export class CommandMapper {
         return
       }
       case 'hud':
+        if (entry.utilityGesture) {
+          if (!tc) return
+          const { grip, areaId, maxDistance } = entry.utilityGesture
+          const dx = screenX - entry.startX
+          const dy = screenY - entry.startY
+          const tap =
+            Math.max(maxDistance, Math.hypot(dx, dy)) <= 8 &&
+            screenX >= grip.x &&
+            screenX <= grip.x + grip.width &&
+            screenY >= grip.y &&
+            screenY <= grip.y + grip.height
+          const swipe = (tc.utilityBarCollapsed ? -dx : dx) >= 24 && Math.abs(dx) > 1.5 * Math.abs(dy)
+          const commit =
+            !cancelled &&
+            tc.compactHudActive &&
+            areaId === this.world.areaId &&
+            resolveTouchHudContext(this.hudManager) === 'world' &&
+            (tap || swipe)
+          tc.settleUtilityBar(commit ? !tc.utilityBarCollapsed : tc.utilityBarCollapsed)
+          if (commit) triggerMobileHaptic('tap', tc.hapticsEnabled)
+          this.hudManager.syncPublishedState()
+          return
+        }
+        this.hudManager.handleHudMouseUp?.(screenX, screenY, 0)
+        this.handlePointerUp(0)
+        return
       case 'world':
         this.hudManager.handleHudMouseUp?.(screenX, screenY, 0)
         this.handlePointerUp(0)
@@ -5763,7 +5817,7 @@ export class CommandMapper {
   cancelAllTouches(nowMs = performance.now()): void {
     for (const pid of Array.from(this.activeTouches.keys())) {
       const entry = this.activeTouches.get(pid)!
-      this.handleTouchEnd(pid - TOUCH_POINTER_ID_OFFSET, entry.lastX, entry.lastY, nowMs)
+      this.handleTouchEnd(pid - TOUCH_POINTER_ID_OFFSET, entry.lastX, entry.lastY, nowMs, true)
     }
   }
 

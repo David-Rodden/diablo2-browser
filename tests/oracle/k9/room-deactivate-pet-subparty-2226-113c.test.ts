@@ -939,5 +939,56 @@ describe('[#2226] ROOM_DeactivateMonsterInRoom (0x6FC40760) inline 0x6FCB8070 & 
         if (classId !== 344) expect(threat).toBeGreaterThan(1)
       }
     })
+
+    it('[#2235] 0x6FCD1C90 reads back updated bestUnit/maxDist when 0x6FCD1AB0 returns 0 with a closer unobstructed alternate target', () => {
+      const fx = createDeactivationFixture()
+      const { m, pGame, activeRoom, pPlayer } = fx
+      fx.setAligned(pPlayer, 2)
+      // Ensure pDataTables->pMonStatsTxt threat values (+0x4E): enemy/merc=8, bonewall(344)=1
+      const pMonStatsTxt = m.u32((m.u32(D2COMMON_SGPT_DATATABLES_VA) + 0xa78) >>> 0) >>> 0
+      m.setU8((pMonStatsTxt + 3 * 0x1a8 + 0x4e) >>> 0, 8)
+      m.setU8((pMonStatsTxt + 338 * 0x1a8 + 0x4e) >>> 0, 8)
+      m.setU8((pMonStatsTxt + 344 * 0x1a8 + 0x4e) >>> 0, 1)
+      // Link game on unit+0x80 for SUNIT_GetGameFromUnit113c (leave pEnemyAi owner unset so pEnemy is hostile)
+      const { pUnit: pEnemy, pAiGen: pEnemyAi } = fx.spawnMonster(activeRoom, 3, 268, 15, 13)
+      m.setU32((pEnemy + 0x80) >>> 0, pGame >>> 0)
+      // Player is already at (15, 10) (dist 3) in sub-party bucket 0.
+      const { pUnit: pMerc, pAiGen: pMercAi } = fx.spawnMonster(activeRoom, 338, 28, 10, 16)
+      m.setU32((pMerc + 0x80) >>> 0, pGame >>> 0)
+      fx.setAligned(pMerc, 2)
+      fx.linkOwner(pMercAi, {})
+      m.set(pMerc, D2UnitStrc.dwFlags, LIVE_MERC_FLAGS)
+      // Link merc into sub-party bucket 0 (dist 5 > player dist 3, so player wins initial scan)
+      fx.linkSubParty(pMerc, 0)
+      // Low-threat bonewall (344) at (15, 12) (dist 1 <= 5) in pGame + 0x111c (pet list)
+      const { pUnit: pWall, pAiGen: pWallAi } = fx.spawnMonster(activeRoom, 344, 345, 15, 12)
+      fx.setAligned(pWall, 2)
+      fx.linkOwner(pWallAi, {})
+      const pPetNode = m.alloc(0x10) >>> 0
+      m.setU32(pPetNode, pWall >>> 0)
+      m.setU32((pPetNode + 0x08) >>> 0, 0)
+      m.setU32((pGame + 0x111c) >>> 0, pPetNode >>> 0)
+
+      // Walk-block (bit 0x0001 only, preserving LOS bit 0x0004 = 0) a 3x3 ring around pEnemy (15, 13)
+      // so PATH_Compute(type=2) to pPlayer fails (0 points) and 0x6FCD1AB0 falls through to mode 7.
+      const pColGrid = m.get(activeRoom.pRoom, D2ActiveRoomStrc.pCollisionGrid) >>> 0
+      const pColMap = m.get(pColGrid, D2RoomCollisionGridStrc.pMapStart) >>> 0
+      const subW = m.get(pColGrid, D2RoomCollisionGridStrc.nSubtileWidth) >>> 0
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue
+          const cell = (13 + dy) * subW + (15 + dx)
+          m.setU16((pColMap + cell * 2) >>> 0, 0x0001)
+        }
+      }
+
+      const sp = m.alloc(8) >>> 0
+      const pChosen =
+        AI_FindNearestPlayerOrAlly113c(m, pGame, pEnemy, pEnemyAi, sp, (sp + 4) >>> 0, true) >>> 0
+      const outDist = m.u32(sp) | 0
+      expect(pChosen).not.toBe(pPlayer)
+      expect(pChosen).toBe(pMerc)
+      expect(outDist).toBe(3)
+    })
   })
 })

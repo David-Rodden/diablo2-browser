@@ -59,7 +59,6 @@ import {
   type C2SPacketCallees113c,
 } from './c2s-packet-113c.ts'
 import {
-  MONSTER_SetLastHitModeField54_113c,
   SrvDoFunc_020_StaticField113c,
   SrvDoFunc_065_AuraRadialStatBuff113c,
   setItemdefGapFrameHooks113c,
@@ -118,8 +117,6 @@ import {
   PLAYER_StartModeDispatch113c,
   SUNITDMG_CheckMonTypeFlag113c,
   SUNITDMG_ClampManaBurnByMonsterSkill113c,
-  SUNITDMG_RollDodgeAvoidEvadeBlock113c,
-  SUNITDMG_RollPassiveWeaponBlockOrShieldBlock113c,
   type SUnitDmgHooks113c,
 } from './k2-real-s2c-combat-113c.ts'
 import { SKILLS_SrvSt18_ReturnOne113c } from './k2-sunit-spawn-w1-113c.ts'
@@ -1947,9 +1944,9 @@ export function MISSILE_BuildK3Hooks113c(
               MISSILES_ApplyColdLengthToDamage_6FC59080_113c(sm, pMissile, pTarget, pDamage)
               return
             case 3:
-              SUNITDMG_RollPassiveWeaponBlockOrShieldBlock113c(m, 0, pGame, 1)
-              SUNITDMG_RollDodgeAvoidEvadeBlock113c(m, 0, pTarget, 0)
-              MONSTER_SetLastHitModeField54_113c(m, pTarget, 3)
+              // `D2Game:0x6FD2DB68[3]` = `0x6FC59670` (`MISSILES_SrvHit_RollKnockbackResult`, 96B):
+              // only rolls `pMissile->pSeed & 0x7f < pMissilesTxt[+0x78]` and sets
+              // `pDamage->wResultFlags |= 0x4000` (no block/avoidance/field+0x54 calls).
               MISSILES_SrvHit_RollKnockbackResult_6FC59670_113c(m, pGame, pMissile, pTarget, pDamage)
               return
             case 4:

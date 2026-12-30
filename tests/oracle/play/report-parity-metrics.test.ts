@@ -1184,23 +1184,23 @@ describe('Tier 3 DLL Coverage Floor & Coverage Doc Sync (--write-docs / --check)
 // 5. Live Reproducibility Against Committed Repository State
 // ============================================================================
 
-describe('Live Repository Parity Metrics Reproducibility (13 Manual Recordings + coverage.md)', () => {
+describe('Live Repository Parity Metrics Reproducibility (15 Manual Recordings + coverage.md)', () => {
   let liveReport: ParityMetricsReport
 
   beforeAll(() => {
     liveReport = computeParityMetrics({ extractedData: extracted })
   }, 300_000)
 
-  it('reproduces exact Tier 1, Tier 2, and Tier 3 baseline numbers on the 13 manual recordings', () => {
-    // Tier 1: Manual 13/13 zero-divergence, 20,596/20,596 compared frames
+  it('reproduces exact Tier 1, Tier 2, and Tier 3 baseline numbers on the 18 manual recordings', () => {
+    // Tier 1: Manual 18/18 zero-divergence, 213,909/213,909 compared frames
     expect(liveReport.tier1.manual).toEqual({
-      totalRecordings: 13,
-      zeroDivergenceCount: 13,
+      totalRecordings: 18,
+      zeroDivergenceCount: 18,
       divergedCount: 0,
       blockedCount: 0,
       recordingZeroDivergencePct: 100,
-      framesCompared: 20596,
-      matchingFrames: 20596,
+      framesCompared: 213909,
+      matchingFrames: 213909,
       frameMatchPct: 100,
     })
     expect(liveReport.tier1.botCatalog.totalCells).toBeGreaterThanOrEqual(catalog.cells.length)
@@ -1208,39 +1208,45 @@ describe('Live Repository Parity Metrics Reproducibility (13 Manual Recordings +
 
     // Tier 2 — Manual Pre-Pilot Baseline (DLL-trace F3+ ONLY)
     const manual = liveReport.tier2.manual
-    expect(manual.levels.act1NormalCoveredIds).toEqual([1, 2, 8])
-    expect(manual.levels.act1NormalCoveredCount).toBe(3)
+    expect(manual.levels.act1NormalCoveredIds).toEqual([1, 2, 3, 6, 8, 17, 20, 21, 22, 23, 24, 25, 27, 28])
+    expect(manual.levels.act1NormalCoveredCount).toBe(14)
     expect(manual.levels.act1NormalDenominator).toBe(38)
-    expect(manual.levels.globalCoveredCount).toBe(3)
+    expect(manual.levels.globalCoveredCount).toBe(45)
     expect(manual.levels.globalDenominator).toBe(136)
 
-    expect(manual.monsters.act1LevelsTxtCoveredIds).toEqual([5, 19, 63])
+    expect(manual.monsters.act1LevelsTxtCoveredIds).toEqual([
+      0, 1, 5, 6, 16, 19, 20, 21, 25, 28, 38, 43, 45, 55, 57, 58, 59, 60, 63, 66, 162, 165, 207, 384,
+    ])
     expect(manual.monsters.act1LevelsTxtDenominator).toBe(56)
-    expect(manual.monsters.act1PresetBossCoveredIds).toEqual([])
+    expect(manual.monsters.act1PresetBossCoveredIds).toEqual([267, 402])
     expect(manual.monsters.act1PresetBossDenominator).toBe(5)
-    expect(manual.monsters.act1CombinedHostileCoveredCount).toBe(3)
+    expect(manual.monsters.act1CombinedHostileCoveredCount).toBe(26)
     expect(manual.monsters.act1CombinedHostileDenominator).toBe(61)
-    expect(manual.monsters.excludedNpcIdsObserved).toEqual([147, 148, 150, 152, 154, 155])
-    expect(manual.monsters.globalEnabledNonNpcCoveredCount).toBe(16)
+    expect(manual.monsters.excludedNpcIdsObserved).toEqual([
+      147, 148, 150, 152, 154, 155, 175, 176, 177, 178, 195, 196, 198, 199, 200, 201, 202, 203,
+      244, 245, 246, 252, 253, 254, 255, 257, 264, 265, 294, 296, 331, 367, 405, 406, 408, 511,
+      512, 513, 515, 520,
+    ])
+    expect(manual.monsters.globalEnabledNonNpcCoveredCount).toBe(182)
     expect(manual.monsters.globalEnabledNonNpcDenominator).toBe(644)
 
-    expect(manual.skills.selectedClassicCount).toBe(106)
+    expect(manual.skills.selectedClassicCount).toBe(113)
     expect(manual.skills.classicDenominator).toBe(150)
-    expect(manual.skills.selectedLodCount).toBe(106)
+    expect(manual.skills.selectedLodCount).toBe(132)
     expect(manual.skills.lodDenominator).toBe(210)
-    expect(manual.skills.selectedAllCount).toBe(107)
-    expect(manual.skills.castClassicCount).toBe(86)
-    expect(manual.skills.castLodCount).toBe(86)
-    expect(manual.skills.castAllCount).toBe(88)
+    expect(manual.skills.selectedAllCount).toBe(133)
+    expect(manual.skills.castClassicCount).toBe(93)
+    expect(manual.skills.castLodCount).toBe(109)
+    expect(manual.skills.castAllCount).toBe(111)
     expect(manual.skills.unattributedCastPackets).toBe(0)
 
-    expect(manual.quests.verifiedFullQuestsCount).toBe(0)
+    expect(manual.quests.verifiedFullQuestsCount).toBe(3)
     expect(manual.quests.act1QuestDenominator).toBe(6)
-    expect(manual.quests.verifiedMilestonesCount).toBe(0)
+    expect(manual.quests.verifiedMilestonesCount).toBe(10)
     expect(manual.quests.act1MilestoneDenominator).toBe(19)
-    expect(manual.quests.s2cPacketCounts.pkt28QuestInfo).toBe(2)
-    expect(manual.quests.s2cPacketCounts.pkt29GameQuestLog).toBe(2)
-    expect(manual.quests.s2cPacketCounts.pkt5DQuestStatus).toBe(1)
+    expect(manual.quests.s2cPacketCounts.pkt28QuestInfo).toBe(98)
+    expect(manual.quests.s2cPacketCounts.pkt29GameQuestLog).toBe(43)
+    expect(manual.quests.s2cPacketCounts.pkt5DQuestStatus).toBe(41)
 
     // Tier 3 — Real-DLL Function Coverage Floor
     expect(liveReport.tier3.combinedExecuted).toBeGreaterThanOrEqual(DLL_COVERAGE_FLOOR_EXECUTED)
@@ -1667,6 +1673,78 @@ describe('[#2067] Multi-Act Normal Metrics (27 Quests / 84 Milestones & Multi-Ca
     expect(md).toContain('11 / 11 (100.00%)')
     expect(md).toContain('可选 2 / 184')
     expect(md).toContain('可施放主动 2 / 164')
+  })
+
+  it('excludes passive and aura skills from cast counts when a no-op cast packet is accepted (#2241)', () => {
+    const manualDir = makeTempDir('k9-aura-manual-')
+    const botDir = makeTempDir('k9-aura-bot-')
+
+    writeGzippedTrace(manualDir, 'pal-aura-click', [
+      {
+        frame: 3,
+        playerAreaId: 103,
+        monsterClassIds: [],
+        inputs: [
+          [0, buildC2S3CHex('left', 112)], // Paladin Blessed Hammer (active)
+          [0, '0580138011'], // LeftSkillOnLocation -> counted as cast
+          [0, buildC2S3CHex('right', 113)], // Paladin Concentration (aura=1)
+          [0, '0d0100000088020000'], // RightSkillOnUnit on aura -> must NOT count as cast
+          [0, buildC2S3CHex('left', 9)], // Amazon Critical Strike (passive=1)
+          [0, '0580138011'], // must NOT count as cast
+        ],
+      },
+    ])
+    writeGzippedTrace(manualDir, 'pal-aura-diverged', [
+      {
+        frame: 3,
+        playerAreaId: 103,
+        monsterClassIds: [],
+        inputs: [
+          [0, buildC2S3CHex('right', 113)],
+          [0, '0d0100000088020000'],
+        ],
+      },
+    ])
+    writePlayRecordingManifestAtomic(manualDir, {
+      recordings: [
+        {
+          name: 'pal-aura-click',
+          frames: 4,
+          inputs: 6,
+          dllFramesCompared: 1,
+          dllMatchingFrames: 1,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          issue: 2241,
+        },
+        {
+          name: 'pal-aura-diverged',
+          frames: 4,
+          inputs: 2,
+          dllFramesCompared: 1,
+          dllMatchingFrames: 0,
+          dllFirstDivergence: 3,
+          dllFirstStateDivergence: null,
+          issue: 2242,
+        },
+      ],
+    })
+    writePlayRecordingManifestAtomic(botDir, { recordings: [] })
+
+    const report = computeParityMetrics({
+      manualDir,
+      botDir,
+      extractedData: extracted,
+      catalog,
+      dllCoverageOverride: makePassingDllCoverage(),
+    })
+
+    expect(report.tier2.combined.skills.selectedClassicIds).toEqual([9, 112, 113])
+    expect(report.tier2.combined.skills.castClassicIds).toEqual([112])
+    expect(report.tier2.combined.skills.castLodIds).toEqual([112])
+    expect(report.tier2.combined.skills.castAllIds).toEqual([112])
+    expect(report.tier2.combined.skills.castByClass.pal).toBe(1)
+    expect(report.tier2.divergedSupplemental.castSkillIdsObserved).toEqual([])
   })
 
   it('tracks live Functional C2S (rc===0, /82) and Observable F3+ S2C (s2cPre ∪ s2c ∪ s2cPost, /122) protocol coverage (#2101)', () => {

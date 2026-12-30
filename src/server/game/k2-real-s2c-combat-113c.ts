@@ -6584,6 +6584,11 @@ function aiFindNearestPlayerOrAllyDirect113c(
         ) {
           bestUnit = bestPet
           maxDist = bestPetDist
+        } else {
+          // D2Game.dll 0x6FCD1FC4..0x6FCD1FDD / 0x6FCD2101: `0x6FCD1AB0` updates `&bestUnit` and
+          // `&maxDist` in place when returning 0 after finding a blocking unit/obstacle.
+          bestUnit = m.u32(spScan) >>> 0
+          maxDist = m.u32((spScan + 0x04) >>> 0) | 0
         }
       }
     }
@@ -7783,32 +7788,41 @@ export function SUNITDMG_RollPassiveWeaponBlockOrShieldBlock113c(
 
   if (defType === UNIT_MONSTER) {
     const sgpt = safeReadU32K2(m, 0x6fde9e1c)
-    if (sgpt !== 0 && (safeReadU32K2(m, (sgpt + 0xa80) >>> 0) | 0) > 0 && safeReadU32K2(m, 0x6fdd90b0) !== 0) {
-      UNITS_GetBlockChance113c(m, pDefender, 0)
+    if (
+      sgpt !== 0 &&
+      (safeReadU32K2(m, (sgpt + 0xa80) >>> 0) | 0) > 0 &&
+      safeReadU32K2(m, 0x6fdd90b0) !== 0
+    ) {
+      // `D2Game.dll:0x6FCFB7B3`: delegate directly to `D2Common.#10212` (`0x6FD81D20` ->
+      // `0x6FD81680`), which enforces `MonStats+0x0F` bit 2 / shield component / `0x6FDEEFDC`
+      // skip list and the class-ID switch (`243/310/333` -> 1, `359` Iron Wolf -> 0).
+      blockChance = UNITS_GetBlockChance113c(m, pDefender, 0) | 0
+    } else {
+      const classId = m.get(pDefender, D2UnitStrc.dwClassId) | 0
+      const pTxt = getMonStatsTxtPtrPure113c(m, classId)
+      const hasMonBlock = pTxt !== 0 && (m.u8((pTxt + 0x0f) >>> 0) & 0x04) !== 0
+      if (!hasMonBlock && classId !== 243 && classId !== 310 && classId !== 333) {
+        if (classId === 359 || sgpt === 0 || safeReadU32K2(m, (sgpt + 0xa80) >>> 0) === 0) {
+          return bSkipAvoidance === 0
+            ? SUNITDMG_RollDodgeAvoidEvadeBlock113c(m, pAttacker, pDefender, bRanged)
+            : 0
+        }
+        const pMonData = m.get(pDefender, D2UnitStrc.pUnitData)
+        if (pMonData === 0) {
+          return bSkipAvoidance === 0
+            ? SUNITDMG_RollDodgeAvoidEvadeBlock113c(m, pAttacker, pDefender, bRanged)
+            : 0
+        }
+        const varIdx = m.u8((pMonData + 0x0b) >>> 0)
+        const compCode = MONSTERS_GetCompCode113c(m, pDefender, 7, varIdx) >>> 0
+        if (!isItemCodeShieldPure113c(compCode)) {
+          return bSkipAvoidance === 0
+            ? SUNITDMG_RollDodgeAvoidEvadeBlock113c(m, pAttacker, pDefender, bRanged)
+            : 0
+        }
+      }
+      blockChance = STATLIST_GetUnitStat113c(m, pDefender, 20, 0) | 0
     }
-    const pTxt = getMonStatsTxtPtrPure113c(m, m.get(pDefender, D2UnitStrc.dwClassId) | 0)
-    const hasMonBlock = pTxt !== 0 && (m.u8((pTxt + 0x0f) >>> 0) & 0x04) !== 0
-    if (!hasMonBlock) {
-      if (sgpt === 0 || safeReadU32K2(m, (sgpt + 0xa80) >>> 0) === 0) {
-        return bSkipAvoidance === 0
-          ? SUNITDMG_RollDodgeAvoidEvadeBlock113c(m, pAttacker, pDefender, bRanged)
-          : 0
-      }
-      const pMonData = m.get(pDefender, D2UnitStrc.pUnitData)
-      if (pMonData === 0) {
-        return bSkipAvoidance === 0
-          ? SUNITDMG_RollDodgeAvoidEvadeBlock113c(m, pAttacker, pDefender, bRanged)
-          : 0
-      }
-      const varIdx = m.u8((pMonData + 0x0b) >>> 0)
-      const compCode = MONSTERS_GetCompCode113c(m, pDefender, 7, varIdx) >>> 0
-      if (!isItemCodeShieldPure113c(compCode)) {
-        return bSkipAvoidance === 0
-          ? SUNITDMG_RollDodgeAvoidEvadeBlock113c(m, pAttacker, pDefender, bRanged)
-          : 0
-      }
-    }
-    blockChance = STATLIST_GetUnitStat113c(m, pDefender, 20, 0) | 0
   } else if (defType === UNIT_PLAYER) {
     const pInv = m.get(pDefender, D2UnitStrc.pInventory)
     // `D2Game.dll:0x6FCFB7A9..0x6FCFB7B3`: `mov ecx, [pGame+0x70]; push ecx; push pDefender; call D2Common.#10212`.

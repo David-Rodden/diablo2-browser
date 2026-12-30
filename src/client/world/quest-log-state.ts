@@ -1271,6 +1271,15 @@ export class QuestLogState {
   }
 
   /**
+   * Hide UI `0x11` quest alert in place without discarding this instance (e.g. `UI_SetState(0x11, 1)`
+   * during a `0x6FB8D538` UI-policy close walk).
+   */
+  hideAlert(): void {
+    this.alertVisible = false
+    this.alertPressed = false
+  }
+
+  /**
    * Player death/corpse check in UI `0x11` draw (`0x6face5f0` -> `0x6face606`):
    * when the alert is active and the player is dead/dying, hide the alert and reset `alertState === 1`.
    */

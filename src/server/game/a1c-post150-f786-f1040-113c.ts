@@ -800,10 +800,12 @@ export function SKILLS_ExecuteSkillStart113c(
     SKILLS_ConsumeSkillManaOrCharge113c(m, pUnit, nSkillId, pGame, nSkillLevel);
   }
   if ((m.u8(pSkillsTxt + 0x04) & 0x40) !== 0) {
-    let pEv = m.u32(pUnit + 0xdc);
+    // D2Game:0x6FCBFE9A..0x6FCBFEB9: walk `pUnit->pSrvTimerList` (`+0xDC`) via `pUnitEventNext`
+    // (`+0x24`, not `+0x1C`) and compare 1-byte `nEventType` (`u8`, not `u32`) against `8`.
+    let pEv = m.u32((pUnit + 0xdc) >>> 0);
     while (pEv !== 0) {
-      const pNext = m.u32(pEv + 0x1c);
-      if (m.u32(pEv) === 8) {
+      const pNext = m.u32((pEv + 0x24) >>> 0);
+      if (m.u8(pEv >>> 0) === 8) {
         EVENT_FreeNode113c(m, pGame, pEv);
       }
       pEv = pNext;
@@ -2088,6 +2090,8 @@ export function SKILLS_SetSkillDelayTimer113c(
     (Math.imul(Math.trunc(((curFrame + delayFrames - 1) | 0) / delayFrames) | 0, delayFrames) + 1) |
     0;
   if (bResetExisting === 0) {
+    // D2Game:0x6FCBF46F..0x6FCBF475: delete any existing type-8 timer for `nSkillId` before scheduling.
+    EVENT_DeleteEventByArg14_113c(m, pGame, pUnit, 8, nSkillId);
     EVENT_SetEventFull113c(m, pGame, pUnit, 8, expireFrame, 0, nSkillId, nSkillLevel);
     return 1;
   }

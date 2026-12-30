@@ -343,6 +343,17 @@ export function resolveTouchHudContext(hud: HudManager): TouchHudContext {
 /** Layout options shared by compact HUD draw and hit-test so both always agree (#1968). */
 export function buildCompactHudLayoutOptions(hud: HudManager): CompactHudLayoutOptions {
   const docking = hud.getDockingLayout()
+  const portraits =
+    hud.showPartyPortraits === false || hud.leftPanel !== 'none'
+      ? 0
+      : Number(Boolean(hud.merc && !hud.merc.isDead)) +
+        hud.summonPortraits.length +
+        hud.partyMembers.filter(
+          (member) =>
+            member &&
+            !member.isSelf &&
+            !(member.partyId === 0xffff && (member.partyState === 'none' || member.partyState === 0)),
+        ).length
   const safeInsets = readSafeAreaInsetsLogical(hud.viewportProfile.width, hud.viewportProfile.height)
   return {
     context: resolveTouchHudContext(hud),
@@ -350,6 +361,10 @@ export function buildCompactHudLayoutOptions(hud: HudManager): CompactHudLayoutO
     leftPanel: hud.leftPanel,
     rightPanel: hud.rightPanel,
     utilityMenuExpanded: hud.touchControls.utilityMenuExpanded,
+    portraitRight: portraits > 0 ? 16 + portraits * 56 : 0,
+    utilityBarCollapsed: hud.touchControls.utilityBarCollapsed,
+    utilitySlide: hud.touchControls.utilitySlide,
+    utilityMoving: hud.touchControls.utilityMoving,
     beltMaxRows: hud.belt.maxRows,
     marginRightPx: safeInsets.right,
     wheelPickerSlotIndex: hud.touchControls.wheelPickerSlotIndex,
@@ -700,6 +715,10 @@ export function handleCompactD2rHudClick(
   }
 
   switch (hit.kind) {
+    case 'utilityBarToggle':
+      hud.touchControls.settleUtilityBar(!hud.touchControls.utilityBarCollapsed)
+      hud.syncPublishedState()
+      return hit
     case 'moreUtilityToggle':
       hud.touchControls.utilityMenuExpanded = !hud.touchControls.utilityMenuExpanded
       hud.syncPublishedState()

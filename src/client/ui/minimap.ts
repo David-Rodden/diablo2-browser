@@ -3137,6 +3137,7 @@ export class Minimap {
     font: D2FontRenderer,
     logicalWidth = 800,
     logicalHeight = 600,
+    reservedTopCss = 0,
   ): AutomapHudFootprint | null {
     if (!this.visible) return null
 
@@ -3199,26 +3200,30 @@ export class Minimap {
 
     // 3. Top-right right-aligned gold `Font16` Level Name (Line 1) & Difficulty (Line 2)
     const hudText = this.lastRenderStats.hudText
+    const infoFont = reservedTopCss > 0 ? 'font6' : 'font16'
+    const lineStep = reservedTopCss > 0 ? 15 : 18
+    const y1 = reservedTopCss > 0 ? reservedTopCss + (hudText?.y1 ?? 16) : (hudText?.y1 ?? 16)
+    const y2 = reservedTopCss > 0 ? y1 + lineStep : hudText?.y2 ?? 34
     if (hudText && hudText.levelName) {
       const rightX = logicalWidth - 16
-      font.drawText(ctx, hudText.levelName, rightX, hudText.y1, {
-        font: 'font16',
+      font.drawText(ctx, hudText.levelName, rightX, y1, {
+        font: infoFont,
         color: 'gold',
         align: 'right',
         shadow: true,
       })
       if (hudText.difficulty) {
-        font.drawText(ctx, hudText.difficulty, rightX, hudText.y2, {
-          font: 'font16',
+        font.drawText(ctx, hudText.difficulty, rightX, y2, {
+          font: infoFont,
           color: 'gold',
           align: 'right',
           shadow: true,
         })
       }
     }
-    const titleBottom = hudText?.levelName ? (hudText.difficulty ? hudText.y2 : hudText.y1) + 4 : 0
+    const titleBottom = hudText?.levelName ? (hudText.difficulty ? y2 : y1) + 4 : 0
     const bottom = vp.bMinimap ? Math.round((vp.vpY + vp.vpH) * scaleY) : titleBottom
-    return hudText?.levelName ? { titleLeft: logicalWidth - 16 - font.measureText(hudText.levelName, 'font16'), bottom } : { bottom }
+    return hudText?.levelName ? { titleLeft: logicalWidth - 16 - font.measureText(hudText.levelName, infoFont), bottom } : { bottom }
   }
 
   /**

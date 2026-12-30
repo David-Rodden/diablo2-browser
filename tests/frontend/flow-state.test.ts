@@ -826,12 +826,20 @@ describe('Diablo II v1.13c Front-End & Battle.net Flow State Machine', () => {
     expect(state.avatarAnims.pa.acc).toBe(0)
     expect(state.avatarAnims.pa.frameIndex).toBe(0)
 
-    // 5. Offline char_select_delete button resets avatarAnims
+    // 5. Offline char_select_delete opens confirmation dialog first; confirming deletes & resets avatarAnims
     for (let i = 0; i < 6; i++) stepFlowTick(state)
     expect(state.avatarAnims.pa.frameIndex).toBeGreaterThan(0)
     const deleteBtn = renderer.getActiveButtons().find((b) => b.id === 'char_select_delete')
     expect(deleteBtn).toBeDefined()
     deleteBtn!.onClick()
+    expect(state.deleteConfirmOpen).toBe(true)
+    expect(state.roster).toHaveLength(1)
+    const confirmDeleteBtn = renderer
+      .getActiveButtons()
+      .find((b) => b.id === 'confirm_dialog_accept')
+    expect(confirmDeleteBtn).toBeDefined()
+    confirmDeleteBtn!.onClick()
+    expect(state.deleteConfirmOpen).toBe(false)
     expect(state.roster).toHaveLength(0)
     expect(state.avatarAnims.pa.acc).toBe(0)
     expect(state.avatarAnims.pa.frameIndex).toBe(0)

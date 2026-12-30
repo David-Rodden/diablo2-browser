@@ -804,8 +804,12 @@ export async function startPlayApp(options?: {
 
   let pathGuide: PathGuide | null = null
   const hudManager = new HudManager(hudCanvas, {
-    onRenderAutomapOverlay: (ctx, font, logicalWidth, logicalHeight) => {
-      const drawAutomapText = () => minimap.drawHudOverlay(ctx, font, logicalWidth, logicalHeight)
+    onRenderAutomapOverlay: (ctx, font, logicalWidth, logicalHeight, reservedTopCss) => {
+      const drawAutomapText = () => {
+        const fp = minimap.drawHudOverlay(ctx, font, logicalWidth, logicalHeight, reservedTopCss)
+        if (!reservedTopCss) return fp
+        return fp ? { ...fp, bottom: Math.max(fp.bottom, reservedTopCss) } : { bottom: reservedTopCss }
+      }
       return pathGuide && inGameView ? pathGuide.draw(ctx, font, performance.now(), drawAutomapText, logicalWidth) : drawAutomapText()
     },
     onToggleAutomap: () => {
@@ -3430,9 +3434,10 @@ export async function startPlayApp(options?: {
       e.preventDefault()
       return
     }
+    const cancelled = e.type === 'touchcancel'
     for (const touch of touches) {
       const pt = toStageCoords(touchToMouse(touch))
-      session.commandMapper.handleTouchEnd(touch.identifier, pt.x, pt.y, nowMs)
+      session.commandMapper.handleTouchEnd(touch.identifier, pt.x, pt.y, nowMs, cancelled)
     }
     e.preventDefault()
   }

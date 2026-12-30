@@ -158,7 +158,7 @@ describe('[#2053] computePlayRecordingOutcome & resolvePlayRecordingDir', () => 
 describe('[#2053] strict manifest schema validation', () => {
   it('accepts the real manual manifest and the empty bot manifest on disk', () => {
     const manual = readPlayRecordingManifest(MANUAL_PLAY_RECORDINGS_DIR)
-    expect(manual.recordings.length).toBe(13)
+    expect(manual.recordings.length).toBe(18)
     expect(auditPlayRecordingDirectory(MANUAL_PLAY_RECORDINGS_DIR, 'manual').errors).toEqual([])
 
     const bot = readPlayRecordingManifest(BOT_PLAY_RECORDINGS_DIR)

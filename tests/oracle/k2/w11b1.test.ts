@@ -363,4 +363,91 @@ describe('K2 Wave 11 Batch 1 (w11b1): 30 D2Game.dll 1.13c functions (0x6FC3CAE0.
     m.setU32(pBackWarpTxt, 99);
     expect(() => fn(m, pSourceUnit, pPlayerUnit, pGame)).not.toThrow();
   });
+
+  it('0x6FC3CAE0 case 1 retry uses nFlag instead of history ring index bl (#2233)', () => {
+    const m = createTestMem();
+    const pGame = 0x10000;
+    const pPet = 0x12000;
+    const pPetPath = 0x12200;
+    const pMonData = 0x12400;
+    const pAiCtrl = 0x12600;
+    const pOwner = 0x13000;
+    const pOwnerPath = 0x13200;
+    const pPlrData = 0x13400;
+
+    // Pet: type 1 (monster) at (100, 100) via dynamic path offsets +0x02/+0x06
+    m.setU32(pPet + 0x00, 1);
+    m.setU32(pPet + 0x14, pMonData);
+    m.setU32(pPet + 0x2c, pPetPath);
+    m.setU32(pMonData + 0x28, pAiCtrl);
+    m.setU32(pPetPath + 0x00, (100 << 16) >>> 0);
+    m.setU32(pPetPath + 0x04, (100 << 16) >>> 0);
+
+    // Owner: type 0 (player) at (100, 100), mode 1 (neutral), history ring index bl=12 (non-zero)
+    // Entry 11 is the first decrement from head=12: (140, 100) with octile distance 40 > 5.
+    m.setU32(pOwner + 0x00, 0);
+    m.setU32(pOwner + 0x10, 1);
+    m.setU32(pOwner + 0x14, pPlrData);
+    m.setU32(pOwner + 0x2c, pOwnerPath);
+    m.setU32(pOwnerPath + 0x00, (100 << 16) >>> 0);
+    m.setU32(pOwnerPath + 0x04, (100 << 16) >>> 0);
+    m.setU8(pPlrData + 0xa0, 12);
+    m.setU32(pPlrData + 0xa8 + 11 * 8, 140);
+    m.setU32(pPlrData + 0xac + 11 * 8, 100);
+
+    const calls: Array<{ mode: number; tx: number; ty: number; flags: number }> = [];
+    const ret = w11b1.AI_PetMoveActionDispatch_6FC3CAE0_113c(
+      m,
+      pPet,
+      pGame,
+      pOwner,
+      1, // case 1: history-ring follow
+      0, // nFlag = 0 -> walk (mode 2), NOT run (mode 15)
+      10,
+      0,
+      {
+        approachTarget: (_m, _t, mode, tx, ty, _step, flags) => {
+          calls.push({ mode, tx, ty, flags });
+          // Fail first attempt and first retry (pathType 0x0f), succeed on second retry (pathType 1).
+          return calls.length === 3;
+        },
+        fleeFrom: () => false,
+        idleWander: () => false,
+        stall: () => {},
+        startMode: () => false,
+      },
+    );
+
+    expect(ret).toBe(1);
+    expect(calls).toEqual([
+      { mode: 2, tx: 140, ty: 100, flags: 4 },
+      { mode: 2, tx: 140, ty: 100, flags: 4 },
+      { mode: 2, tx: 140, ty: 100, flags: 4 },
+    ]);
+
+    // When nFlag !== 0, retries use run mode (15).
+    const runCalls: number[] = [];
+    const runRet = w11b1.AI_PetMoveActionDispatch_6FC3CAE0_113c(
+      m,
+      pPet,
+      pGame,
+      pOwner,
+      1,
+      1,
+      10,
+      0,
+      {
+        approachTarget: (_m, _t, mode) => {
+          runCalls.push(mode);
+          return runCalls.length === 2;
+        },
+        fleeFrom: () => false,
+        idleWander: () => false,
+        stall: () => {},
+        startMode: () => false,
+      },
+    );
+    expect(runRet).toBe(1);
+    expect(runCalls).toEqual([15, 15]);
+  });
 });

@@ -1109,6 +1109,11 @@ async function main(): Promise<void> {
   const s5103 = lookupById(5103) ?? 'CANCEL'
   const s5150 = lookupById(5150) ?? 'CREATE GAME'
   const s5151 = lookupById(5151) ?? 'JOIN GAME'
+  const s5163 =
+    lookupById(5163) ??
+    'Are you sure that you want to delete this character? Take note: this will delete all versions of this Character.'
+  const s5166 = lookupById(5166) ?? 'YES'
+  const s5167 = lookupById(5167) ?? 'NO'
   const s5171 = lookupById(5171) ?? 'Connecting to Battle.net'
   const s5172 = lookupById(5172) ?? 'Querying gateway'
   const s5173 = lookupById(5173) ?? 'Connecting to the fastest server'
@@ -1165,6 +1170,9 @@ async function main(): Promise<void> {
     'An account already exists with the name you have chosen.  Please try again with a different name.'
   const s5249 = lookupById(5249) ?? 'Unable to Create Account'
   const s5275 = lookupById(5275) ?? 'Game Name Players'
+  const s5303 =
+    lookupById(5303) ??
+    'WARNING: Once a Hardcore character dies, it cannot be played again. Are you sure you wish to create a Hardcore character?'
   const s5334 = lookupById(5334) ?? 'Gem Activated'
   const s5335 = lookupById(5335) ?? 'Gem Deactivated'
   const s5336 = lookupById(5336) ?? 'Perfect Gem Activated'
@@ -1174,6 +1182,10 @@ async function main(): Promise<void> {
   const s11133 = lookupById(11133) ?? 'Expires in %d days'
   const s11134 = lookupById(11134) ?? 'Character Expired'
   const s22731 = lookupById(22731) ?? 'EXPANSION CHARACTER'
+  const s22734 =
+    lookupById(22734) ??
+    'Warning:  Once you convert a character to expansion, you cannot play it in original Diablo II games.'
+  const s22736 = lookupById(22736) ?? 'Are you sure you wish to continue?'
 
   const strings = {
     singlePlayer: lookupByKey('strSinglePlayer') ?? 'SINGLE PLAYER',
@@ -1254,6 +1266,9 @@ async function main(): Promise<void> {
     '5103': s5103,
     '5150': s5150,
     '5151': s5151,
+    '5163': s5163,
+    '5166': s5166,
+    '5167': s5167,
     '5171': s5171,
     '5172': s5172,
     '5173': s5173,
@@ -1292,6 +1307,7 @@ async function main(): Promise<void> {
     '5239': s5239,
     '5249': s5249,
     '5275': s5275,
+    '5303': s5303,
     '5334': s5334,
     '5335': s5335,
     '5336': s5336,
@@ -1301,6 +1317,8 @@ async function main(): Promise<void> {
     '11133': s11133,
     '11134': s11134,
     '22731': s22731,
+    '22734': s22734,
+    '22736': s22736,
     chooseClassTitle: 'Choose a class for your campaign',
     characterName: 'Character Name',
     expansionCharacter: s22731,

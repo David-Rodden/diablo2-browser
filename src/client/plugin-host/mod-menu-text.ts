@@ -33,6 +33,10 @@ export const MENU_TEXT = {
   nothing: { zh: '没有找到“{q}”', en: 'Nothing matches "{q}"' },
   count: { zh: '已开启 {on}/{all}', en: '{on} of {all} on' },
   reset: { zh: '全部恢复默认', en: 'Reset everything' },
+  confirmReset: {
+    zh: '确认将所有插件开关与配置恢复为默认值？',
+    en: 'Reset all plugin toggles and settings to their defaults?',
+  },
   empty: { zh: '还没有插件。', en: 'No plugins yet.' },
   authorCredit: { zh: '作者：{author} · 感谢贡献！', en: 'Author: {author} · Special thanks for contributing!' },
   singlePlayerBadge: { zh: '仅单机', en: 'SP Only' },

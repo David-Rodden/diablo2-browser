@@ -5372,17 +5372,6 @@ export function stepFallenSliceFrame113c(
     ],
   )
 
-  if (hasHydratedItemTables113c(m)) {
-    GAME_ExpireItemsAndMinionListsPeriodic113c(m, pGame)
-  } else {
-    for (let act = 0; act < 5; act++) {
-      if (nextFrame % 1500 === 0) {
-        ITEMS_ExpireGroundItemsInAct_6FC2FB70_113c(m, pGame, act)
-      }
-      AIGENERAL_ExpireMinionListsInAct113c(m, pGame, act)
-    }
-  }
-
   // 0x6FC4E07D -> 0x6FC4D9B0 (`GAME_StepClientJoinStatesAndTimeouts`) -> 0x6FC6B400 (`CLIENTS_UpdatePlayerRoom`)
   // Note: `0x6FC6B400` syncs `pOldRoom`'s adjacent units FIRST (`0x6FCBDEC0`), then changes rooms via
   // `CLIENTS_SetPlayerCurrentRoom113c` (`0x6FC6B1D0`, emitting `0x07`/`0x08`) and triggers `onRoomChanged`.
@@ -5669,6 +5658,22 @@ export function stepFallenSliceFrame113c(
         }
       }
     }
+    pruneRemovedUnitsFromWorld113c(world)
+  }
+
+  // 0x6FC4E154: `GAME_ExpireItemsAndMinionListsPeriodic` (`0x6FC4C0F0`) runs last in
+  // `GAME_UpdateGameFrame`, after client room sync (`0x6FC4D9B0`), update-list clear
+  // (`0x6FCBD850`), portal/removal-list free (`0x6FCBD5B0`), and `% 20`/`% 12`/`% 11` ticks,
+  // so `S2C 0x0A` removal notices queued at `dwGameFrame % 1500 === 0` flush on the next frame.
+  if (hasHydratedItemTables113c(m)) {
+    GAME_ExpireItemsAndMinionListsPeriodic113c(m, pGame)
+  } else if (nextFrame % 1500 === 0) {
+    for (let act = 0; act < 5; act++) {
+      ITEMS_ExpireGroundItemsInAct_6FC2FB70_113c(m, pGame, act)
+      AIGENERAL_ExpireMinionListsInAct113c(m, pGame, act)
+    }
+  }
+  if (nextFrame % 1500 === 0) {
     pruneRemovedUnitsFromWorld113c(world)
   }
 

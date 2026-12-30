@@ -158,9 +158,9 @@ function listCommittedPlayFixturesByMode(): {
 }
 
 describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', () => {
-  it('pins exact zero-drop F3+ lockstep, Frame-2 0x6FCEC030 join sync, and logon pong counts across all 362 committed single-client traces', () => {
+  it('pins exact zero-drop F3+ lockstep, Frame-2 0x6FCEC030 join sync, and logon pong counts across all 367 committed single-client traces', () => {
     const fixtures = listCommittedPlayFixturesByMode().singleClient
-    expect(fixtures.length).toBe(362)
+    expect(fixtures.length).toBe(367)
 
     const f3PreOpCounts = new Map<string, number>()
     const f3PostOpCounts = new Map<string, number>()
@@ -248,27 +248,27 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
       '8f': 1,
     })
     expect(totalF2PostPackets).toBe(1)
-    expect(totalF3OutOfFrame).toBe(60_681)
+    expect(totalF3OutOfFrame).toBe(69_215)
     expect(countMapToSortedRecord(f3PostOpCounts)).toEqual({
-      '18': 2_037,
-      '19': 69,
-      '1a': 2_924,
-      '1b': 2_066,
-      '1c': 24,
-      '1d': 6,
+      '18': 2_215,
+      '19': 101,
+      '1a': 3_161,
+      '1b': 2_823,
+      '1c': 56,
+      '1d': 7,
       '1e': 10,
-      '1f': 310,
-      '95': 43_320,
-      '96': 9_914,
+      '1f': 371,
+      '95': 49_233,
+      '96': 11_237,
     })
-    expect(totalJoinSyncPackets).toBe(866)
+    expect(totalJoinSyncPackets).toBe(881)
     expect(countMapToSortedRecord(f2SyncOpCounts)).toEqual({
       '19': 2,
       '1b': 2,
-      '1c': 354,
+      '1c': 359,
       '1e': 11,
-      '1f': 135,
-      '95': 362,
+      '1f': 140,
+      '95': 367,
     })
   }, 240_000)
 
@@ -397,16 +397,16 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
     })
   }, 240_000)
 
-  it('[#2111] enforces strict full-sequence s2cPre / s2cPreByClient equality (Items B..H CLOSED) across all 362 SP + 23 MP = 385 committed OOF pairs plus q0-ping-town-walk (386 total)', () => {
+  it('[#2111] enforces strict full-sequence s2cPre / s2cPreByClient equality (Items B..H CLOSED) across all 367 SP + 23 MP = 390 committed OOF pairs plus q0-ping-town-walk (391 total)', () => {
     const KNOWN_SP_DLL_PRE_OPCODES = new Set([
       '03', '07', '0b', '15', '19', '1b', '1c', '1d', '1e', '1f', '21', '22', '23', '27', '28',
-      '29', '53', '59', '5e', '5f', '6d', '76', '7e', '94', '95', '9c', '9d', '9e', '9f', 'a0',
+      '29', '53', '59', '5e', '5f', '6d', '76', '7b', '7e', '94', '95', '9c', '9d', '9e', '9f', 'a0',
       'aa', 'ac',
     ])
     const STEP9_LOGON_PREFIX_OPS = ['af', '01', '00', '02'] as const
 
     const { singleClient, multiClient } = listCommittedPlayFixturesByMode()
-    expect(singleClient.length).toBe(362)
+    expect(singleClient.length).toBe(367)
     expect(multiClient.length).toBe(23)
 
     const spProbeFixture: CommittedPlayFixture = {
@@ -418,7 +418,7 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
       ...singleClient,
       spProbeFixture,
     ]
-    expect(allSingleClientFixtures.length + multiClient.length).toBe(386)
+    expect(allSingleClientFixtures.length + multiClient.length).toBe(391)
 
     const spDllPreOps = new Map<string, number>()
     const spTsPreOps = new Map<string, number>()
@@ -521,27 +521,27 @@ describe('[#2098] Out-of-frame real-DLL S2C parity & zero-drop F3+ lockstep', ()
       if (ts59[0]!.endsWith('00000000')) spItemDZeroCoords59++
     }
 
-    // Exact closed-state totals across all 362 committed SP manifest traces (0 packet gap):
-    expect(spStep9Stripped).toBe(362)
-    expect(spDllPreTotal).toBe(23_509)
-    expect(spTsPreTotal).toBe(23_509)
+    // Exact closed-state totals across all 367 committed SP manifest traces (0 packet gap):
+    expect(spStep9Stripped).toBe(367)
+    expect(spDllPreTotal).toBe(23_933)
+    expect(spTsPreTotal).toBe(23_933)
     expect(countMapToSortedRecord(spTsPreOps)).toEqual(countMapToSortedRecord(spDllPreOps))
 
     // All 7 former Option-B classes (Items B..H) verified CLOSED on TS recordings:
-    expect(spItemBStat1d).toBe(4_216)
-    expect(spItemBStat1e).toBe(814)
-    expect(spItemBStat1f).toBe(1_478)
-    expect(spItemC0bAfter29).toBe(362)
-    expect(spItemC94Before22).toBe(362)
-    expect(spItemDZeroCoords59).toBe(362)
-    expect(spTsPreOps.get('aa')).toBe(365) // 362 player + 3 merc
-    expect(spTsPreOps.get('76')).toBe(362)
+    expect(spItemBStat1d).toBe(4_274)
+    expect(spItemBStat1e).toBe(820)
+    expect(spItemBStat1f).toBe(1_502)
+    expect(spItemC0bAfter29).toBe(367)
+    expect(spItemC94Before22).toBe(367)
+    expect(spItemDZeroCoords59).toBe(367)
+    expect(spTsPreOps.get('aa')).toBe(370) // 367 player + 3 merc
+    expect(spTsPreOps.get('76')).toBe(367)
     expect(spTsPreOps.get('75') ?? 0).toBe(0)
     expect(spTsPreOps.get('81') ?? 0).toBe(0) // zero premature pre-placement merc 0x81
-    expect(spTsPreOps.get('5f')).toBe(362)
-    expect(spTsPreOps.get('23')).toBe(935) // includes all early 0x6FD0CE7C 0x23 packets
-    expect(spTsPreOps.get('07')).toBe(3_353) // includes all 362 leading spawn-room 0x07 packets
-    expect(spTsPreOps.get('7e')).toBe(362)
+    expect(spTsPreOps.get('5f')).toBe(367)
+    expect(spTsPreOps.get('23')).toBe(949) // includes all early 0x6FD0CE7C 0x23 packets
+    expect(spTsPreOps.get('07')).toBe(3_400) // includes all 367 leading spawn-room 0x07 packets
+    expect(spTsPreOps.get('7e')).toBe(367)
 
     // Strict full-sequence `s2cPreByClient` equality across ALL 23 committed multi-client pairs:
     // `cid === 1` strips only the matched 4-packet Step-9 prefix; `cid >= 2` enforces 0-strip exactness

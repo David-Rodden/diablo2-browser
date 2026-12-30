@@ -28,6 +28,7 @@ import {
   CAMPFIRE_CLASS_ORDER,
   CAMPFIRE_FLAME_CONTROL_SPEC,
   CANONICAL_FRONTEND_STRINGS_CHI,
+  CHAR_CONFIRM_DIALOG_113C,
   D2LAUNCH_CONTROL_RECORDS,
   D2MULTI_CONTROL_RECORDS,
   HERO_TOKENS,
@@ -42,6 +43,7 @@ import {
   cancelPleaseRead,
   clickBattleNetButton,
   clickSinglePlayerButton,
+  closeConfirmDialog,
   computeCharacterExpirationDays,
   confirmCharacterSelect,
   cycleCreateAccountFocus,
@@ -59,6 +61,9 @@ import {
   hoverCampfireClass,
   isChiFrontendActive,
   isDifficultyUnlocked,
+  openConvertCharacterConfirm,
+  openDeleteCharacterConfirm,
+  openHardcoreCreateConfirm,
   openSinglePlayerDifficultyDialog,
   closeSinglePlayerDifficultyDialog,
   chooseSinglePlayerDifficulty,
@@ -74,17 +79,22 @@ import {
   scrollCharSelectRoster,
   scrollTermsOfUse,
   selectCampfireClass,
+  selectCharSelectSlot,
+  setConfirmDialogFocus,
   submitBattleNetLogin,
   submitCharacterCreate,
   submitCreateAccountForm,
   submitCreateGame,
+  syncConfirmDialogState,
   toggleChatGem,
+  toggleConfirmDialogFocus,
   typeCreateAccountChar,
   type ActiveInputField,
   type BnetFlowState,
   type CampfireAnimPhase,
   type CampfireClassId,
   type DisconnectErrorScreenState,
+  type FrontendConfirmDialogState,
   type GameDifficulty,
   type RosterCharacter,
 } from './flow-state.ts'
@@ -650,6 +660,7 @@ export class FrontendRenderer {
   images = new Map<string, HTMLImageElement>()
   cursorAtlas: HTMLImageElement | null = null
   pressedButtonId: string | null = null
+  private confirmDialogMouseDownOutside = false
   lastClickSlotTime = 0
   lastClickSlotIndex = -1
   lastClickJoinGameTime = 0
@@ -1612,11 +1623,215 @@ export class FrontendRenderer {
       ]
     }
 
+    const confirmDialog = this.getActiveConfirmDialog()
+    if (confirmDialog !== null) {
+      return this.getConfirmDialogButtons(confirmDialog)
+    }
+
     if (this.isSinglePlayerDifficultyDialogOpen()) {
       return this.getSinglePlayerDifficultyButtons()
     }
 
     return this.getStageButtons()
+  }
+
+  private getActiveConfirmDialog(): FrontendConfirmDialogState | null {
+    return syncConfirmDialogState(this.state)
+  }
+
+  private isInsideConfirmDialogFrame(x: number, y: number): boolean {
+    const f = CHAR_CONFIRM_DIALOG_113C.frame
+    return x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y + f.h
+  }
+
+  private getConfirmDialogButtons(dialog: FrontendConfirmDialogState): UiButtonDef[] {
+    const cancelRect = CHAR_CONFIRM_DIALOG_113C.cancelButton
+    const confirmRect = CHAR_CONFIRM_DIALOG_113C.confirmButton
+    const cancelLabel = this.requireStr(5103, 'cancel')
+    let confirmLabel: string
+    if (dialog.kind === 'delete_character') {
+      confirmLabel = isChiFrontendActive()
+        ? ((CANONICAL_FRONTEND_STRINGS_CHI.confirmDelete as string | undefined) ?? '確認刪除')
+        : 'DELETE'
+    } else if (dialog.kind === 'convert_expansion') {
+      confirmLabel = this.requireStr(5166, 'yes')
+    } else {
+      confirmLabel = this.requireStr(5102, 'ok')
+    }
+    return [
+      {
+        id: 'confirm_dialog_cancel',
+        x: cancelRect.x,
+        y: cancelRect.y,
+        w: cancelRect.w,
+        h: cancelRect.h,
+        sprite: 'btn-popup-small.png',
+        label: cancelLabel,
+        onClick: () => {
+          closeConfirmDialog(this.state)
+        },
+      },
+      {
+        id: 'confirm_dialog_accept',
+        x: confirmRect.x,
+        y: confirmRect.y,
+        w: confirmRect.w,
+        h: confirmRect.h,
+        sprite: 'btn-popup-small.png',
+        label: confirmLabel,
+        onClick: () => {
+          this.acceptActiveConfirmDialog()
+        },
+      },
+    ]
+  }
+
+  private acceptActiveConfirmDialog(): void {
+    const dialog = this.getActiveConfirmDialog()
+    if (!dialog) return
+    const { kind, targetName } = dialog
+    closeConfirmDialog(this.state)
+    if (kind === 'delete_character') {
+      this.executeDeleteCharacter(targetName)
+    } else if (kind === 'convert_expansion') {
+      this.executeConvertCharacter(targetName)
+    } else {
+      this.executeCreateCharacter()
+    }
+  }
+
+  private executeDeleteCharacter(charName: string): void {
+    if (this.asyncHandlers?.onDeleteCharacter) {
+      void this.asyncHandlers.onDeleteCharacter(this.state, charName)
+      return
+    }
+    const idx = this.state.roster.findIndex((c) => c.name === charName)
+    const targetIdx = idx >= 0 ? idx : this.state.selectedSlotIndex
+    if (targetIdx < 0 || targetIdx >= this.state.roster.length) return
+    this.state.roster.splice(targetIdx, 1)
+    this.state.selectedSlotIndex = Math.max(
+      0,
+      Math.min(this.state.selectedSlotIndex, this.state.roster.length - 1),
+    )
+    ensureCharSelectSlotVisible(this.state, this.state.selectedSlotIndex)
+    resetHeroAvatarAnims(this.state)
+  }
+
+  private executeConvertCharacter(charName: string): void {
+    if (this.asyncHandlers?.onConvertCharacter) {
+      void this.asyncHandlers.onConvertCharacter(this.state, charName)
+      return
+    }
+    const target = this.state.roster.find((c) => c.name === charName)
+    if (target && !target.isExpansion) {
+      target.isExpansion = true
+    }
+  }
+
+  private executeCreateCharacter(): void {
+    if (!this.state.selectedClass || !isValidCharacterName(this.state.charName)) {
+      return
+    }
+    if (this.asyncHandlers?.onCreateCharacter) {
+      void this.asyncHandlers.onCreateCharacter(this.state)
+      return
+    }
+    const localizedRecord = this.manifest
+      ? (this.getLocalizedStrings() as unknown as Record<string, unknown>)
+      : undefined
+    const created = submitCharacterCreate(this.state, localizedRecord)
+    if (created && this.state.stage === 'door_loading') {
+      this.onEnterDoorLoading?.(this.state)
+    }
+  }
+
+  private submitCharCreateFromUi(): void {
+    if (!this.state.selectedClass || !isValidCharacterName(this.state.charName)) {
+      return
+    }
+    if (this.state.isHardcore && openHardcoreCreateConfirm(this.state)) {
+      return
+    }
+    this.executeCreateCharacter()
+  }
+
+  private renderConfirmDialog(dialog: FrontendConfirmDialogState): void {
+    const f = CHAR_CONFIRM_DIALOG_113C.frame
+    this.ctx.save()
+    this.ctx.fillStyle = 'rgba(0, 0, 0, 0.42)'
+    this.ctx.fillRect(0, 0, 800, 600)
+    this.ctx.restore()
+
+    const popupImg = this.images.get('popup-okcancel.png')
+    if (popupImg) {
+      this.ctx.drawImage(popupImg, f.x, f.y)
+    }
+
+    const centerX = f.x + Math.floor(f.w / 2)
+    this.drawBitmapText(dialog.targetName, centerX, f.y + 13, {
+      font: 'font16',
+      color: dialog.isHardcore ? 1 : 4,
+      align: 'center',
+    })
+
+    let bodyText: string
+    if (dialog.kind === 'delete_character') {
+      bodyText = this.requireStr(5163)
+    } else if (dialog.kind === 'convert_expansion') {
+      bodyText = `${this.requireStr(22734)} ${this.requireStr(22736)}`
+    } else {
+      bodyText = this.requireStr(5303)
+    }
+    const bodyMaxW = f.w - 26
+    let bodyFont: FrontendFontName = 'font16'
+    let bodyY = f.y + 34
+    let lineStep = 15
+    let maxLines = 5
+    const font16Lines = this.wrapText(bodyText, bodyMaxW, 'font16')
+    if (font16Lines.length > 5) {
+      if (font16Lines.length <= 6) {
+        bodyY = f.y + 30
+        lineStep = 14
+        maxLines = 6
+      } else {
+        const formal11Lines = this.wrapText(bodyText, f.w - 22, 'fontformal11')
+        if (formal11Lines.length <= 7) {
+          bodyFont = 'fontformal11'
+          bodyY = f.y + 29
+          lineStep = 13
+          maxLines = 7
+        } else {
+          bodyFont = 'fontformal10'
+          bodyY = f.y + 28
+          lineStep = 12
+          maxLines = 8
+        }
+      }
+    }
+    this.drawWrappedBitmapText(bodyText, centerX, bodyY, bodyFont === 'font16' ? bodyMaxW : f.w - 22, {
+      font: bodyFont,
+      color: 0,
+      align: 'center',
+      lineStep,
+      maxLines,
+    })
+
+    const buttons = this.getConfirmDialogButtons(dialog)
+    for (const btn of buttons) {
+      this.drawButton(btn)
+      const isFocused =
+        (dialog.focusedButton === 'cancel' && btn.id === 'confirm_dialog_cancel') ||
+        (dialog.focusedButton === 'confirm' && btn.id === 'confirm_dialog_accept')
+      if (isFocused) {
+        this.ctx.save()
+        this.ctx.fillStyle = 'rgba(230, 195, 115, 0.14)'
+        this.ctx.fillRect(btn.x, btn.y, btn.w, btn.h)
+        this.ctx.strokeStyle = '#e6c373'
+        this.ctx.lineWidth = 1.5
+        this.ctx.strokeRect(btn.x - 1, btn.y - 1, btn.w + 2, btn.h + 2)
+        this.ctx.restore()
+      }
+    }
   }
 
   private isSinglePlayerDifficultyDialogOpen(): boolean {
@@ -1989,20 +2204,7 @@ export class FrontendRenderer {
             label: this.requireStr(5102, 'ok'),
             disabled: !this.state.selectedClass || !isValidCharacterName(this.state.charName),
             onClick: () => {
-              if (!this.state.selectedClass || !isValidCharacterName(this.state.charName)) {
-                return
-              }
-              if (this.asyncHandlers?.onCreateCharacter) {
-                void this.asyncHandlers.onCreateCharacter(this.state)
-              } else {
-                const created = submitCharacterCreate(
-                  this.state,
-                  s as unknown as Record<string, unknown>,
-                )
-                if (created && this.state.stage === 'door_loading') {
-                  this.onEnterDoorLoading?.(this.state)
-                }
-              }
+              this.submitCharCreateFromUi()
             },
           },
         ]
@@ -2056,11 +2258,7 @@ export class FrontendRenderer {
             disabled: !selectedChar || selectedChar.isExpansion,
             onClick: () => {
               if (selectedChar && !selectedChar.isExpansion) {
-                if (this.asyncHandlers?.onConvertCharacter) {
-                  void this.asyncHandlers.onConvertCharacter(this.state, selectedChar.name)
-                } else {
-                  selectedChar.isExpansion = true
-                }
+                openConvertCharacterConfirm(this.state)
               }
             },
           },
@@ -2075,17 +2273,7 @@ export class FrontendRenderer {
             disabled: !selectedChar,
             onClick: () => {
               if (selectedChar) {
-                if (this.asyncHandlers?.onDeleteCharacter) {
-                  void this.asyncHandlers.onDeleteCharacter(this.state, selectedChar.name)
-                } else {
-                  this.state.roster.splice(this.state.selectedSlotIndex, 1)
-                  this.state.selectedSlotIndex = Math.max(
-                    0,
-                    Math.min(this.state.selectedSlotIndex, this.state.roster.length - 1),
-                  )
-                  ensureCharSelectSlotVisible(this.state, this.state.selectedSlotIndex)
-                  resetHeroAvatarAnims(this.state)
-                }
+                openDeleteCharacterConfirm(this.state)
               }
             },
           },
@@ -2098,6 +2286,8 @@ export class FrontendRenderer {
             sprite: 'btn-medium.png',
             label: this.requireStr(5101, 'exit'),
             onClick: () => {
+              closeConfirmDialog(this.state)
+              this.state.singlePlayerDifficultyDialogOpen = false
               this.state.stage = 'main_menu'
               this.state.stageTicks = 0
               this.setActiveInput(null, false)
@@ -2582,8 +2772,9 @@ export class FrontendRenderer {
     // shouldRenderMenuFrame) — an idle main menu stops repainting 800x600 at
     // display refresh rate and the GPU load drops with it.
     const d2rUi = getGlobalD2rUiAssetsService()
+    const activeConfirm = this.getActiveConfirmDialog()
     const signal: MenuFrameDirtySignal = {
-      stage: `${this.state.stage}:${this.state.lobbySubPanel}:${this.state.activeInput ?? ''}:${this.state.popupModal?.message ?? ''}:${this.state.createGameError ?? ''}:${this.state.lastError ?? ''}:${this.state.disconnectError?.errorCode ?? ''}:${this.state.disconnectError?.stringId ?? ''}:${this.state.realmGames.length}:${this.state.selectedGameName}:${this.state.selectedGameInfo?.name ?? ''}:${this.state.selectedGameInfo?.uptimeSec ?? -1}:${this.state.channelName}:${this.state.chatMessages.length}:${this.state.lobbyChatScroll ?? 0}:${d2rUi.isActive() ? d2rUi.getUiRevision() : 0}`,
+      stage: `${this.state.stage}:${this.state.lobbySubPanel}:${this.state.activeInput ?? ''}:${this.state.popupModal?.message ?? ''}:${activeConfirm ? `${activeConfirm.kind}:${activeConfirm.targetName}:${activeConfirm.focusedButton}` : ''}:${this.state.singlePlayerDifficultyDialogOpen ? '1' : '0'}:${this.state.createGameError ?? ''}:${this.state.lastError ?? ''}:${this.state.disconnectError?.errorCode ?? ''}:${this.state.disconnectError?.stringId ?? ''}:${this.state.realmGames.length}:${this.state.selectedGameName}:${this.state.selectedGameInfo?.name ?? ''}:${this.state.selectedGameInfo?.uptimeSec ?? -1}:${this.state.channelName}:${this.state.chatMessages.length}:${this.state.lobbyChatScroll ?? 0}:${d2rUi.isActive() ? d2rUi.getUiRevision() : 0}`,
       tick: this.state.globalTick,
       mouseX: this.lastMouseX,
       mouseY: this.lastMouseY,
@@ -2686,6 +2877,11 @@ export class FrontendRenderer {
 
     if (this.isSinglePlayerDifficultyDialogOpen()) {
       this.renderSinglePlayerDifficultyDialog()
+    }
+
+    const activeConfirm = this.getActiveConfirmDialog()
+    if (activeConfirm !== null && this.state.popupModal === null) {
+      this.renderConfirmDialog(activeConfirm)
     }
 
     if (this.state.popupModal !== null) {
@@ -3952,6 +4148,7 @@ export class FrontendRenderer {
     this.inputVersion += 1
     this.cursor.handleMouseDown(nowMs)
     this.pressedButtonId = null
+    this.confirmDialogMouseDownOutside = false
     if (this.state.stage === 'disconnect_error') return
     if (this.state.stage === 'end_game') {
       // 0x6faf2f00: pressed only when the button-down lands inside the OK button.
@@ -3964,13 +4161,18 @@ export class FrontendRenderer {
         return
       }
     }
+    if (this.state.popupModal === null && this.getActiveConfirmDialog() !== null) {
+      this.confirmDialogMouseDownOutside = !this.isInsideConfirmDialogFrame(x, y)
+    }
   }
 
   handleMouseUp(x: number, y: number, nowMs = performance.now()): void {
     this.inputVersion += 1
     this.cursor.handleMouseUp(nowMs)
     const pressedId = this.pressedButtonId
+    const wasConfirmOutside = this.confirmDialogMouseDownOutside
     this.pressedButtonId = null
+    this.confirmDialogMouseDownOutside = false
 
     if (this.state.stage === 'disconnect_error') return
     if (this.state.stage === 'end_game') {
@@ -4008,7 +4210,21 @@ export class FrontendRenderer {
       }
     }
 
-    if (this.state.popupModal !== null || this.isSinglePlayerDifficultyDialogOpen()) {
+    if (this.state.popupModal !== null) {
+      this.blurImeSink()
+      return
+    }
+
+    if (this.getActiveConfirmDialog() !== null) {
+      if (wasConfirmOutside && !this.isInsideConfirmDialogFrame(x, y)) {
+        this.onPlaySound?.(4)
+        closeConfirmDialog(this.state)
+      }
+      this.blurImeSink()
+      return
+    }
+
+    if (this.isSinglePlayerDifficultyDialogOpen()) {
       this.blurImeSink()
       return
     }
@@ -4136,10 +4352,10 @@ export class FrontendRenderer {
         if (x >= slotX && x <= slotX + 272 && y >= slotY && y <= slotY + 93) {
           this.onPlaySound?.(4)
           if (this.lastClickSlotIndex === rosterIdx && nowMs - this.lastClickSlotTime < 450) {
-            this.state.selectedSlotIndex = rosterIdx
+            selectCharSelectSlot(this.state, rosterIdx)
             this.confirmCharSelect()
           } else {
-            this.state.selectedSlotIndex = rosterIdx
+            selectCharSelectSlot(this.state, rosterIdx)
             this.lastClickSlotIndex = rosterIdx
             this.lastClickSlotTime = nowMs
           }
@@ -4323,7 +4539,13 @@ export class FrontendRenderer {
 
   handleWheel(deltaY: number, x?: number, y?: number): void {
     this.inputVersion += 1
-    if (this.state.popupModal !== null || this.isSinglePlayerDifficultyDialogOpen()) return
+    if (
+      this.state.popupModal !== null ||
+      this.getActiveConfirmDialog() !== null ||
+      this.isSinglePlayerDifficultyDialogOpen()
+    ) {
+      return
+    }
     if (this.state.stage === 'bnet_terms_of_use') {
       const deltaLines = deltaY > 0 ? 3 : deltaY < 0 ? -3 : 0
       if (deltaLines !== 0) {
@@ -4390,6 +4612,42 @@ export class FrontendRenderer {
       return
     }
 
+    const activeConfirm = this.getActiveConfirmDialog()
+    if (activeConfirm !== null) {
+      e.preventDefault()
+      if (e.repeat) return
+      if (e.key === 'Escape') {
+        this.onPlaySound?.(4)
+        closeConfirmDialog(this.state)
+        return
+      }
+      if (e.key === 'ArrowLeft') {
+        this.onPlaySound?.(4)
+        setConfirmDialogFocus(this.state, 'cancel')
+        return
+      }
+      if (e.key === 'ArrowRight') {
+        this.onPlaySound?.(4)
+        setConfirmDialogFocus(this.state, 'confirm')
+        return
+      }
+      if (e.key === 'Tab') {
+        this.onPlaySound?.(4)
+        toggleConfirmDialogFocus(this.state)
+        return
+      }
+      if (e.key === 'Enter' || e.key === ' ') {
+        this.onPlaySound?.(4)
+        if (activeConfirm.focusedButton === 'confirm') {
+          this.acceptActiveConfirmDialog()
+        } else {
+          closeConfirmDialog(this.state)
+        }
+        return
+      }
+      return
+    }
+
     if (this.isSinglePlayerDifficultyDialogOpen()) {
       // Dialog hotkeys (`D2Launch.dll` `.data` `0x6fa62ea0..0x6fa62f90`): VK 'R' / 'N' / 'H', VK_ESCAPE closes.
       e.preventDefault()
@@ -4415,26 +4673,22 @@ export class FrontendRenderer {
       const maxIdx = this.state.roster.length - 1
       if (e.key === 'ArrowUp') {
         e.preventDefault()
-        this.state.selectedSlotIndex = Math.max(0, this.state.selectedSlotIndex - 2)
-        ensureCharSelectSlotVisible(this.state, this.state.selectedSlotIndex)
+        selectCharSelectSlot(this.state, Math.max(0, this.state.selectedSlotIndex - 2))
         return
       }
       if (e.key === 'ArrowDown') {
         e.preventDefault()
-        this.state.selectedSlotIndex = Math.min(maxIdx, this.state.selectedSlotIndex + 2)
-        ensureCharSelectSlotVisible(this.state, this.state.selectedSlotIndex)
+        selectCharSelectSlot(this.state, Math.min(maxIdx, this.state.selectedSlotIndex + 2))
         return
       }
       if (e.key === 'ArrowLeft') {
         e.preventDefault()
-        this.state.selectedSlotIndex = Math.max(0, this.state.selectedSlotIndex - 1)
-        ensureCharSelectSlotVisible(this.state, this.state.selectedSlotIndex)
+        selectCharSelectSlot(this.state, Math.max(0, this.state.selectedSlotIndex - 1))
         return
       }
       if (e.key === 'ArrowRight') {
         e.preventDefault()
-        this.state.selectedSlotIndex = Math.min(maxIdx, this.state.selectedSlotIndex + 1)
-        ensureCharSelectSlotVisible(this.state, this.state.selectedSlotIndex)
+        selectCharSelectSlot(this.state, Math.min(maxIdx, this.state.selectedSlotIndex + 1))
         return
       }
       if (e.key === 'PageUp') {
@@ -4558,14 +4812,7 @@ export class FrontendRenderer {
           return
         }
         this.onPlaySound?.(4)
-        if (this.asyncHandlers?.onCreateCharacter) {
-          void this.asyncHandlers.onCreateCharacter(this.state)
-        } else {
-          const created = submitCharacterCreate(this.state, localizedRecord)
-          if (created && this.state.playMode === 'single') {
-            this.onEnterDoorLoading?.(this.state)
-          }
-        }
+        this.submitCharCreateFromUi()
       } else if (this.state.stage === 'char_select') {
         this.onPlaySound?.(4)
         this.confirmCharSelect()

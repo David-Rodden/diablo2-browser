@@ -310,4 +310,45 @@ describe('mod menu', () => {
     menu.destroy()
     expect(doc.querySelector('#d2-plugin-menu-overlay')).toBeNull()
   })
+
+  it('requires confirmation before resetting all plugins to defaults', async () => {
+    const configStore = new PluginConfigStore(PLUGINS, { storage: memoryStorage() })
+    const host = new PluginHost({
+      plugins: PLUGINS,
+      configStore,
+      session: new OnlineSession(),
+      autoStart: false,
+    })
+    await host.start()
+    await host.setEnabled('auto-combat', true)
+    expect(host.list().find((s) => s.plugin.id === 'auto-combat')?.enabled).toBe(true)
+
+    let allowReset = false
+    const confirmCalls: string[] = []
+    const menu = new ModMenu({
+      host,
+      layout: PLUGIN_MENU_LAYOUT,
+      confirmFn: (msg) => {
+        confirmCalls.push(msg)
+        return allowReset
+      },
+    })
+    menu.open()
+
+    const resetBtn = doc.getElementById('d2-plugin-menu-reset')!
+    resetBtn.click()
+    await Promise.resolve()
+    expect(confirmCalls).toHaveLength(1)
+    expect(host.list().find((s) => s.plugin.id === 'auto-combat')?.enabled).toBe(true)
+
+    allowReset = true
+    resetBtn.click()
+    await Promise.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(confirmCalls).toHaveLength(2)
+    expect(host.list().find((s) => s.plugin.id === 'auto-combat')?.enabled).toBe(false)
+
+    menu.destroy()
+    await host.destroy()
+  })
 })
