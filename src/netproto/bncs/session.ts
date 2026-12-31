@@ -29,11 +29,14 @@ import {
   encodeBncsEnterChat,
   encodeBncsGetChannelList,
   encodeBncsJoinChannel,
+  encodeBncsLeaveChat,
   encodeBncsLogonRealmEx,
   encodeBncsLogonResponse2,
+  encodeBncsNotifyJoin,
   encodeBncsNull,
   encodeBncsPing,
   encodeBncsQueryRealms2,
+  FOURCC_D2XP,
   type BncsAuthCheckResponse,
   type BncsAuthInfoResponse,
   type BncsCreateAccountResponse,
@@ -346,6 +349,24 @@ export class BncsSession {
   joinChannel(channel: string, flags = 0x02): void {
     const pkt = encodeBncsJoinChannel(channel, flags, this.codec)
     this.sendRaw(pkt, 0x0c, 'SID_JOINCHANNEL')
+  }
+
+  leaveChat(): void {
+    const pkt = encodeBncsLeaveChat()
+    this.sendRaw(pkt, 0x10, 'SID_LEAVECHAT')
+    if (this._state === 'chat') {
+      this._state = 'loggedIn'
+    }
+  }
+
+  notifyJoin(
+    gameName: string,
+    gamePassword = '',
+    productId = FOURCC_D2XP,
+    versionByte = 0x0d,
+  ): void {
+    const pkt = encodeBncsNotifyJoin(gameName, gamePassword, productId, versionByte, this.codec)
+    this.sendRaw(pkt, 0x22, 'SID_NOTIFYJOIN')
   }
 
   sendChat(text: string): void {

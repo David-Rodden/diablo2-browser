@@ -29,6 +29,7 @@ import { decideUiOpen113c, UI_113C, type UiOpenPreCheckContext } from './ui-poli
 import { SkillHotkeysHud } from './hotkeys.ts'
 import { ControlBarHud, type MiniPanelAction } from './control-bar.ts'
 import { TouchControlsHud } from './touch-controls.ts'
+import { MOBILE_HUD_ATLAS_URL } from './mobile-hud-sprites.ts'
 import { BAKED_UI_MANIFEST } from '../../common/items/baked-ui-meta.ts'
 import { prepareDynamicItemsAtlas } from '../../common/items/item-palette-dyer.ts'
 import { resolveHirelingName } from '../../common/units/hireling-table.ts'
@@ -846,11 +847,24 @@ export class HudManager {
    * Bound by `HudModel` to `ClientWorld.questLog`.
    */
   questAlert: {
-    readonly alertVisible: boolean
-    readonly alertPressed: boolean
+    alertVisible: boolean
+    alertPressed: boolean
     pressAlert(inside: boolean): boolean
     releaseAlert(inside: boolean): boolean
+    hideAlert?(): void
   } | null = null
+
+  /** Hide UI `0x11` quest alert in place without cloning/stripping `QuestLogState`'s prototype. */
+  hideQuestAlert113c(): void {
+    const qa = this.questAlert
+    if (!qa) return
+    if (typeof qa.hideAlert === 'function') {
+      qa.hideAlert()
+    } else {
+      qa.alertVisible = false
+      qa.alertPressed = false
+    }
+  }
 
   private getPanelModeBitmask(): number {
     return (this._leftPanel !== 'none' ? 2 : 0) | (this._rightPanel !== 'none' ? 1 : 0)
@@ -1074,6 +1088,7 @@ export class HudManager {
       font: D2FontRenderer,
       logicalWidth: number,
       logicalHeight: number,
+      reservedTopCss?: number,
     ) => AutomapHudFootprint | null | void
     onCastTownPortal?: (source?: 'tbk' | 'tsc', item?: UiInventoryItem) => boolean | void
     onDropItemToGround?: (item: UiInventoryItem, mousePos?: { x: number; y: number }) => void
@@ -1100,6 +1115,7 @@ export class HudManager {
         font: D2FontRenderer,
         logicalWidth: number,
         logicalHeight: number,
+        reservedTopCss?: number,
       ) => AutomapHudFootprint | null | void
       onCastTownPortal?: (source?: 'tbk' | 'tsc', item?: UiInventoryItem) => boolean | void
       onDropItemToGround?: (item: UiInventoryItem, mousePos?: { x: number; y: number }) => void
@@ -1613,6 +1629,7 @@ export class HudManager {
       btnMedium: `${baseUrl}/frontend/btn-medium.png`,
       mediumButtonBlank: `${baseUrl}/frontend/btn-medium.png`,
       levelEntryTitles: `${baseUrl}/${LEVEL_ENTRY_TITLE_ATLAS.image}`,
+      mobileHudAtlas: MOBILE_HUD_ATLAS_URL,
       ...(BAKED_UI_MANIFEST.images.monsterIndicators
         ? { monsterIndicators: `${baseUrl}/fonts/monster-indicators.png` }
         : {}),
@@ -2286,6 +2303,9 @@ export class HudManager {
    */
   resetForInitUi(): void {
     this.closeAllPanels()
+    this.invalidateCanvasRectCache()
+    this.handleHudMouseUp(-1, -1, 0)
+    this.worldPanels.releaseMomentaryVendorButton()
     this.helpOverlayOpen = false
     this.controlBar.miniPanelOpen = true
     this.resetVitalSmoothers()
@@ -2432,7 +2452,7 @@ export class HudManager {
       } else if (id === UI_113C.showItems) {
         this.showGroundLabels = false
       } else if (id === UI_113C.questAlert) {
-        if (this.questAlert) this.questAlert = { ...this.questAlert, alertVisible: false }
+        this.hideQuestAlert113c()
       } else if (id === UI_113C.belt) {
         this.belt.lockedOpen = false
       } else if (id === UI_113C.help) {
@@ -2904,6 +2924,9 @@ export class HudManager {
   }
 
   drinkInventoryPotion(itemId: number, code: string): boolean {
+    if (this.isDead || this.inventory.cursorItem !== null || this.escapeMenuOpen) {
+      return false
+    }
     const sink = this._commandSink
     if (!sink) return false
     this.playItemUseUiSound(code)
@@ -2928,9 +2951,14 @@ export class HudManager {
 
   setInputFocused(focused: boolean): void {
     this.inputFocused = focused
-    if (!focused && this.showGroundLabels) {
-      this.showGroundLabels = false
-      this.syncPublishedState()
+    if (!focused) {
+      this.cursor?.handleMouseUp?.()
+      this.handleHudMouseUp(-1, -1, 0)
+      this.worldPanels.releaseMomentaryVendorButton()
+      if (this.showGroundLabels) {
+        this.showGroundLabels = false
+        this.syncPublishedState()
+      }
     }
   }
 

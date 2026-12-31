@@ -19,7 +19,10 @@ import {
   canAcceptCharNameChar,
   isValidAccountChar,
 } from './flow-state.ts'
-import { sanitizePrintableText113c } from '../../common/chat/chat-113c.ts'
+import {
+  LOBBY_CHAT_INPUT_MAX_CHARS,
+  sanitizePrintableText113c,
+} from '../../common/chat/chat-113c.ts'
 import type { FrontendRenderer } from './frontend-renderer.ts'
 
 export interface FieldInputAttributes {
@@ -118,7 +121,7 @@ export function getFieldInputAttributes(
         inputMode: 'text',
         autocomplete: 'off',
         autocapitalize: 'none',
-        maxLength: 38,
+        maxLength: LOBBY_CHAT_INPUT_MAX_CHARS,
       }
   }
 }
@@ -179,7 +182,7 @@ export function sanitizeFieldValue(
     }
 
     case 'chatInput':
-      return sanitizePrintableText113c(raw).slice(0, 38)
+      return sanitizePrintableText113c(raw).slice(0, LOBBY_CHAT_INPUT_MAX_CHARS)
   }
 }
 
@@ -211,7 +214,8 @@ export class FrontendImeSink {
     this.lastStage = this.renderer.state.stage
     this.lastSubPanel = this.renderer.state.lobbySubPanel
     this.lastActiveInput = this.renderer.state.activeInput
-    this.lastHasPopupModal = this.renderer.state.popupModal !== null
+    this.lastHasPopupModal =
+      this.renderer.state.popupModal !== null || Boolean(this.renderer.state.confirmDialog)
 
     if (options.inputElement) {
       this.inputEl = options.inputElement
@@ -240,7 +244,8 @@ export class FrontendImeSink {
       this.lastStage = this.renderer.state.stage
       this.lastSubPanel = this.renderer.state.lobbySubPanel
       this.lastActiveInput = field
-      this.lastHasPopupModal = this.renderer.state.popupModal !== null
+      this.lastHasPopupModal =
+      this.renderer.state.popupModal !== null || Boolean(this.renderer.state.confirmDialog)
       this.syncFromActiveInput(field, focus)
     }
 
@@ -249,7 +254,7 @@ export class FrontendImeSink {
       previousRenderSync?.()
       if (this.disposed) return
       const st = this.renderer.state
-      const hasPopup = st.popupModal !== null
+      const hasPopup = st.popupModal !== null || Boolean(st.confirmDialog)
       if (
         st.stage !== this.lastStage ||
         st.lobbySubPanel !== this.lastSubPanel ||
@@ -302,13 +307,13 @@ export class FrontendImeSink {
       const activeField = this.renderer.state.activeInput
       if (!activeField) return
 
-      if (this.renderer.state.popupModal !== null) {
+      if (this.renderer.state.popupModal !== null || Boolean(this.renderer.state.confirmDialog)) {
         el.value = this.renderer.getFieldValue(activeField)
         return
       }
 
       if (this.isComposing && activeField === 'chatInput') {
-        this.renderer.setFieldValue('chatInput', el.value.slice(0, 38))
+        this.renderer.setFieldValue('chatInput', el.value.slice(0, LOBBY_CHAT_INPUT_MAX_CHARS))
         this.renderer.markDirty()
         this.renderer.render(performance.now())
         return
@@ -338,8 +343,15 @@ export class FrontendImeSink {
       if (this.disposed) return
       if (this.isComposing) return
 
-      if (this.renderer.state.popupModal !== null) {
-        if (e.key === 'Enter' || e.key === 'Escape' || e.key === ' ') {
+      if (this.renderer.state.popupModal !== null || Boolean(this.renderer.state.confirmDialog)) {
+        if (
+          e.key === 'Enter' ||
+          e.key === 'Escape' ||
+          e.key === ' ' ||
+          e.key === 'ArrowLeft' ||
+          e.key === 'ArrowRight' ||
+          e.key === 'Tab'
+        ) {
           e.preventDefault()
           e.stopPropagation()
           el.blur()
@@ -509,7 +521,11 @@ export class FrontendImeSink {
   syncFromActiveInput(field: ActiveInputField, focus = true): void {
     if (this.disposed || !this.inputEl) return
 
-    if (!field || this.renderer.state.popupModal !== null) {
+    if (
+      !field ||
+      this.renderer.state.popupModal !== null ||
+      Boolean(this.renderer.state.confirmDialog)
+    ) {
       if (typeof document === 'undefined' || document.activeElement === this.inputEl) {
         this.inputEl.blur()
       }

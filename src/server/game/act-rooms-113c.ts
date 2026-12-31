@@ -54,7 +54,7 @@ import {
   UNITS_GetRoom113c,
   UNITS_SetPathRoomRefreshFlag113c,
 } from '../common/unit.ts'
-import type { Memory113c } from '../mem/sparse-memory.ts'
+import type { Memory113c, SparseMemory113c } from '../mem/sparse-memory.ts'
 import { seedRoll } from '../prng.ts'
 import { DATATBLS_GetLevelsTxtRecord113c } from '../tables/lvl-tbls-113c.ts'
 import { NET_QueuePacketToClient113c } from '../net/packet-sink.ts'
@@ -98,6 +98,7 @@ import {
   type RegpopSpawnHooks113c,
 } from './regpop-spawn-113c.ts'
 import { SUNIT_PlaceUnitAtRoomAndCoords_6FD00D00_113c } from './k2-w5b7-113c.ts'
+import { PETS_UnsummonPetAndCheckNodeStillExists_6FCB8070_113c } from './k2-w8b2-113c.ts'
 import { UNITS_ChangeAnimMode113c } from './monster-events.ts'
 import { OBJECTS_PopulateRoom113c, type ObjectsPopulateCallees113c } from './objects-populate-113c.ts'
 import {
@@ -1086,12 +1087,17 @@ export function ROOM_SaveInactiveUnitToActNode113c(
  * `@va D2Game:0x6FC40760` (`ROOM_DeactivateMonsterInRoom`, `eax = pMonster`, `__stdcall(pGame)`).
  *
  * Exact 1:1 port of `0x6FC40760..0x6FC409A1` (`580B`):
- * 1. Evaluates corpse 1-in-3 room-seed survival (`pRoom + 0x6C`), alignment (`!= 2`), summon/pet
- *    exclusion (`dwFlags >> 31`), `MonStats2Txt.nRestore (+0x130)`, and quest/preset persistence (`+0xD0 < 8`).
- * 2. When `bSave != 0`, serializes `pMonster` via `0x6FC404E0` (`UNIT_SaveInactiveUnitNode113c`) -> `0x6FC3F600`
- *    (`MONSTER_SaveInactiveMonsterNode113c`).
- * 3. Either retains `pMonster` in server hash with `dwFlagsEx |= 0x100` (`bKeepUnit != 0`, clearing room via `D2Common.#10650`)
- *    or frees it via `0x6FD020A0` (`SUNIT_FreeUnit113c`).
+ * 1. Reads `bFlagDead = u8(pUnit + 0xC6) & 1` (`0x6FC40785`, `UNITFLAG_DEAD = 0x10000`) to set the
+ *    dead/inactive flag (`[E+0x10]`), then unconditionally clears `bKeepUnit = 0` (`0x6FC407AE..0x6FC407AF`);
+ *    `0x6FC408D8` (storing `0x6FCB8070`'s return value) is the sole write that can set `bKeepUnit` non-zero.
+ * 2. In order: advances the corpse 1-in-3 room-seed LCG (`pRoom + 0x6C`, `0x6FC407D8`), checks dead
+ *    state-mask-33 / alignment (`!= 2`), runs `0x6FD00460` + `0x6FD0FC60` (`+0xD0 = 0x0B`) for alive
+ *    units with `dwGroupIdx (+0xD0) < 8` (`0x6FC4082F..0x6FC4085A`), executes `0x6FCB8070` inline for
+ *    player-owned pets after re-reading `dwFlags` bit 31 (`0x6FC40893..0x6FC408D8`, clearing `bSave = 0`
+ *    at `0x6FC408DC`), re-reads `dwFlags` bit 9 (`0x6FC408DE`), and applies `MonStats2Txt.nRestore (+0x130)`.
+ * 3. Either retains `pMonster` in server hash with `dwFlagsEx |= 0x100` (`bKeepUnit != 0`, saving via
+ *    `0x6FC404E0` when `bSave != 0` and clearing room via `D2Common.#10650`) or saves when `bSave != 0`
+ *    and frees it via `0x6FD020A0` (`SUNIT_FreeUnit113c`).
  */
 export function ROOM_DeactivateMonsterInRoom113c(
   m: Memory113c,
@@ -1105,10 +1111,11 @@ export function ROOM_DeactivateMonsterInRoom113c(
   const uType = m.u32(pUnit) >>> 0
   const uId = m.u32((pUnit + 0x0c) >>> 0) >>> 0
   const animMode = m.u32((pUnit + 0x10) >>> 0) | 0
-  const bKeepUnit = m.u8((pUnit + 0xc6) >>> 0) & 0x01
+  const bFlagDead = m.u8((pUnit + 0xc6) >>> 0) & 0x01
+  let bKeepUnit = 0
 
   let isActive = 0
-  if (bKeepUnit !== 0) {
+  if (bFlagDead !== 0) {
     isActive = 1
   } else if (uType === 0) {
     if (animMode === 0 || animMode === 0x11) isActive = 1
@@ -1190,10 +1197,29 @@ export function ROOM_DeactivateMonsterInRoom113c(
       bSave = 0
     }
   }
-  if ((dwFlags >>> 31) !== 0) {
+  if ((m.u32((pUnit + 0xc4) >>> 0) >>> 31) !== 0) {
+    if (uType === 1) {
+      const pMonDataPet = m.u32((pUnit + 0x14) >>> 0) >>> 0
+      const pAiGenPet = pMonDataPet !== 0 ? (m.u32((pMonDataPet + 0x28) >>> 0) >>> 0) : 0
+      const pAiGamePet = pAiGenPet !== 0 ? (m.u32((pAiGenPet + 0x28) >>> 0) >>> 0) : 0
+      if (pAiGamePet !== 0) {
+        const ownerGuid = m.u32((pAiGenPet + 0x2c) >>> 0) >>> 0
+        const ownerType = m.u32((pAiGenPet + 0x30) >>> 0) | 0
+        const pOwner = SUNIT_GetServerUnit113c(m, pAiGamePet, ownerType, ownerGuid) >>> 0
+        if (pOwner !== 0 && (m.u32(pOwner) | 0) === 0) {
+          bKeepUnit =
+            PETS_UnsummonPetAndCheckNodeStillExists_6FCB8070_113c(
+              m as SparseMemory113c,
+              pUnit,
+              pOwner,
+              pGame,
+            ) | 0
+        }
+      }
+    }
     bSave = 0
   }
-  if (((dwFlags >>> 9) & 1) !== 0) {
+  if (((m.u32((pUnit + 0xc4) >>> 0) >>> 9) & 1) !== 0) {
     bSave = 0
   }
 

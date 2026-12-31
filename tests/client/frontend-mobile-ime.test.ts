@@ -150,10 +150,10 @@ describe('Frontend Mobile IME & Virtual Keyboard Sink (#1388)', () => {
       expect(charName.maxLength).toBe(15)
     })
 
-    it('configures chatInput with 38 character max length', () => {
+    it('configures chatInput with 200 character max length (D2Multi.dll 0x6f9de2c7)', () => {
       const chat = getFieldInputAttributes('chatInput')
       expect(chat.type).toBe('text')
-      expect(chat.maxLength).toBe(38)
+      expect(chat.maxLength).toBe(200)
     })
   })
 
@@ -206,10 +206,10 @@ describe('Frontend Mobile IME & Virtual Keyboard Sink (#1388)', () => {
       expect(sanitizeFieldValue('charDifference', '150')).toBe('15')
     })
 
-    it('sanitizes chatInput: allows multi-language UTF-8 up to 38 chars', () => {
+    it('sanitizes chatInput: allows multi-language UTF-8 up to 200 chars', () => {
       expect(sanitizeFieldValue('chatInput', '大家好！Hello world!')).toBe('大家好！Hello world!')
-      const longMsg = '这是一个超长的暗黑破坏神战网大厅聊天消息测试文本，看看能不能顺利截断在三十八个字符之内！'
-      expect(sanitizeFieldValue('chatInput', longMsg).length).toBe(38)
+      const longMsg = '这是一个超长的暗黑破坏神战网大厅聊天消息测试文本，看看能不能顺利截断在二百个字符之内！'.repeat(8)
+      expect(sanitizeFieldValue('chatInput', longMsg).length).toBe(200)
     })
   })
 

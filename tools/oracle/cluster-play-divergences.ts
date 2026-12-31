@@ -44,7 +44,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { gunzipSync } from 'node:zlib'
+
+import { readGzipBufferSync, type NdjsonLineSource } from './lib/ndjson-gzip-lines.ts'
 
 import { createMapServiceAreaLevelSource } from '../../src/client/map/map-service-area-source.ts'
 import {
@@ -314,7 +315,7 @@ export interface ClusterPlayDivergencesOptions {
   /** Optional custom unit-state inspector hook (defaults to live `replayPlayRecording113c` + `createUnitStateProbe`). */
   readonly inspectUnitState?: (
     bundle: PlayRecordingBundle113c,
-    oracleText: string,
+    oracleSource: NdjsonLineSource,
     entry: PlayRecordingManifestEntry,
   ) => Promise<OracleUnitStateDivergence | null> | OracleUnitStateDivergence | null
 }
@@ -1212,14 +1213,14 @@ export async function clusterPlayDivergences(
 
   const runUnitStateInspection = async (
     bundle: PlayRecordingBundle113c,
-    oracleText: string,
+    oracleBuf: Buffer,
     entry: PlayRecordingManifestEntry,
   ): Promise<OracleUnitStateDivergence | null> => {
     if (options.inspectUnitState !== undefined) {
-      return await options.inspectUnitState(bundle, oracleText, entry)
+      return await options.inspectUnitState(bundle, oracleBuf, entry)
     }
     const resolver = await ensureResolver()
-    const probe = createUnitStateProbe(oracleText)
+    const probe = createUnitStateProbe(oracleBuf)
     const replayOpts = {
       resolveAreaBootstrap: resolver,
       onBeforeReplay: probe.onBeforeReplay,
@@ -1335,17 +1336,17 @@ export async function clusterPlayDivergences(
       const bundlePath = join(absDir, `${entry.name}.d2play.json`)
       const tracePath = join(absDir, `${entry.name}.dll-trace.ndjson.gz`)
       const bundle = parsePlayRecordingBundle113c(JSON.parse(readFileSync(bundlePath, 'utf8')))
-      const oracleText = gunzipSync(readFileSync(tracePath)).toString('utf8')
+      const oracleBuf = readGzipBufferSync(tracePath)
 
       // Class 1 — S2C Packet Divergences (`dllFirstDivergence !== null`)
       if (entry.dllFirstDivergence !== null) {
         s2cCount++
         totalS2cDiverged++
         const cmp = isMultiClientBundle(bundle)
-          ? compareMultiClientOracleWithRecording(oracleText, bundle, bundle.scenario, {
+          ? compareMultiClientOracleWithRecording(oracleBuf, bundle, bundle.scenario, {
               expectedQueue0: oracleQueue0InputsForMultiClient(bundle.scenario),
             })
-          : compareOracleWithRecording(oracleText, bundle.d2cap, bundle.scenario.frames, {
+          : compareOracleWithRecording(oracleBuf, bundle.d2cap, bundle.scenario.frames, {
               expectedQueue0: oracleQueue0InputsFromScenario(bundle.scenario),
             })
         if (cmp.firstDivergence === null) {
@@ -1362,7 +1363,7 @@ export async function clusterPlayDivergences(
           entry.dllFirstStateDivergence !== null &&
           entry.dllFirstStateDivergence < packetDetail.frame
         ) {
-          const stateDiv = await runUnitStateInspection(bundle, oracleText, entry)
+          const stateDiv = await runUnitStateInspection(bundle, oracleBuf, entry)
           if (stateDiv !== null && stateDiv.frame < packetDetail.frame) {
             const detail = classifyUnitStateDivergence(stateDiv)
             earlyStatePrecursor = {
@@ -1433,7 +1434,7 @@ export async function clusterPlayDivergences(
       // Class 2 — Unit-State-Only Divergences (`dllFirstDivergence === null && dllFirstStateDivergence !== null`)
       stateOnlyCount++
       totalStateOnlyDiverged++
-      const stateDiv = await runUnitStateInspection(bundle, oracleText, entry)
+      const stateDiv = await runUnitStateInspection(bundle, oracleBuf, entry)
       if (stateDiv === null) {
         throw new Error(
           `Stale manifest entry ${entry.name} (${sourceDirDisplay}): manifest records dllFirstStateDivergence=F${String(entry.dllFirstStateDivergence)}, but live TS replay found zero unit-state divergence`,

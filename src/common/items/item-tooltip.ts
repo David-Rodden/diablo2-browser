@@ -1310,6 +1310,12 @@ const PROP_CODE_TO_MPQ_PROP: Record<string, string> = {
   'no-freeze': 'nofreeze',
   'no-heal': 'noheal',
   blind: 'stupidity',
+  item_skillonattack: 'att-skill',
+  item_skillonkill: 'kill-skill',
+  item_skillondeath: 'death-skill',
+  item_skillonhit: 'hit-skill',
+  item_skillonlevelup: 'levelup-skill',
+  item_skillongethit: 'gethit-skill',
 }
 
 const COMPOSITE_OR_SPECIAL_PRIORITY_CODES = new Set([
@@ -1540,13 +1546,15 @@ const MON_TYPE_STRPLUR_BY_ID: Readonly<Record<number, string>> = {
 export function formatStatByIscDescFunc(
   statOrCode: string,
   value: number,
-  min: number = value,
-  max: number = value,
+  minArg?: number,
+  maxArg?: number,
   param?: string | number,
   locale: TooltipLocale = getTooltipLocale(),
   charLevel = 1,
   viewerClass?: number | string,
 ): string {
+  const min = minArg ?? value
+  const max = maxArg ?? value
   const norm = (statOrCode || '').trim().toLowerCase().replace(/^\*/, '')
   const dict = locale === 'en' ? CANONICAL_ENG_TBL_DICT : CANONICAL_CHI_TBL_DICT
   const lookupTbl = (key: string): string => {
@@ -1667,16 +1675,16 @@ export function formatStatByIscDescFunc(
       if (
         typeof param === 'number' &&
         param >= 64 &&
-        min === value &&
-        max === value &&
+        (minArg === undefined || min === value) &&
+        (maxArg === undefined || max === value) &&
         resolveSkillMeta(param) === undefined
       ) {
         skillRef = param >> 6
         slvl = Math.max(1, param & 0x3f)
         chance = value || 5
       } else {
-        slvl = max !== value || min !== value ? (max || 1) : 1
-        chance = min || value || 5
+        slvl = maxArg !== undefined ? (maxArg || 1) : 1
+        chance = (minArg !== undefined ? minArg : value) || value || 5
       }
       const skInfo = resolveSkillInfo(skillRef)
       const skName =
@@ -1845,6 +1853,12 @@ const ALIAS_CODE_MAP: Record<string, string> = {
   'no-freeze': 'nofreeze',
   'no-heal': 'noheal',
   blind: 'stupidity',
+  item_skillonattack: 'att-skill',
+  item_skillonkill: 'kill-skill',
+  item_skillondeath: 'death-skill',
+  item_skillonhit: 'hit-skill',
+  item_skillonlevelup: 'levelup-skill',
+  item_skillongethit: 'gethit-skill',
 }
 
 /**
@@ -1875,6 +1889,168 @@ const PARAMETERIZED_SCALAR_MERGE_CODES: ReadonlySet<string> = new Set([
   'att-mon%',
   'dmg-mon%',
 ])
+
+/**
+ * Ground Truth (`D2Client.dll` `0x6FB05B20` -> `D2Common.#10308` `STATLIST_MergeStatLists` `0x6FD8A600`
+ * -> `STATLIST_AddStat` `0x6FD8A330` -> `D2Client.dll` `0x6FB0534A` `descFunc 15`):
+ * All 6 v1.13c `Encode = 2` (`descFunc = 15`) Chance-to-Cast / event-proc stats store
+ * `wLayer = (skillId << 6) | slvl` and key their statlist slot by `(statId << 16) | wLayer`.
+ * When multiple affixes or socketed jewels on the same item grant the exact same `(trigger, skillId, slvl)`,
+ * `STATLIST_AddStat` sums their trigger chance `%` linearly without a 100% cap (e.g. 2x/4x identical
+ * Rainbow Facets -> 200%/400% single line), while entries with a different trigger event, skill, or skill
+ * level keep distinct keys and remain separate lines.
+ */
+const PROC_SKILL_MERGE_CODES: ReadonlySet<string> = new Set([
+  'hit-skill',
+  'att-skill',
+  'gethit-skill',
+  'kill-skill',
+  'death-skill',
+  'levelup-skill',
+])
+
+const PROC_EVENT_TOKEN_TO_KEY_113C: Readonly<Record<string, string>> = {
+  'on attack': 'att',
+  'on striking': 'hit',
+  'when struck': 'gethit',
+  'when you kill an enemy': 'kill',
+  'on kill': 'kill',
+  'when you die': 'death',
+  'when you level-up': 'levelup',
+  攻击: 'att',
+  击中: 'hit',
+  击中敌人: 'hit',
+  受击: 'gethit',
+  被击中: 'gethit',
+  击杀: 'kill',
+  击杀敌人: 'kill',
+  消灭一名敌人: 'kill',
+  死亡: 'death',
+  升级: 'levelup',
+}
+
+interface ParsedFormattedProcLine {
+  readonly key: string
+  readonly chance: number
+  readonly rebuild: (chance: number) => string
+}
+
+function normalizeFormattedProcEvent113c(rawEvent: string): string | null {
+  const cleaned = rawEvent.trim().toLowerCase().replace(/时$/, '')
+  return PROC_EVENT_TOKEN_TO_KEY_113C[cleaned] ?? null
+}
+
+function parseFormattedProcStatLine(rawText: string): ParsedFormattedProcLine | null {
+  const trimmed = rawText.trim()
+  if (!trimmed) return null
+
+  // 1. Canonical 1.13c English CTC: `<chance>% Chance to cast level <slvl> <skill> <event>`
+  const enMatch =
+    /^(\d+)%(\s+Chance to cast level\s+(\d+)\s+(.+?)\s+(on attack|on striking|when struck|when you kill an enemy|on kill|when you die|when you level-up))(\s*ÿc\S*)?$/i.exec(
+      trimmed,
+    )
+  if (enMatch) {
+    const eventKey = normalizeFormattedProcEvent113c(enMatch[5]!)
+    if (eventKey) {
+      const chance = Number(enMatch[1]!)
+      const slvl = Number(enMatch[3]!)
+      const skillNorm = enMatch[4]!.trim().toLowerCase()
+      const suffix = enMatch[6] ?? ''
+      return {
+        key: `ctc::${eventKey}::${slvl}::${skillNorm}`,
+        chance,
+        rebuild: (nextChance) => `${nextChance}%${enMatch[2]!}${suffix}`,
+      }
+    }
+  }
+
+  // 2. Chinese event-prefix CTC (`tooltip-i18n.ts` / CHI TBL):
+  //    `<event>时有 <chance>% 几率施展等级 <slvl> <skill>`
+  const zhPrefixMatch =
+    /^((击中敌人|击中|攻击|被击中|受击|击杀敌人|击杀|死亡|升级)时有\s*)(\d+)(%\s*(?:几率|机会)(?:施展|施放|释放)等级\s*(\d+)\s*(?:的\s*)?(.+?))(\s*ÿc\S*)?$/.exec(
+      trimmed,
+    )
+  if (zhPrefixMatch) {
+    const eventKey = normalizeFormattedProcEvent113c(zhPrefixMatch[2]!)
+    if (eventKey) {
+      const chance = Number(zhPrefixMatch[3]!)
+      const slvl = Number(zhPrefixMatch[5]!)
+      const skillNorm = zhPrefixMatch[6]!.trim().toLowerCase()
+      const suffix = zhPrefixMatch[7] ?? ''
+      return {
+        key: `ctc::${eventKey}::${slvl}::${skillNorm}`,
+        chance,
+        rebuild: (nextChance) => `${zhPrefixMatch[1]!}${nextChance}${zhPrefixMatch[4]!}${suffix}`,
+      }
+    }
+  }
+
+  // 3. Chinese percentage-first CTC (`Moditemskondeath` / `ModitemskonLevel` / `ModitemskonKill`):
+  //    `<chance>% 几率在<event>时施放[等级] <slvl>[级] <skill>`
+  const zhPctFirstMatch =
+    /^(\d+)(%\s*(?:几率|机会)在(死亡|升级|消灭一名敌人|击杀敌人|击杀|攻击|击中敌人|击中|被击中|受击)时(?:施放|施展|释放)(?:等级\s*)?(\d+)\s*级?\s*(.+?))(\s*ÿc\S*)?$/.exec(
+      trimmed,
+    )
+  if (zhPctFirstMatch) {
+    const eventKey = normalizeFormattedProcEvent113c(zhPctFirstMatch[3]!)
+    if (eventKey) {
+      const chance = Number(zhPctFirstMatch[1]!)
+      const slvl = Number(zhPctFirstMatch[4]!)
+      const skillNorm = zhPctFirstMatch[5]!.trim().toLowerCase()
+      const suffix = zhPctFirstMatch[6] ?? ''
+      return {
+        key: `ctc::${eventKey}::${slvl}::${skillNorm}`,
+        chance,
+        rebuild: (nextChance) => `${nextChance}${zhPctFirstMatch[2]!}${suffix}`,
+      }
+    }
+  }
+
+  return null
+}
+
+/**
+ * Merges duplicate formatted Chance-to-Cast / event-proc display lines (matching `D2Common.#10308`
+ * `(statId, skillId, slvl)` key summing across English and Chinese tooltip lines).
+ */
+export function mergeFormattedProcStatLines<T extends { readonly text: string }>(
+  lines: readonly T[],
+  mergeMetadata?: (existing: T, incoming: T) => T,
+): T[] {
+  const out: T[] = []
+  const byKey = new Map<
+    string,
+    { index: number; chance: number; rebuild: (chance: number) => string }
+  >()
+
+  for (const line of lines) {
+    const parsed = parseFormattedProcStatLine(line.text)
+    if (!parsed) {
+      out.push(line)
+      continue
+    }
+    const prev = byKey.get(parsed.key)
+    if (!prev) {
+      byKey.set(parsed.key, {
+        index: out.length,
+        chance: parsed.chance,
+        rebuild: parsed.rebuild,
+      })
+      out.push(line)
+      continue
+    }
+    const mergedChance = prev.chance + parsed.chance
+    prev.chance = mergedChance
+    const existingLine = out[prev.index]!
+    const mergedMeta = mergeMetadata ? mergeMetadata(existingLine, line) : existingLine
+    out[prev.index] = {
+      ...mergedMeta,
+      text: prev.rebuild(mergedChance),
+    }
+  }
+
+  return out
+}
 
 function resolvePropRollBounds(p: RolledItemProp, fallback: number): readonly [number, number] {
   if (
@@ -1959,15 +2135,10 @@ export function aggregateAndSortProperties(
   let enrMax = 0
 
   const otherMerged = new Map<string, RolledItemProp>()
+  const procMerged = new Map<string, RolledItemProp>()
   const unmergedProcs: RolledItemProp[] = []
 
   const NON_ACCUMULATABLE = new Set([
-    'hit-skill',
-    'att-skill',
-    'gethit-skill',
-    'kill-skill',
-    'death-skill',
-    'levelup-skill',
     'charged',
     'skill-rand',
     'dmg-mag',
@@ -2275,6 +2446,52 @@ export function aggregateAndSortProperties(
     }
 
     // 9. Procs / Charges / Ranges
+    // D2Client.dll 0x6FB05B20 -> D2Common.#10308 (0x6FD8A600) -> STATLIST_AddStat (0x6FD8A330):
+    // Merge Encode=2 (descFunc=15) proc stats sharing identical (statId, skillId, slvl) by summing chance%.
+    if (PROC_SKILL_MERGE_CODES.has(code)) {
+      let skillRef: string | number | undefined = p.param
+      let slvl: number
+      let chance: number
+      if (
+        typeof p.param === 'number' &&
+        p.param >= 64 &&
+        p.min === p.value &&
+        p.max === p.value &&
+        resolveSkillMeta(p.param) === undefined
+      ) {
+        skillRef = p.param >> 6
+        slvl = Math.max(1, p.param & 0x3f)
+        chance = p.value
+      } else {
+        chance = p.min !== 0 ? p.min : p.value
+        slvl = p.max > 0 ? p.max : 1
+      }
+      const meta = resolveSkillMeta(skillRef)
+      const canonicalSkillKey =
+        meta !== undefined ? String(meta.id) : String(skillRef ?? '').trim().toLowerCase()
+      const procKey = `${code}::${canonicalSkillKey}::${slvl}`
+      const existingProc = procMerged.get(procKey)
+      if (existingProc) {
+        const mergedChance = existingProc.value + chance
+        procMerged.set(procKey, {
+          code,
+          param: existingProc.param ?? skillRef,
+          min: mergedChance,
+          max: slvl,
+          value: mergedChance,
+        })
+      } else {
+        procMerged.set(procKey, {
+          code,
+          param: skillRef,
+          min: chance,
+          max: slvl,
+          value: chance,
+        })
+      }
+      continue
+    }
+
     if (NON_ACCUMULATABLE.has(code)) {
       unmergedProcs.push({ ...p, code })
       continue
@@ -2304,7 +2521,7 @@ export function aggregateAndSortProperties(
     }
   }
 
-  const out: AggregatedItemProp[] = [...unmergedProcs, ...otherMerged.values()]
+  const out: AggregatedItemProp[] = [...procMerged.values(), ...unmergedProcs, ...otherMerged.values()]
 
   // Emit merged Enhanced Damage (D2Client.dll 0x6FB04000 + 0x6FB04594): whenever both item_mindamage_percent (stat 18)
   // and item_maxdamage_percent (stat 17) are > 0, stat 17 is suppressed and stat 18 outputs "+{min%}% Enhanced Damage".
@@ -2747,6 +2964,9 @@ export function formatItemTooltip(
       }
     } else {
       subTitle = locale === 'zh' ? translateItemName(baseNameEn) : locale === 'bilingual' ? `${baseNameEn} (${translateItemName(baseNameEn)})` : baseNameEn
+      if (item.rolledProps && item.rolledProps.length > 0) {
+        rawProps.push(...item.rolledProps)
+      }
     }
   } else if (quality === 'set') {
     qualityColor = '#00e600'
@@ -2785,6 +3005,9 @@ export function formatItemTooltip(
       }
     } else {
       subTitle = locale === 'zh' ? translateItemName(baseNameEn) : locale === 'bilingual' ? `${baseNameEn} (${translateItemName(baseNameEn)})` : baseNameEn
+      if (item.rolledProps && item.rolledProps.length > 0) {
+        rawProps.push(...item.rolledProps)
+      }
     }
   } else if (quality === 'rare' || quality === 'craft') {
     qualityColor = quality === 'craft' ? '#ff8c00' : '#ffff60'

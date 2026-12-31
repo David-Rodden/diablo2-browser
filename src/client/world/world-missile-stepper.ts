@@ -51,7 +51,9 @@ import { tickCurseCenter113c } from './curse-center-113c.ts'
 import { computeOverlayLoopFrame113c } from '../view/unit-drawables.ts'
 import {
   advanceCltDo16JabSeqEvents0x6FAC4F40,
+  clearUnitSkSrvDoFuncFlag0x40_113c,
   forceStopLeap0x6FB77290,
+  resolveWhirlwindStepSpeed113c,
   runCltDo43Leap0x6FB76ED0,
   runCltDo44LeapAttack0x6FB76D00,
   runCltDo45Whirlwind0x6FB764B0,
@@ -7190,7 +7192,7 @@ export function stepDiscreteSimulationTickImpl(this: ClientWorldInternal, _tickD
               const dashEnd = cs.chargeDashEndFrame ?? 4
               const nextFrame = ((cs.dwFrame ?? 0) >> 8) + 1
               cs.dwFrame = nextFrame >= dashEnd ? 0 : nextFrame << 8
-              unit.flags = (unit.flags & ~0x40) >>> 0
+              clearUnitSkSrvDoFuncFlag0x40_113c(this, unit)
               if (stepped.reached) {
                 unit.usedSkillFlags = (curFlags & ~0x1003) >>> 0
                 unit.states.remove(18)
@@ -7330,12 +7332,13 @@ export function stepDiscreteSimulationTickImpl(this: ClientWorldInternal, _tickD
         }
       } else if (unit.castState && csSkill === 151) {
         // 1.13c CltDo[45] (0x6FB764B0, #151 Whirlwind) for both players and monsters (e.g. Talic #540).
+        // Recompute live velocity every 25Hz tick to match D2Client StateSet/StateRem -> D2Common.#10819 (0x6FD83110)
+        // when mid-spin slows (Holy Freeze, Decrepify, cold chill) or buffs (Vigor, Frenzy) arrive or expire.
         const activeCs = unit.castState
-        const stepSpeed =
-          activeCs.chargeStepSpeed ??
-          (unit.unitType === 'monster'
-            ? Math.max(1, MONSTATS_113C_ROWS[unit.classId]?.velocity || 6) / 16
-            : 0.375)
+        const liveWwVel = resolveWhirlwindStepSpeed113c(this, unit)
+        const stepSpeed = liveWwVel.stepSpeed
+        activeCs.chargeStepSpeed = stepSpeed
+        activeCs.chargeVelocity = liveWwVel.dwVelocity
         const stopWhirlwind = (): void => {
           unit.usedSkillFlags = (unit.usedSkillFlags ?? 0) | 0x03
           runCltDo45Whirlwind0x6FB764B0(this, unit, 151, false)
@@ -7390,6 +7393,21 @@ export function stepDiscreteSimulationTickImpl(this: ClientWorldInternal, _tickD
           if (blocked || wpIdx >= waypoints.length) {
             stopWhirlwind()
           } else {
+            // Keep cast expiration behind remaining travel time if slowed mid-spin (e.g. Holy Freeze / Decrepify).
+            let remDist = 0
+            let rx = curX
+            let ry = curY
+            for (let i = wpIdx; i < waypoints.length; i += 1) {
+              const wp = waypoints[i]!
+              remDist += Math.hypot(wp.x - rx, wp.y - ry)
+              rx = wp.x
+              ry = wp.y
+            }
+            const neededRemMs = Math.ceil(remDist / stepSpeed) * 40 + 80
+            const elapsedMs = activeCs.elapsedMs ?? 0
+            activeCs.durationMs = Math.max(activeCs.durationMs ?? 0, elapsedMs + neededRemMs)
+            const curNow = this._clockExplicit ? this._clockMs : this._timeMs
+            activeCs.untilMs = Math.max(activeCs.untilMs, curNow + neededRemMs)
             runCltDo45Whirlwind0x6FB764B0(this, unit, 151)
             unit.setDirection((unit.direction + 16) & 63)
           }

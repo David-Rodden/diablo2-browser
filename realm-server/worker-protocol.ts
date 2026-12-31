@@ -93,6 +93,19 @@ export interface WorkerSojSoldEvent {
   readonly itemId: number
 }
 
+export interface WorkerInGameWhisperEvent {
+  readonly workerId: number
+  readonly gameId: number
+  readonly clientId: number
+  readonly charName: string
+  readonly accountName: string
+  readonly isReply: boolean
+  readonly target?: string | undefined
+  readonly targetTooLong?: boolean | undefined
+  readonly text: string
+  readonly usageError?: string | undefined
+}
+
 export interface WorkerStatsSnapshot {
   readonly workerId: number
   readonly threadId: number
@@ -369,6 +382,7 @@ export type WorkerToMainMessage =
       readonly accountName: string
       readonly itemId: number
     }
+  | ({ readonly type: 'ingame_whisper' } & WorkerInGameWhisperEvent)
   | {
       readonly type: 'game_closed'
       readonly workerId: number

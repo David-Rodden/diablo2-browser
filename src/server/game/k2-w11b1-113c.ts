@@ -620,7 +620,9 @@ export function AI_PetMoveActionDispatch_6FC3CAE0_113c(
             }
             freeUnitType2Events113cW11B1(m, pGame, pPetUnit)
 
-            const retryMode = bl !== 0 ? 15 : 2
+            // D2Game.dll 0x6FC3CFEE / 0x6FC3D03C: `mov eax, [esp+0x54]` runs after pushing
+            // two 4-byte args (`push 4; push 1`), reading `[esp_base+0x4c]` = `nFlag` (not `bl`).
+            const retryMode = nFlag !== 0 ? 15 : 2
             if (pAiCtrl !== 0) {
               w32(m, pAiCtrl + 0x18, 0x0f)
               if (speedBonus !== 0) w32(m, pAiCtrl + 0x1c, speedBonus >>> 0)

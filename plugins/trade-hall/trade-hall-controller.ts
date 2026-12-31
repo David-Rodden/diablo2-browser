@@ -635,11 +635,11 @@ export class TradeHallController {
     const inRange =
       !hasStashPos ||
       isObjectInInteractRange113c(
-        Math.round(curSelfPos.x),
-        Math.round(curSelfPos.y),
+        Math.trunc(curSelfPos.x),
+        Math.trunc(curSelfPos.y),
         2,
-        Math.round(stashObj.x),
-        Math.round(stashObj.y),
+        Math.trunc(stashObj.x),
+        Math.trunc(stashObj.y),
         STASH_BANK_OBJECT_CLASS_ID,
       )
 

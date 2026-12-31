@@ -144,7 +144,7 @@ describe('Screencast Gameplay Bug Fixes & Class-of-Bug Sweeps', () => {
     expect(resolveNpcIntroStringId113c(257, 3)).toBeUndefined()
   })
 
-  it('5. makes Red Portals (565, 566, 563, 569) selectable across modes 0..2, auto-promotes FrameCnt0=0 objects to mode 2, and allows adjacent interaction', () => {
+  it('5. makes Red Portals (565, 566, 563, 569) selectable across modes 0..2, transitions mode 1 -> 2 per 0x6FAD5660, and allows adjacent interaction', () => {
     for (const cid of [59, 60, 342, 563, 565, 566, 569]) {
       expect(isObjectSelectableInMode(cid, 0)).toBe(true)
       expect(isObjectSelectableInMode(cid, 1)).toBe(true)
@@ -158,9 +158,17 @@ describe('Screencast Gameplay Bug Fixes & Class-of-Bug Sweeps', () => {
     expect(isObjectInInteractRange113c(102, 101, 2, 100, 100, 565)).toBe(true)
     expect(isObjectInInteractRange113c(102, 101, 2, 100, 100, 566)).toBe(true)
 
-    // tickObjectAnim promotes mode=0 object with FrameCnt0=0 (565, 566) to mode=2
-    const unit = new ClientUnit({ unitType: 2, id: 99, classId: 565, x: 100, y: 100, mode: 0 })
-    tickObjectAnim(unit, OBJECTS_TXT_113C[565]!, 1040)
-    expect(unit.mode).toBe(2)
+    // D2Game.dll (0x6FC7D8C9 / 0x6FCDB14A) spawns Red Portals (565, 566) in mode=1 (OP);
+    // D2Client.dll 0x6FAD5660 advances mode 1 -> mode 2 at the end of FrameCnt1 (15 frames)
+    // and never auto-promotes mode=0 objects with FrameCnt0=0.
+    const portal565 = new ClientUnit({ unitType: 2, id: 99, classId: 565, x: 100, y: 100, mode: 1 })
+    for (let tick = 1; tick <= 40 && portal565.mode === 1; tick++) {
+      tickObjectAnim(portal565, OBJECTS_TXT_113C[565]!, 1000 + tick * 40)
+    }
+    expect(portal565.mode).toBe(2)
+
+    const closedStairs = new ClientUnit({ unitType: 2, id: 100, classId: 366, x: 100, y: 100, mode: 0 })
+    tickObjectAnim(closedStairs, OBJECTS_TXT_113C[366]!, 1040)
+    expect(closedStairs.mode).toBe(0)
   })
 })

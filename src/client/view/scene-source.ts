@@ -1636,25 +1636,28 @@ export class ClientWorldSceneSource implements SceneSource {
       ) {
         continue
       }
-      // If authentic hitbox is present and width > 0, test rectangle bounds
-      if (u.hitBox && u.hitBox.width > 0 && u.hitBox.height > 0) {
-        const boxLeft = u.worldX + u.hitBox.left
-        const boxTop = u.worldY + u.hitBox.top
-        const boxRight = boxLeft + u.hitBox.width
-        const boxBottom = boxTop + u.hitBox.height
-        if (
-          clickWorld.x >= boxLeft &&
-          clickWorld.x <= boxRight &&
-          clickWorld.y >= boxTop &&
-          clickWorld.y <= boxBottom
-        ) {
-          const centerX = (boxLeft + boxRight) / 2
-          const centerY = (boxTop + boxBottom) / 2
-          const distSq = (clickWorld.x - centerX) ** 2 + (clickWorld.y - centerY) ** 2
-          if (!bestFromHitBox || distSq < bestDistSq) {
-            bestDistSq = distSq
-            best = u
-            bestFromHitBox = true
+      // If an explicit hitbox is present, test rectangle bounds strictly (a non-positive box
+      // marks an unselectable unit such as a zero-sized LvlWarp.txt entry and never falls back).
+      if (u.hitBox) {
+        if (u.hitBox.width > 0 && u.hitBox.height > 0) {
+          const boxLeft = u.worldX + u.hitBox.left
+          const boxTop = u.worldY + u.hitBox.top
+          const boxRight = boxLeft + u.hitBox.width
+          const boxBottom = boxTop + u.hitBox.height
+          if (
+            clickWorld.x >= boxLeft &&
+            clickWorld.x <= boxRight &&
+            clickWorld.y >= boxTop &&
+            clickWorld.y <= boxBottom
+          ) {
+            const centerX = (boxLeft + boxRight) / 2
+            const centerY = (boxTop + boxBottom) / 2
+            const distSq = (clickWorld.x - centerX) ** 2 + (clickWorld.y - centerY) ** 2
+            if (!bestFromHitBox || distSq < bestDistSq) {
+              bestDistSq = distSq
+              best = u
+              bestFromHitBox = true
+            }
           }
         }
         continue

@@ -59,7 +59,6 @@ import {
   type C2SPacketCallees113c,
 } from './c2s-packet-113c.ts'
 import {
-  MONSTER_SetLastHitModeField54_113c,
   SrvDoFunc_020_StaticField113c,
   SrvDoFunc_065_AuraRadialStatBuff113c,
   setItemdefGapFrameHooks113c,
@@ -118,8 +117,6 @@ import {
   PLAYER_StartModeDispatch113c,
   SUNITDMG_CheckMonTypeFlag113c,
   SUNITDMG_ClampManaBurnByMonsterSkill113c,
-  SUNITDMG_RollDodgeAvoidEvadeBlock113c,
-  SUNITDMG_RollPassiveWeaponBlockOrShieldBlock113c,
   type SUnitDmgHooks113c,
 } from './k2-real-s2c-combat-113c.ts'
 import { SKILLS_SrvSt18_ReturnOne113c } from './k2-sunit-spawn-w1-113c.ts'
@@ -1373,10 +1370,19 @@ export function SKILLS_DoUsedSkillActionK3_113c(
   const pSkillsTxt = SKILLS_GetRecordPtrFast113c(m, nSkillId)
   if (pSkillsTxt === 0) return 0
 
-  const pRoom = UNITS_GetRoom113c(m, pUnit)
-  if (pRoom === 0) return 0
-  if ((m.u8((pSkillsTxt + 0x05) >>> 0) & 0x01) === 0) {
-    if (DUNGEON_CheckRoomIsTownMemPort113c(m, pRoom) !== 0) return 0
+  // D2Game:0x6FCC2060 -> 0x6FCC1A01..0x6FCC1A75: defer the town/NULL-room abort to
+  // SKILLS_DoUsedSkillAction113c so SKILLS_ExecuteSkillDoFunc113c clears pUsedSkill, resets
+  // UNIT_PLAYER to PLRMODE_TNEUTRAL (5), and SKILLS_SetSkillDelayTimer113c (0x6FCBF3B0) still runs.
+  // Only suppress the inline wSrvMissile spawn block before that delegation.
+  const uType = m.u32(pUnit >>> 0) | 0
+  let isTownBlocked = false
+  if (
+    (uType === 0 || uType === 1) &&
+    (m.u32((pSkill + 0x0c) >>> 0) & 0x01) === 0 &&
+    (m.u8((pSkillsTxt + 0x05) >>> 0) & 0x01) === 0
+  ) {
+    const pRoom = UNITS_GetRoom113c(m, pUnit)
+    isTownBlocked = pRoom === 0 || DUNGEON_CheckRoomIsTownMemPort113c(m, pRoom) !== 0
   }
 
   const radialHooks = k3RadialCombatHooksByMeleeHooks.get(hooks)
@@ -1387,6 +1393,8 @@ export function SKILLS_DoUsedSkillActionK3_113c(
       const wDoFuncIdx = srvDo2e !== 0 ? srvDo2e : sx16(m.u16((pSkillsTxt + 0x0a) >>> 0))
       const wSrvMissile = sx16(m.u16((pSkillsTxt + 0x46) >>> 0))
       if (
+        pGame !== 0 &&
+        !isTownBlocked &&
         wDoFuncIdx <= 0 &&
         wSrvMissile >= 0 &&
         MISSILES_GetTxtRecordFast113c(m, wSrvMissile) !== 0
@@ -1936,9 +1944,9 @@ export function MISSILE_BuildK3Hooks113c(
               MISSILES_ApplyColdLengthToDamage_6FC59080_113c(sm, pMissile, pTarget, pDamage)
               return
             case 3:
-              SUNITDMG_RollPassiveWeaponBlockOrShieldBlock113c(m, 0, pGame, 1)
-              SUNITDMG_RollDodgeAvoidEvadeBlock113c(m, 0, pTarget, 0)
-              MONSTER_SetLastHitModeField54_113c(m, pTarget, 3)
+              // `D2Game:0x6FD2DB68[3]` = `0x6FC59670` (`MISSILES_SrvHit_RollKnockbackResult`, 96B):
+              // only rolls `pMissile->pSeed & 0x7f < pMissilesTxt[+0x78]` and sets
+              // `pDamage->wResultFlags |= 0x4000` (no block/avoidance/field+0x54 calls).
               MISSILES_SrvHit_RollKnockbackResult_6FC59670_113c(m, pGame, pMissile, pTarget, pDamage)
               return
             case 4:

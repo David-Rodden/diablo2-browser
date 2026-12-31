@@ -14,7 +14,12 @@
 import { CursorController } from '../ui/cursor.ts'
 import { withD2rHdSheetDrawImage } from '../ui/d2r-hd-sheet.ts'
 import { getGlobalD2rUiAssetsService } from '../ui/d2r-ui-service.ts'
-import { isPrintableChar113c } from '../../common/chat/chat-113c.ts'
+import {
+  LOBBY_CHAT_HISTORY_MAX_ENTRIES,
+  LOBBY_CHAT_INPUT_MAX_CHARS,
+  isPrintableChar113c,
+  wrapChatText113c,
+} from '../../common/chat/chat-113c.ts'
 import { wordWrap113c } from '../../common/ui/d2lang-text-113c.ts'
 import { syncCrispBackingStore } from '../view/crisp-scale.ts'
 import type { FontAtlasMeta } from '../ui/font.ts'
@@ -23,9 +28,11 @@ import {
   CAMPFIRE_CLASS_ORDER,
   CAMPFIRE_FLAME_CONTROL_SPEC,
   CANONICAL_FRONTEND_STRINGS_CHI,
+  CHAR_CONFIRM_DIALOG_113C,
   D2LAUNCH_CONTROL_RECORDS,
   D2MULTI_CONTROL_RECORDS,
   HERO_TOKENS,
+  LOBBY_CHAT_MAX_ENTRIES,
   agreeTermsOfUse,
   backspaceCreateAccountChar,
   canAcceptCharNameChar,
@@ -36,6 +43,7 @@ import {
   cancelPleaseRead,
   clickBattleNetButton,
   clickSinglePlayerButton,
+  closeConfirmDialog,
   computeCharacterExpirationDays,
   confirmCharacterSelect,
   cycleCreateAccountFocus,
@@ -53,6 +61,9 @@ import {
   hoverCampfireClass,
   isChiFrontendActive,
   isDifficultyUnlocked,
+  openConvertCharacterConfirm,
+  openDeleteCharacterConfirm,
+  openHardcoreCreateConfirm,
   openSinglePlayerDifficultyDialog,
   closeSinglePlayerDifficultyDialog,
   chooseSinglePlayerDifficulty,
@@ -68,17 +79,22 @@ import {
   scrollCharSelectRoster,
   scrollTermsOfUse,
   selectCampfireClass,
+  selectCharSelectSlot,
+  setConfirmDialogFocus,
   submitBattleNetLogin,
   submitCharacterCreate,
   submitCreateAccountForm,
   submitCreateGame,
+  syncConfirmDialogState,
   toggleChatGem,
+  toggleConfirmDialogFocus,
   typeCreateAccountChar,
   type ActiveInputField,
   type BnetFlowState,
   type CampfireAnimPhase,
   type CampfireClassId,
   type DisconnectErrorScreenState,
+  type FrontendConfirmDialogState,
   type GameDifficulty,
   type RosterCharacter,
 } from './flow-state.ts'
@@ -563,6 +579,7 @@ export interface FrontendAsyncHandlers {
   readonly onCreateGame?: ((state: BnetFlowState) => Promise<void> | void) | undefined
   readonly onJoinGame?: ((state: BnetFlowState, gameName: string, gamePassword: string) => Promise<void> | void) | undefined
   readonly onSendChat?: ((state: BnetFlowState, message: string) => Promise<void> | void) | undefined
+  readonly onLeaveLobby?: ((state: BnetFlowState) => Promise<void> | void) | undefined
 }
 
 /**
@@ -643,6 +660,7 @@ export class FrontendRenderer {
   images = new Map<string, HTMLImageElement>()
   cursorAtlas: HTMLImageElement | null = null
   pressedButtonId: string | null = null
+  private confirmDialogMouseDownOutside = false
   lastClickSlotTime = 0
   lastClickSlotIndex = -1
   lastClickJoinGameTime = 0
@@ -653,6 +671,11 @@ export class FrontendRenderer {
   ready = false
   /** Bumped by every input entry point (keys/clicks/wheel) for on-demand menu rendering. */
   private inputVersion = 0
+  /** Tracks whether `btn.onClick()` explicitly focused the IME sink during `handleMouseUp` so we do not immediately blur it. */
+  private focusRequestedInClick = false
+  /** 1.13c lobby slash-command history (`D2Multi.dll 0x6f9db090`, max 10 entries, cycled by `Tab` at `0x6f9db8ab`). */
+  private readonly lobbyCommandHistory: string[] = []
+  private lobbyCommandHistoryIndex = -1
   private lastMenuFrameSignal: MenuFrameDirtySignal | null = null
   private lastMenuFrameRenderMs: number | null = null
   private renderedMenuFrameOnce = false
@@ -704,6 +727,7 @@ export class FrontendRenderer {
   setActiveInput(field: ActiveInputField, focusSink = true): void {
     const changed = this.state.activeInput !== field
     this.state.activeInput = field
+    this.focusRequestedInClick = focusSink && field !== null
     this.markDirty()
     if (!focusSink) {
       this.onActiveInputChange?.(field, false)
@@ -1534,23 +1558,45 @@ export class FrontendRenderer {
     const font = options.font ?? 'fontformal12'
     const color = options.color ?? 0
     const padX = 7
-    this.drawBitmapText(displayValue, x + padX, y + Math.floor(h / 2), {
-      font,
-      color,
-      align: 'left',
-      vAlign: 'middle',
-    })
-
-    // Per D2WinEditBox.cpp:1184-1193 (`(GetTickCount() >>> 8) & 1` / `Math.floor(nowMs / 250) & 1`),
-    // draw an underscore `"_"` glyph immediately after the typed text using the active bitmap font.
-    if (this.state.activeInput === field && (Math.floor(this.lastRenderNowMs / 250) & 1) !== 0) {
-      const textW = this.measureBitmapText(displayValue, font)
-      this.drawBitmapText('_', x + padX + textW, y + Math.floor(h / 2), {
+    const innerW = Math.max(16, w - padX * 2)
+    const textW = this.measureBitmapText(displayValue, font)
+    const cursorW = this.state.activeInput === field ? 10 : 0
+    const scrollX = textW + cursorW > innerW ? textW + cursorW - innerW : 0
+    const drawX = x + padX - scrollX
+    const canClip =
+      typeof this.ctx.save === 'function' &&
+      typeof this.ctx.beginPath === 'function' &&
+      typeof this.ctx.rect === 'function' &&
+      typeof this.ctx.clip === 'function' &&
+      typeof this.ctx.restore === 'function'
+    if (canClip) {
+      this.ctx.save()
+      this.ctx.beginPath()
+      this.ctx.rect(x + 2, y, Math.max(1, w - 4), h)
+      this.ctx.clip()
+    }
+    try {
+      this.drawBitmapText(displayValue, drawX, y + Math.floor(h / 2), {
         font,
         color,
         align: 'left',
         vAlign: 'middle',
       })
+
+      // Per D2WinEditBox.cpp:1184-1193 (`(GetTickCount() >>> 8) & 1` / `Math.floor(nowMs / 250) & 1`),
+      // draw an underscore `"_"` glyph immediately after the typed text using the active bitmap font.
+      if (this.state.activeInput === field && (Math.floor(this.lastRenderNowMs / 250) & 1) !== 0) {
+        this.drawBitmapText('_', drawX + textW, y + Math.floor(h / 2), {
+          font,
+          color,
+          align: 'left',
+          vAlign: 'middle',
+        })
+      }
+    } finally {
+      if (canClip) {
+        this.ctx.restore()
+      }
     }
   }
 
@@ -1577,11 +1623,215 @@ export class FrontendRenderer {
       ]
     }
 
+    const confirmDialog = this.getActiveConfirmDialog()
+    if (confirmDialog !== null) {
+      return this.getConfirmDialogButtons(confirmDialog)
+    }
+
     if (this.isSinglePlayerDifficultyDialogOpen()) {
       return this.getSinglePlayerDifficultyButtons()
     }
 
     return this.getStageButtons()
+  }
+
+  private getActiveConfirmDialog(): FrontendConfirmDialogState | null {
+    return syncConfirmDialogState(this.state)
+  }
+
+  private isInsideConfirmDialogFrame(x: number, y: number): boolean {
+    const f = CHAR_CONFIRM_DIALOG_113C.frame
+    return x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y + f.h
+  }
+
+  private getConfirmDialogButtons(dialog: FrontendConfirmDialogState): UiButtonDef[] {
+    const cancelRect = CHAR_CONFIRM_DIALOG_113C.cancelButton
+    const confirmRect = CHAR_CONFIRM_DIALOG_113C.confirmButton
+    const cancelLabel = this.requireStr(5103, 'cancel')
+    let confirmLabel: string
+    if (dialog.kind === 'delete_character') {
+      confirmLabel = isChiFrontendActive()
+        ? ((CANONICAL_FRONTEND_STRINGS_CHI.confirmDelete as string | undefined) ?? '確認刪除')
+        : 'DELETE'
+    } else if (dialog.kind === 'convert_expansion') {
+      confirmLabel = this.requireStr(5166, 'yes')
+    } else {
+      confirmLabel = this.requireStr(5102, 'ok')
+    }
+    return [
+      {
+        id: 'confirm_dialog_cancel',
+        x: cancelRect.x,
+        y: cancelRect.y,
+        w: cancelRect.w,
+        h: cancelRect.h,
+        sprite: 'btn-popup-small.png',
+        label: cancelLabel,
+        onClick: () => {
+          closeConfirmDialog(this.state)
+        },
+      },
+      {
+        id: 'confirm_dialog_accept',
+        x: confirmRect.x,
+        y: confirmRect.y,
+        w: confirmRect.w,
+        h: confirmRect.h,
+        sprite: 'btn-popup-small.png',
+        label: confirmLabel,
+        onClick: () => {
+          this.acceptActiveConfirmDialog()
+        },
+      },
+    ]
+  }
+
+  private acceptActiveConfirmDialog(): void {
+    const dialog = this.getActiveConfirmDialog()
+    if (!dialog) return
+    const { kind, targetName } = dialog
+    closeConfirmDialog(this.state)
+    if (kind === 'delete_character') {
+      this.executeDeleteCharacter(targetName)
+    } else if (kind === 'convert_expansion') {
+      this.executeConvertCharacter(targetName)
+    } else {
+      this.executeCreateCharacter()
+    }
+  }
+
+  private executeDeleteCharacter(charName: string): void {
+    if (this.asyncHandlers?.onDeleteCharacter) {
+      void this.asyncHandlers.onDeleteCharacter(this.state, charName)
+      return
+    }
+    const idx = this.state.roster.findIndex((c) => c.name === charName)
+    const targetIdx = idx >= 0 ? idx : this.state.selectedSlotIndex
+    if (targetIdx < 0 || targetIdx >= this.state.roster.length) return
+    this.state.roster.splice(targetIdx, 1)
+    this.state.selectedSlotIndex = Math.max(
+      0,
+      Math.min(this.state.selectedSlotIndex, this.state.roster.length - 1),
+    )
+    ensureCharSelectSlotVisible(this.state, this.state.selectedSlotIndex)
+    resetHeroAvatarAnims(this.state)
+  }
+
+  private executeConvertCharacter(charName: string): void {
+    if (this.asyncHandlers?.onConvertCharacter) {
+      void this.asyncHandlers.onConvertCharacter(this.state, charName)
+      return
+    }
+    const target = this.state.roster.find((c) => c.name === charName)
+    if (target && !target.isExpansion) {
+      target.isExpansion = true
+    }
+  }
+
+  private executeCreateCharacter(): void {
+    if (!this.state.selectedClass || !isValidCharacterName(this.state.charName)) {
+      return
+    }
+    if (this.asyncHandlers?.onCreateCharacter) {
+      void this.asyncHandlers.onCreateCharacter(this.state)
+      return
+    }
+    const localizedRecord = this.manifest
+      ? (this.getLocalizedStrings() as unknown as Record<string, unknown>)
+      : undefined
+    const created = submitCharacterCreate(this.state, localizedRecord)
+    if (created && this.state.stage === 'door_loading') {
+      this.onEnterDoorLoading?.(this.state)
+    }
+  }
+
+  private submitCharCreateFromUi(): void {
+    if (!this.state.selectedClass || !isValidCharacterName(this.state.charName)) {
+      return
+    }
+    if (this.state.isHardcore && openHardcoreCreateConfirm(this.state)) {
+      return
+    }
+    this.executeCreateCharacter()
+  }
+
+  private renderConfirmDialog(dialog: FrontendConfirmDialogState): void {
+    const f = CHAR_CONFIRM_DIALOG_113C.frame
+    this.ctx.save()
+    this.ctx.fillStyle = 'rgba(0, 0, 0, 0.42)'
+    this.ctx.fillRect(0, 0, 800, 600)
+    this.ctx.restore()
+
+    const popupImg = this.images.get('popup-okcancel.png')
+    if (popupImg) {
+      this.ctx.drawImage(popupImg, f.x, f.y)
+    }
+
+    const centerX = f.x + Math.floor(f.w / 2)
+    this.drawBitmapText(dialog.targetName, centerX, f.y + 13, {
+      font: 'font16',
+      color: dialog.isHardcore ? 1 : 4,
+      align: 'center',
+    })
+
+    let bodyText: string
+    if (dialog.kind === 'delete_character') {
+      bodyText = this.requireStr(5163)
+    } else if (dialog.kind === 'convert_expansion') {
+      bodyText = `${this.requireStr(22734)} ${this.requireStr(22736)}`
+    } else {
+      bodyText = this.requireStr(5303)
+    }
+    const bodyMaxW = f.w - 26
+    let bodyFont: FrontendFontName = 'font16'
+    let bodyY = f.y + 34
+    let lineStep = 15
+    let maxLines = 5
+    const font16Lines = this.wrapText(bodyText, bodyMaxW, 'font16')
+    if (font16Lines.length > 5) {
+      if (font16Lines.length <= 6) {
+        bodyY = f.y + 30
+        lineStep = 14
+        maxLines = 6
+      } else {
+        const formal11Lines = this.wrapText(bodyText, f.w - 22, 'fontformal11')
+        if (formal11Lines.length <= 7) {
+          bodyFont = 'fontformal11'
+          bodyY = f.y + 29
+          lineStep = 13
+          maxLines = 7
+        } else {
+          bodyFont = 'fontformal10'
+          bodyY = f.y + 28
+          lineStep = 12
+          maxLines = 8
+        }
+      }
+    }
+    this.drawWrappedBitmapText(bodyText, centerX, bodyY, bodyFont === 'font16' ? bodyMaxW : f.w - 22, {
+      font: bodyFont,
+      color: 0,
+      align: 'center',
+      lineStep,
+      maxLines,
+    })
+
+    const buttons = this.getConfirmDialogButtons(dialog)
+    for (const btn of buttons) {
+      this.drawButton(btn)
+      const isFocused =
+        (dialog.focusedButton === 'cancel' && btn.id === 'confirm_dialog_cancel') ||
+        (dialog.focusedButton === 'confirm' && btn.id === 'confirm_dialog_accept')
+      if (isFocused) {
+        this.ctx.save()
+        this.ctx.fillStyle = 'rgba(230, 195, 115, 0.14)'
+        this.ctx.fillRect(btn.x, btn.y, btn.w, btn.h)
+        this.ctx.strokeStyle = '#e6c373'
+        this.ctx.lineWidth = 1.5
+        this.ctx.strokeRect(btn.x - 1, btn.y - 1, btn.w + 2, btn.h + 2)
+        this.ctx.restore()
+      }
+    }
   }
 
   private isSinglePlayerDifficultyDialogOpen(): boolean {
@@ -1655,8 +1905,8 @@ export class FrontendRenderer {
     switch (this.state.stage) {
       case 'main_menu': {
         // Exact Expansion Main Menu coordinates from D2Launch.dll (0x6fa61190..0x6fa612d0)
-        // Single Player is disabled by default (`singlePlayerEnabled === false`, grayed out via DRAWMODE_TRANS50)
-        // unless enabled by server/deployment configuration and wired to `onSinglePlayer`.
+        // Single Player is enabled by default via server/deployment configuration (`singlePlayerEnabled === true`)
+        // and is only active when also wired to `onSinglePlayer`; an explicit false disables it.
         const singlePlayerActive =
           Boolean(this.state.singlePlayerEnabled) &&
           Boolean(this.asyncHandlers?.onSinglePlayer)
@@ -1954,20 +2204,7 @@ export class FrontendRenderer {
             label: this.requireStr(5102, 'ok'),
             disabled: !this.state.selectedClass || !isValidCharacterName(this.state.charName),
             onClick: () => {
-              if (!this.state.selectedClass || !isValidCharacterName(this.state.charName)) {
-                return
-              }
-              if (this.asyncHandlers?.onCreateCharacter) {
-                void this.asyncHandlers.onCreateCharacter(this.state)
-              } else {
-                const created = submitCharacterCreate(
-                  this.state,
-                  s as unknown as Record<string, unknown>,
-                )
-                if (created && this.state.stage === 'door_loading') {
-                  this.onEnterDoorLoading?.(this.state)
-                }
-              }
+              this.submitCharCreateFromUi()
             },
           },
         ]
@@ -2021,11 +2258,7 @@ export class FrontendRenderer {
             disabled: !selectedChar || selectedChar.isExpansion,
             onClick: () => {
               if (selectedChar && !selectedChar.isExpansion) {
-                if (this.asyncHandlers?.onConvertCharacter) {
-                  void this.asyncHandlers.onConvertCharacter(this.state, selectedChar.name)
-                } else {
-                  selectedChar.isExpansion = true
-                }
+                openConvertCharacterConfirm(this.state)
               }
             },
           },
@@ -2040,17 +2273,7 @@ export class FrontendRenderer {
             disabled: !selectedChar,
             onClick: () => {
               if (selectedChar) {
-                if (this.asyncHandlers?.onDeleteCharacter) {
-                  void this.asyncHandlers.onDeleteCharacter(this.state, selectedChar.name)
-                } else {
-                  this.state.roster.splice(this.state.selectedSlotIndex, 1)
-                  this.state.selectedSlotIndex = Math.max(
-                    0,
-                    Math.min(this.state.selectedSlotIndex, this.state.roster.length - 1),
-                  )
-                  ensureCharSelectSlotVisible(this.state, this.state.selectedSlotIndex)
-                  resetHeroAvatarAnims(this.state)
-                }
+                openDeleteCharacterConfirm(this.state)
               }
             },
           },
@@ -2063,6 +2286,8 @@ export class FrontendRenderer {
             sprite: 'btn-medium.png',
             label: this.requireStr(5101, 'exit'),
             onClick: () => {
+              closeConfirmDialog(this.state)
+              this.state.singlePlayerDifficultyDialogOpen = false
               this.state.stage = 'main_menu'
               this.state.stageTicks = 0
               this.setActiveInput(null, false)
@@ -2166,7 +2391,9 @@ export class FrontendRenderer {
             h: 20,
             sprite: 'btn-chatleft.png',
             label: L.whisper,
-            onClick: () => {},
+            onClick: () => {
+              this.triggerLobbyChatPrefixAction('/w', { requiresTwoArgs: true })
+            },
           },
           {
             id: 'lobby_help',
@@ -2176,7 +2403,9 @@ export class FrontendRenderer {
             h: 20,
             sprite: 'btn-chatleft.png',
             label: L.help,
-            onClick: () => {},
+            onClick: () => {
+              this.sendExplicitLobbyChatCommand('/help')
+            },
           },
           {
             id: 'lobby_squelch',
@@ -2186,7 +2415,9 @@ export class FrontendRenderer {
             h: 20,
             sprite: 'btn-chatleft.png',
             label: L.squelch,
-            onClick: () => {},
+            onClick: () => {
+              this.triggerLobbyChatPrefixAction('/squelch', { requiresTwoArgs: false })
+            },
           },
           {
             id: 'lobby_unsquelch',
@@ -2196,7 +2427,9 @@ export class FrontendRenderer {
             h: 20,
             sprite: 'btn-chatleft.png',
             label: L.unsquelch,
-            onClick: () => {},
+            onClick: () => {
+              this.triggerLobbyChatPrefixAction('/unsquelch', { requiresTwoArgs: false })
+            },
           },
           {
             id: 'lobby_emote',
@@ -2206,7 +2439,9 @@ export class FrontendRenderer {
             h: 20,
             sprite: 'btn-chatleft.png',
             label: L.emote,
-            onClick: () => {},
+            onClick: () => {
+              this.triggerLobbyChatPrefixAction('/me', { requiresTwoArgs: false })
+            },
           },
           // Right Game Command Bar (D2Multi.dll 0x6f9e9e50..0x6f9e9f10)
           {
@@ -2294,10 +2529,7 @@ export class FrontendRenderer {
             sprite: 'btn-chatright.png',
             label: L.quit,
             onClick: () => {
-              this.state.stage = 'char_select'
-              this.state.stageTicks = 0
-              this.setActiveInput(null, false)
-              resetHeroAvatarAnims(this.state)
+              this.leaveLobbyToCharSelect()
             },
           },
           // Create / Join Game sub-panel buttons (`CancelButtonBlank.dc6` 96x32 @ (433,401) & `GameButtonBlank.dc6` 172x32 @ (594,401))
@@ -2377,12 +2609,72 @@ export class FrontendRenderer {
     }
   }
 
-  private sendChatMessage(): void {
-    const trimmed = this.state.chatInput.trim()
+  private sendExplicitLobbyChatCommand(command: string): void {
+    const trimmed = command.trim().slice(0, LOBBY_CHAT_INPUT_MAX_CHARS)
     if (!trimmed) return
-    // Battle.net slash commands (e.g. /ann, /w, /whoami) are sent as BNCS SID_CHATCOMMAND (0x0E)
-    // and their responses arrive via SID_CHATEVENT (0x0F); only non-slash messages echo locally.
-    if (!trimmed.startsWith('/')) {
+    if (this.asyncHandlers?.onSendChat) {
+      void this.asyncHandlers.onSendChat(this.state, trimmed)
+    }
+  }
+
+  private triggerLobbyChatPrefixAction(
+    prefix: '/w' | '/squelch' | '/unsquelch' | '/me',
+    options: { readonly requiresTwoArgs: boolean },
+  ): void {
+    const current = this.state.chatInput.trim()
+    if (current && !current.startsWith('/')) {
+      const readyToSend = !options.requiresTwoArgs || /\S+\s+\S+/.test(current)
+      if (readyToSend) {
+        this.state.chatInput = `${prefix} ${current}`.slice(0, LOBBY_CHAT_INPUT_MAX_CHARS)
+        this.sendChatMessage()
+        return
+      }
+      this.state.chatInput = `${prefix} ${current} `.slice(0, LOBBY_CHAT_INPUT_MAX_CHARS)
+      this.setActiveInput('chatInput')
+      return
+    }
+    const lowerCurrent = current.toLowerCase()
+    if (lowerCurrent === prefix || lowerCurrent.startsWith(`${prefix} `)) {
+      const rest = current.slice(prefix.length).trim()
+      if (rest && (!options.requiresTwoArgs || /\S+\s+\S+/.test(rest))) {
+        this.sendChatMessage()
+        return
+      }
+      this.state.chatInput = (rest ? `${prefix} ${rest} ` : `${prefix} `).slice(
+        0,
+        LOBBY_CHAT_INPUT_MAX_CHARS,
+      )
+      this.setActiveInput('chatInput')
+      return
+    }
+    this.state.chatInput = `${prefix} `
+    this.setActiveInput('chatInput')
+  }
+
+  private leaveLobbyToCharSelect(): void {
+    this.lobbyCommandHistoryIndex = -1
+    this.state.stage = 'char_select'
+    this.state.stageTicks = 0
+    this.setActiveInput(null, false)
+    resetHeroAvatarAnims(this.state)
+    void this.asyncHandlers?.onLeaveLobby?.(this.state)
+  }
+
+  private sendChatMessage(keepFocus = false): void {
+    const trimmed = this.state.chatInput.trim().slice(0, LOBBY_CHAT_INPUT_MAX_CHARS)
+    this.lobbyCommandHistoryIndex = -1
+    if (!trimmed) return
+    // D2Multi.dll 0x6f9dcb30 -> 0x6f9db090: record up to 10 submitted slash commands for Tab recall.
+    if (trimmed.startsWith('/')) {
+      this.lobbyCommandHistory.unshift(trimmed)
+      if (this.lobbyCommandHistory.length > LOBBY_CHAT_HISTORY_MAX_ENTRIES) {
+        this.lobbyCommandHistory.length = LOBBY_CHAT_HISTORY_MAX_ENTRIES
+      }
+    }
+    // Battle.net slash commands (e.g. /ann, /w, /r, /f, /whoami) are sent as BNCS SID_CHATCOMMAND (0x0E)
+    // and their responses arrive via SID_CHATEVENT (0x0F). In online mode (`onSendChat`), OnlineSession
+    // emits the single authoritative local echo for plain speech; only echo locally in offline preview mode.
+    if (!trimmed.startsWith('/') && !this.asyncHandlers?.onSendChat) {
       const selectedChar = this.state.roster[this.state.selectedSlotIndex]
       const speaker = selectedChar?.name ?? this.state.accountName
       const formatted = `<${speaker}> ${trimmed}`
@@ -2392,16 +2684,19 @@ export class FrontendRenderer {
         color: 0,
         kind: 'chat',
       })
-      if (this.state.chatMessages.length > 14) {
+      while (this.state.chatMessages.length > LOBBY_CHAT_MAX_ENTRIES) {
         this.state.chatMessages.shift()
       }
-      if (this.state.chatEntries.length > 14) {
+      while (this.state.chatEntries.length > LOBBY_CHAT_MAX_ENTRIES) {
         this.state.chatEntries.shift()
       }
+      this.state.lobbyChatScroll = 0
     }
     this.state.chatInput = ''
     if (this.state.activeInput === 'chatInput') {
-      this.onActiveInputChange?.('chatInput', false)
+      // Keep focus on Enter per D2Multi.dll 0x6f9dcb88 so desktop CJK IME / continuous chat stays active;
+      // button clicks pass keepFocus=false so tapping Send does not force-open a mobile keyboard.
+      this.onActiveInputChange?.('chatInput', keepFocus)
     }
     if (this.asyncHandlers?.onSendChat) {
       void this.asyncHandlers.onSendChat(this.state, trimmed)
@@ -2435,6 +2730,32 @@ export class FrontendRenderer {
     return this.wrapText(raw, 515, 'fontformal12')
   }
 
+  private getWrappedLobbyChatLines(): Array<{ readonly text: string; readonly color: FrontendColorIndex }> {
+    const messages = this.state.chatMessages
+    const entries = this.state.chatEntries
+    const entryOffset = messages.length - entries.length
+    const out: Array<{ readonly text: string; readonly color: FrontendColorIndex }> = []
+    const measure = (s: string) =>
+      this.measureBitmapText(s.replace(/\xffc[\s\S]/g, ''), 'fontformal11')
+    for (let i = 0; i < messages.length; i++) {
+      const msg = messages[i]!
+      const entry = i >= entryOffset ? entries[i - entryOffset] : undefined
+      const msgColor: FrontendColorIndex =
+        entry && entry.text === msg && entry.color !== undefined
+          ? normalizeFrontendColorIndex(entry.color)
+          : 0
+      const wrapped = wrapChatText113c(msg, measure, 344, msgColor, 6)
+      if (wrapped.length === 0) {
+        out.push({ text: msg, color: msgColor })
+      } else {
+        for (const w of wrapped) {
+          out.push({ text: w.text, color: msgColor })
+        }
+      }
+    }
+    return out
+  }
+
   private getTermsMaxScrollLine(): number {
     const lines = this.getTermsWrappedLines()
     const visibleLines = 18
@@ -2451,8 +2772,9 @@ export class FrontendRenderer {
     // shouldRenderMenuFrame) — an idle main menu stops repainting 800x600 at
     // display refresh rate and the GPU load drops with it.
     const d2rUi = getGlobalD2rUiAssetsService()
+    const activeConfirm = this.getActiveConfirmDialog()
     const signal: MenuFrameDirtySignal = {
-      stage: `${this.state.stage}:${this.state.lobbySubPanel}:${this.state.activeInput ?? ''}:${this.state.popupModal?.message ?? ''}:${this.state.createGameError ?? ''}:${this.state.lastError ?? ''}:${this.state.disconnectError?.errorCode ?? ''}:${this.state.disconnectError?.stringId ?? ''}:${this.state.realmGames.length}:${this.state.selectedGameName}:${this.state.selectedGameInfo?.name ?? ''}:${this.state.selectedGameInfo?.uptimeSec ?? -1}:${d2rUi.isActive() ? d2rUi.getUiRevision() : 0}`,
+      stage: `${this.state.stage}:${this.state.lobbySubPanel}:${this.state.activeInput ?? ''}:${this.state.popupModal?.message ?? ''}:${activeConfirm ? `${activeConfirm.kind}:${activeConfirm.targetName}:${activeConfirm.focusedButton}` : ''}:${this.state.singlePlayerDifficultyDialogOpen ? '1' : '0'}:${this.state.createGameError ?? ''}:${this.state.lastError ?? ''}:${this.state.disconnectError?.errorCode ?? ''}:${this.state.disconnectError?.stringId ?? ''}:${this.state.realmGames.length}:${this.state.selectedGameName}:${this.state.selectedGameInfo?.name ?? ''}:${this.state.selectedGameInfo?.uptimeSec ?? -1}:${this.state.channelName}:${this.state.chatMessages.length}:${this.state.lobbyChatScroll ?? 0}:${d2rUi.isActive() ? d2rUi.getUiRevision() : 0}`,
       tick: this.state.globalTick,
       mouseX: this.lastMouseX,
       mouseY: this.lastMouseY,
@@ -2555,6 +2877,11 @@ export class FrontendRenderer {
 
     if (this.isSinglePlayerDifficultyDialogOpen()) {
       this.renderSinglePlayerDifficultyDialog()
+    }
+
+    const activeConfirm = this.getActiveConfirmDialog()
+    if (activeConfirm !== null && this.state.popupModal === null) {
+      this.renderConfirmDialog(activeConfirm)
     }
 
     if (this.state.popupModal !== null) {
@@ -3330,21 +3657,39 @@ export class FrontendRenderer {
         },
       )
     }
-    const visibleMessages = this.state.chatMessages.slice(-14)
-    const visibleEntries = this.state.chatEntries.slice(-14)
-    const entryOffset = visibleMessages.length - visibleEntries.length
-    for (let i = 0; i < visibleMessages.length; i++) {
-      const msg = visibleMessages[i]!
-      const entry = i >= entryOffset ? visibleEntries[i - entryOffset] : undefined
-      const msgColor: FrontendColorIndex =
-        entry && entry.text === msg && entry.color !== undefined
-          ? normalizeFrontendColorIndex(entry.color)
-          : 0
-      this.drawBitmapText(msg, 32, 114 + i * 20, {
-        font: 'fontformal11',
-        color: msgColor,
-        align: 'left',
-      })
+    const wrappedLines = this.getWrappedLobbyChatLines()
+    const visibleLineCount = 14
+    const maxLobbyScroll = Math.max(0, wrappedLines.length - visibleLineCount)
+    const clampedScroll = Math.max(0, Math.min(maxLobbyScroll, this.state.lobbyChatScroll ?? 0))
+    this.state.lobbyChatScroll = clampedScroll
+    const endIdx = wrappedLines.length - clampedScroll
+    const startIdx = Math.max(0, endIdx - visibleLineCount)
+    const canClipChat =
+      typeof this.ctx.save === 'function' &&
+      typeof this.ctx.beginPath === 'function' &&
+      typeof this.ctx.rect === 'function' &&
+      typeof this.ctx.clip === 'function' &&
+      typeof this.ctx.restore === 'function'
+    if (canClipChat) {
+      this.ctx.save()
+      this.ctx.beginPath()
+      this.ctx.rect(26, 102, 356, 300)
+      this.ctx.clip()
+    }
+    try {
+      for (let idx = startIdx; idx < endIdx; idx++) {
+        const line = wrappedLines[idx]!
+        const row = idx - startIdx
+        this.drawBitmapText(line.text, 32, 114 + row * 20, {
+          font: 'fontformal11',
+          color: line.color,
+          align: 'left',
+        })
+      }
+    } finally {
+      if (canClipChat) {
+        this.ctx.restore()
+      }
     }
 
     // Chat Input box (`x = 28, y = 418, w = 335, h = 28` inside braided frame per D2Multi.dll 0x6f9ea150)
@@ -3803,6 +4148,7 @@ export class FrontendRenderer {
     this.inputVersion += 1
     this.cursor.handleMouseDown(nowMs)
     this.pressedButtonId = null
+    this.confirmDialogMouseDownOutside = false
     if (this.state.stage === 'disconnect_error') return
     if (this.state.stage === 'end_game') {
       // 0x6faf2f00: pressed only when the button-down lands inside the OK button.
@@ -3815,13 +4161,18 @@ export class FrontendRenderer {
         return
       }
     }
+    if (this.state.popupModal === null && this.getActiveConfirmDialog() !== null) {
+      this.confirmDialogMouseDownOutside = !this.isInsideConfirmDialogFrame(x, y)
+    }
   }
 
   handleMouseUp(x: number, y: number, nowMs = performance.now()): void {
     this.inputVersion += 1
     this.cursor.handleMouseUp(nowMs)
     const pressedId = this.pressedButtonId
+    const wasConfirmOutside = this.confirmDialogMouseDownOutside
     this.pressedButtonId = null
+    this.confirmDialogMouseDownOutside = false
 
     if (this.state.stage === 'disconnect_error') return
     if (this.state.stage === 'end_game') {
@@ -3844,13 +4195,36 @@ export class FrontendRenderer {
         y <= btn.y + btn.h
       ) {
         this.onPlaySound?.(4)
-        btn.onClick()
-        this.blurImeSink()
+        this.focusRequestedInClick = false
+        let focused = false
+        try {
+          btn.onClick()
+          focused = this.focusRequestedInClick
+        } finally {
+          this.focusRequestedInClick = false
+        }
+        if (!focused) {
+          this.blurImeSink()
+        }
         return
       }
     }
 
-    if (this.state.popupModal !== null || this.isSinglePlayerDifficultyDialogOpen()) {
+    if (this.state.popupModal !== null) {
+      this.blurImeSink()
+      return
+    }
+
+    if (this.getActiveConfirmDialog() !== null) {
+      if (wasConfirmOutside && !this.isInsideConfirmDialogFrame(x, y)) {
+        this.onPlaySound?.(4)
+        closeConfirmDialog(this.state)
+      }
+      this.blurImeSink()
+      return
+    }
+
+    if (this.isSinglePlayerDifficultyDialogOpen()) {
       this.blurImeSink()
       return
     }
@@ -3978,10 +4352,10 @@ export class FrontendRenderer {
         if (x >= slotX && x <= slotX + 272 && y >= slotY && y <= slotY + 93) {
           this.onPlaySound?.(4)
           if (this.lastClickSlotIndex === rosterIdx && nowMs - this.lastClickSlotTime < 450) {
-            this.state.selectedSlotIndex = rosterIdx
+            selectCharSelectSlot(this.state, rosterIdx)
             this.confirmCharSelect()
           } else {
-            this.state.selectedSlotIndex = rosterIdx
+            selectCharSelectSlot(this.state, rosterIdx)
             this.lastClickSlotIndex = rosterIdx
             this.lastClickSlotTime = nowMs
           }
@@ -4165,7 +4539,13 @@ export class FrontendRenderer {
 
   handleWheel(deltaY: number, x?: number, y?: number): void {
     this.inputVersion += 1
-    if (this.state.popupModal !== null || this.isSinglePlayerDifficultyDialogOpen()) return
+    if (
+      this.state.popupModal !== null ||
+      this.getActiveConfirmDialog() !== null ||
+      this.isSinglePlayerDifficultyDialogOpen()
+    ) {
+      return
+    }
     if (this.state.stage === 'bnet_terms_of_use') {
       const deltaLines = deltaY > 0 ? 3 : deltaY < 0 ? -3 : 0
       if (deltaLines !== 0) {
@@ -4176,23 +4556,29 @@ export class FrontendRenderer {
       if (deltaRows !== 0) {
         scrollCharSelectRoster(this.state, deltaRows)
       }
-    } else if (this.state.stage === 'bnet_lobby' && this.state.lobbySubPanel === 'join') {
+    } else if (this.state.stage === 'bnet_lobby') {
       const deltaLines = deltaY > 0 ? 3 : deltaY < 0 ? -3 : 0
       if (deltaLines !== 0) {
         const px = x ?? this.lastMouseX
         const py = y ?? this.lastMouseY
-        if (px >= 605 && px <= 768 && py >= 191 && py <= 395) {
-          const maxDetailScroll = Math.max(0, this.getWrappedJoinGameDetailLines().length - 14)
-          this.state.joinGameDetailsScroll = Math.max(
-            0,
-            Math.min(maxDetailScroll, this.state.joinGameDetailsScroll + deltaLines),
-          )
-        } else if (px >= 425 && px < 605 && py >= 191 && py <= 395) {
-          const maxListScroll = Math.max(0, this.state.realmGames.length - 11)
-          this.state.joinGameListScroll = Math.max(
-            0,
-            Math.min(maxListScroll, this.state.joinGameListScroll + deltaLines),
-          )
+        if (px >= 24 && px <= 385 && py >= 100 && py <= 412) {
+          const maxChatScroll = Math.max(0, this.getWrappedLobbyChatLines().length - 14)
+          const cur = this.state.lobbyChatScroll ?? 0
+          this.state.lobbyChatScroll = Math.max(0, Math.min(maxChatScroll, cur - deltaLines))
+        } else if (this.state.lobbySubPanel === 'join') {
+          if (px >= 605 && px <= 768 && py >= 191 && py <= 395) {
+            const maxDetailScroll = Math.max(0, this.getWrappedJoinGameDetailLines().length - 14)
+            this.state.joinGameDetailsScroll = Math.max(
+              0,
+              Math.min(maxDetailScroll, this.state.joinGameDetailsScroll + deltaLines),
+            )
+          } else if (px >= 425 && px < 605 && py >= 191 && py <= 395) {
+            const maxListScroll = Math.max(0, this.state.realmGames.length - 11)
+            this.state.joinGameListScroll = Math.max(
+              0,
+              Math.min(maxListScroll, this.state.joinGameListScroll + deltaLines),
+            )
+          }
         }
       }
     }
@@ -4226,6 +4612,42 @@ export class FrontendRenderer {
       return
     }
 
+    const activeConfirm = this.getActiveConfirmDialog()
+    if (activeConfirm !== null) {
+      e.preventDefault()
+      if (e.repeat) return
+      if (e.key === 'Escape') {
+        this.onPlaySound?.(4)
+        closeConfirmDialog(this.state)
+        return
+      }
+      if (e.key === 'ArrowLeft') {
+        this.onPlaySound?.(4)
+        setConfirmDialogFocus(this.state, 'cancel')
+        return
+      }
+      if (e.key === 'ArrowRight') {
+        this.onPlaySound?.(4)
+        setConfirmDialogFocus(this.state, 'confirm')
+        return
+      }
+      if (e.key === 'Tab') {
+        this.onPlaySound?.(4)
+        toggleConfirmDialogFocus(this.state)
+        return
+      }
+      if (e.key === 'Enter' || e.key === ' ') {
+        this.onPlaySound?.(4)
+        if (activeConfirm.focusedButton === 'confirm') {
+          this.acceptActiveConfirmDialog()
+        } else {
+          closeConfirmDialog(this.state)
+        }
+        return
+      }
+      return
+    }
+
     if (this.isSinglePlayerDifficultyDialogOpen()) {
       // Dialog hotkeys (`D2Launch.dll` `.data` `0x6fa62ea0..0x6fa62f90`): VK 'R' / 'N' / 'H', VK_ESCAPE closes.
       e.preventDefault()
@@ -4251,26 +4673,22 @@ export class FrontendRenderer {
       const maxIdx = this.state.roster.length - 1
       if (e.key === 'ArrowUp') {
         e.preventDefault()
-        this.state.selectedSlotIndex = Math.max(0, this.state.selectedSlotIndex - 2)
-        ensureCharSelectSlotVisible(this.state, this.state.selectedSlotIndex)
+        selectCharSelectSlot(this.state, Math.max(0, this.state.selectedSlotIndex - 2))
         return
       }
       if (e.key === 'ArrowDown') {
         e.preventDefault()
-        this.state.selectedSlotIndex = Math.min(maxIdx, this.state.selectedSlotIndex + 2)
-        ensureCharSelectSlotVisible(this.state, this.state.selectedSlotIndex)
+        selectCharSelectSlot(this.state, Math.min(maxIdx, this.state.selectedSlotIndex + 2))
         return
       }
       if (e.key === 'ArrowLeft') {
         e.preventDefault()
-        this.state.selectedSlotIndex = Math.max(0, this.state.selectedSlotIndex - 1)
-        ensureCharSelectSlotVisible(this.state, this.state.selectedSlotIndex)
+        selectCharSelectSlot(this.state, Math.max(0, this.state.selectedSlotIndex - 1))
         return
       }
       if (e.key === 'ArrowRight') {
         e.preventDefault()
-        this.state.selectedSlotIndex = Math.min(maxIdx, this.state.selectedSlotIndex + 1)
-        ensureCharSelectSlotVisible(this.state, this.state.selectedSlotIndex)
+        selectCharSelectSlot(this.state, Math.min(maxIdx, this.state.selectedSlotIndex + 1))
         return
       }
       if (e.key === 'PageUp') {
@@ -4357,10 +4775,7 @@ export class FrontendRenderer {
         this.asyncHandlers?.onFrontendStageChange?.(this.state)
       } else if (this.state.stage === 'bnet_lobby') {
         this.onPlaySound?.(4)
-        this.state.stage = 'char_select'
-        this.state.stageTicks = 0
-        this.setActiveInput(null, false)
-        resetHeroAvatarAnims(this.state)
+        this.leaveLobbyToCharSelect()
       }
       return
     }
@@ -4397,21 +4812,14 @@ export class FrontendRenderer {
           return
         }
         this.onPlaySound?.(4)
-        if (this.asyncHandlers?.onCreateCharacter) {
-          void this.asyncHandlers.onCreateCharacter(this.state)
-        } else {
-          const created = submitCharacterCreate(this.state, localizedRecord)
-          if (created && this.state.playMode === 'single') {
-            this.onEnterDoorLoading?.(this.state)
-          }
-        }
+        this.submitCharCreateFromUi()
       } else if (this.state.stage === 'char_select') {
         this.onPlaySound?.(4)
         this.confirmCharSelect()
       } else if (this.state.stage === 'bnet_lobby') {
         if (this.state.activeInput === 'chatInput') {
           this.onPlaySound?.(4)
-          this.sendChatMessage()
+          this.sendChatMessage(true)
         } else if (this.state.lobbySubPanel === 'join') {
           this.onPlaySound?.(4)
           this.triggerJoinGame()
@@ -4433,6 +4841,18 @@ export class FrontendRenderer {
         cycleCreateAccountFocus(this.state, e.shiftKey)
         this.setActiveInput(this.state.activeInput)
       } else if (this.state.stage === 'bnet_lobby') {
+        // D2Multi.dll 0x6f9db8ab: Tab in the lobby chat editbox cycles the 10-entry slash-command history.
+        if (
+          this.state.activeInput === 'chatInput' &&
+          !e.shiftKey &&
+          this.lobbyCommandHistory.length > 0
+        ) {
+          this.lobbyCommandHistoryIndex =
+            (this.lobbyCommandHistoryIndex + 1) % this.lobbyCommandHistory.length
+          this.state.chatInput = this.lobbyCommandHistory[this.lobbyCommandHistoryIndex]!
+          this.setActiveInput('chatInput')
+          return
+        }
         const order: ActiveInputField[] =
           this.state.lobbySubPanel === 'join'
             ? ['gameName', 'gamePassword', 'chatInput']
@@ -4445,7 +4865,10 @@ export class FrontendRenderer {
                 'chatInput',
               ]
         const idx = order.indexOf(this.state.activeInput)
-        this.setActiveInput(order[(idx + 1) % order.length]!)
+        const nextIdx = e.shiftKey
+          ? (idx <= 0 ? order.length : idx) - 1
+          : (idx + 1) % order.length
+        this.setActiveInput(order[nextIdx]!)
       }
       return
     }
@@ -4534,7 +4957,7 @@ export class FrontendRenderer {
           this.setFieldValue(field, cur + ch)
         }
       } else if (field === 'chatInput') {
-        if (isPrintableChar113c(ch) && cur.length < 38) {
+        if (isPrintableChar113c(ch) && cur.length < LOBBY_CHAT_INPUT_MAX_CHARS) {
           this.setFieldValue(field, cur + ch)
         }
       }

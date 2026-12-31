@@ -1034,6 +1034,14 @@ export function createUnitStateProbe(oracleSource: NdjsonLineSource): UnitStateP
       bufferedFrames.delete(targetFrame)
       return hit
     }
+    // Discard any stale buffered frames earlier than `targetFrame` (d2oracle emits ascending frames).
+    for (const k of bufferedFrames.keys()) {
+      if (k < targetFrame) bufferedFrames.delete(k)
+    }
+    // If we already buffered a frame strictly past `targetFrame`, `targetFrame` is missing.
+    for (const k of bufferedFrames.keys()) {
+      if (k > targetFrame) return undefined
+    }
     while (!iterExhausted) {
       const next = lineIter.next()
       if (next.done) {
@@ -1049,11 +1057,15 @@ export function createUnitStateProbe(oracleSource: NdjsonLineSource): UnitStateP
         continue
       }
       if (typeof obj.frame !== 'number') continue
+      if (obj.frame < targetFrame) continue
       if (obj.frame === targetFrame) {
         return obj as unknown as TraceFrame
       }
-      if (obj.frame >= PLAY_RECORDING_FIRST_LOCKSTEP_FRAME) {
-        bufferedFrames.set(obj.frame, obj as unknown as TraceFrame)
+      if (obj.frame > targetFrame) {
+        if (obj.frame >= PLAY_RECORDING_FIRST_LOCKSTEP_FRAME) {
+          bufferedFrames.set(obj.frame, obj as unknown as TraceFrame)
+        }
+        return undefined
       }
     }
     return undefined

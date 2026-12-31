@@ -697,34 +697,47 @@
       /* Mobile Phase 1 (#1381 / #1968): Collapsible Top Toolbar Pill docked at top-left safe offset by default and draggable across the viewport */
       #d2-mobile-toolbar-pill {
         position: fixed;
-        top: calc(var(--safe-top, 0px) + 6px);
-        left: calc(var(--safe-left, 0px) + 88px);
+        top: calc(var(--safe-top, 0px) + 14.5vh);
+        left: calc(var(--safe-left, 0px) + 12px);
         bottom: auto;
         z-index: 65;
         display: none;
         align-items: center;
-        gap: 5px;
-        height: 28px;
-        padding: 0 12px;
-        background: rgba(18, 14, 10, 0.86);
-        border: 1px solid #8c6f39;
-        border-radius: 14px;
-        color: #e8c878;
+        justify-content: center;
+        gap: 6px;
+        height: 30px;
+        padding: 0 11px;
+        background: #141312;
+        border: 5px solid transparent;
+        border-image: url('/ui-pd2/mobile-hud/key.png') 15 fill / 6px stretch;
+        border-radius: 0;
+        color: #ebe1cc;
         font-family: var(--font-body);
         font-size: 11.5px;
         letter-spacing: 0.04em;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.82);
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.92);
+        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.78);
         cursor: grab;
         touch-action: none;
         user-select: none;
         -webkit-user-select: none;
       }
 
+      .d2-mobile-toolbar-pill__icon {
+        width: 15px;
+        height: 15px;
+        object-fit: contain;
+        display: block;
+        pointer-events: none;
+        flex: 0 0 auto;
+      }
+
       #d2-mobile-toolbar-pill[data-d2-pill-dragging="true"] {
         cursor: grabbing;
-        opacity: 0.96;
-        border-color: #d9b262;
-        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.92), 0 0 8px rgba(217, 178, 98, 0.35);
+        opacity: 0.97;
+        border-image-source: url('/ui-pd2/mobile-hud/key-pressed.png');
+        color: #e6ce9c;
+        box-shadow: 0 5px 16px rgba(0, 0, 0, 0.92);
       }
 
       @media (pointer: coarse) {
@@ -1003,7 +1016,7 @@
       </div>
     </div>
     <button id="d2-mobile-toolbar-pill" type="button" aria-label="Show or hide the top toolbar (draggable)" title="Show/hide the top toolbar (draggable)">
-      <span aria-hidden="true">⚙</span>
+      <img class="d2-mobile-toolbar-pill__icon" src="/ui-pd2/mobile-hud/gear.png" alt="" aria-hidden="true" />
       <span id="d2-mobile-toolbar-pill-label">Toolbar</span>
     </button>
     <div id="d2-orientation-guard" role="dialog" aria-modal="true" aria-labelledby="d2-orientation-guard-title">

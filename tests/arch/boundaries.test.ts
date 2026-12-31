@@ -210,7 +210,7 @@ describe('Architectural Boundaries & 5-Module + Plugin + Realm-Server Isolation 
           }
         }
         const stripped = stripComments(source)
-        if (/\bnode:(?:fs|path|url|crypto|zlib|child_process|net|os|http|https)\b/.test(stripped)) {
+        if (/\bnode:(?:fs|path|url|crypto|zlib|child_process|net|os|http|https|sqlite)\b/.test(stripped)) {
           violations.push(`${relFile}: contains node:* string literal`)
         }
       }

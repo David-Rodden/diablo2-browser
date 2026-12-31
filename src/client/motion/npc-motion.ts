@@ -331,6 +331,15 @@ export class NpcMotionUnit implements PathUnit {
   stat102 = 0
   /** `STAT_ITEM_FASTERCASTRATE` (stat 105). */
   stat105 = 0
+  /** Cumulative `S2C 0xAC` Send-Other stat deltas preserved across `StateSet`/`StateEnd` recomputations. */
+  assignDelta67 = 0
+  assignDelta68 = 0
+  assignDelta69 = 0
+  assignDelta93 = 0
+  assignDelta96 = 0
+  assignDelta99 = 0
+  assignDelta102 = 0
+  assignDelta105 = 0
   /** `STAT_PIERCE_IDX` (stat `0x148` = 328): seeded to `(x + y) & 0xffff` on `0xAC`, incremented on `0x6D` (`0x6FB5F309..0x6FB5F320`). */
   stat148 = 0
 
@@ -897,15 +906,40 @@ export class NpcMotion {
     if (!unit) return
     for (const st of stats) {
       switch (st.statId) {
-        case 67: unit.stat67 = (unit.stat67 + st.value) | 0; break
-        case 68: unit.stat68 = (unit.stat68 + st.value) | 0; break
-        case 69: unit.stat69 = (unit.stat69 + st.value) | 0; break
-        case 93: unit.stat93 = (unit.stat93 + st.value) | 0; break
-        case 96: unit.stat96 = (unit.stat96 + st.value) | 0; break
-        case 99: unit.stat99 = (unit.stat99 + st.value) | 0; break
-        case 102: unit.stat102 = (unit.stat102 + st.value) | 0; break
-        case 105: unit.stat105 = (unit.stat105 + st.value) | 0; break
-        default: break
+        case 67:
+          unit.assignDelta67 = (unit.assignDelta67 + st.value) | 0
+          unit.stat67 = (unit.stat67 + st.value) | 0
+          break
+        case 68:
+          unit.assignDelta68 = (unit.assignDelta68 + st.value) | 0
+          unit.stat68 = (unit.stat68 + st.value) | 0
+          break
+        case 69:
+          unit.assignDelta69 = (unit.assignDelta69 + st.value) | 0
+          unit.stat69 = (unit.stat69 + st.value) | 0
+          break
+        case 93:
+          unit.assignDelta93 = (unit.assignDelta93 + st.value) | 0
+          unit.stat93 = (unit.stat93 + st.value) | 0
+          break
+        case 96:
+          unit.assignDelta96 = (unit.assignDelta96 + st.value) | 0
+          unit.stat96 = (unit.stat96 + st.value) | 0
+          break
+        case 99:
+          unit.assignDelta99 = (unit.assignDelta99 + st.value) | 0
+          unit.stat99 = (unit.stat99 + st.value) | 0
+          break
+        case 102:
+          unit.assignDelta102 = (unit.assignDelta102 + st.value) | 0
+          unit.stat102 = (unit.stat102 + st.value) | 0
+          break
+        case 105:
+          unit.assignDelta105 = (unit.assignDelta105 + st.value) | 0
+          unit.stat105 = (unit.stat105 + st.value) | 0
+          break
+        default:
+          break
       }
     }
   }

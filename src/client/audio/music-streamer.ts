@@ -30,6 +30,13 @@ export const MUSIC_QUEST_STINGER_RANGE_113C: readonly [number, number] = [4685, 
 export const MUSIC_ROOM_DEBOUNCE_TICKS_113C = 75
 export const MUSIC_RESUME_SCAN_TICKS_113C = 125
 export const DEFAULT_CROSSFADE_TICKS_113C = 0
+/**
+ * Bounded 25 Hz tick backoff delays for retrying a failed browser `<audio>` network/decode load
+ * (`NotSupportedError` / `MEDIA_ERR_SRC_NOT_SUPPORTED`): 2 s, 4 s, 8 s, 16 s (4 automatic retries).
+ */
+export const MUSIC_LOAD_RETRY_DELAYS_TICKS: readonly number[] = [50, 100, 200, 400]
+/** Minimum 25 Hz ticks between gesture-driven (`unlock()`) reloads of a failed deck (1 s). */
+export const MUSIC_UNLOCK_RELOAD_COOLDOWN_TICKS = 25
 
 export interface MusicAudioElementLike {
   src: string
@@ -42,6 +49,7 @@ export interface MusicAudioElementLike {
   readonly paused: boolean
   readonly ended?: boolean | undefined
   readonly readyState?: number | undefined
+  readonly error?: { readonly code?: number | undefined } | null | undefined
   play(): Promise<void>
   pause(): void
   load?(): void
@@ -116,6 +124,18 @@ interface MusicDeckSlot {
   startHeld: boolean
   /** Bumped by every `startDeck()` / `haltDeck()` so a superseded `play()` promise cannot touch the slot. */
   startToken: number
+  /** True while the latest `play()` promise on this slot has not yet settled. */
+  playInFlight: boolean
+  /** True when the active track failed at the media/network layer (`NotSupportedError` or `element.error`). */
+  loadFailed: boolean
+  /** Number of automatic reload attempts already issued for the current failed load. */
+  loadRetryCount: number
+  /** Next `currentTick` at which an automatic reload will run, or `null` when idle/exhausted. */
+  nextLoadRetryTick: number | null
+  /** Last `currentTick` at which `reloadDeck()` ran for this slot, used to coalesce burst `unlock()` calls. */
+  lastReloadTick: number | null
+  /** Intended initial seek offset (seconds) preserved across deferred reload after a load failure. */
+  targetSeekSec: number
   /** Cleanup callback for a pending `loadedmetadata`/`error` deferred seek (`D2sound!#10039`). */
   pendingSeekCleanup: (() => void) | null
   /** Bumped by `clearPendingSeek()` so a stale deferred seek callback cannot seek a newer/stopped track. */
@@ -382,32 +402,93 @@ export class MusicStreamer {
     return !deck.element.paused || deck.startHeld
   }
 
+  /** Records a media/network load failure on `slot` and schedules the next bounded retry tick if budget remains. */
+  private markLoadFailed(slot: MusicDeckSlot): void {
+    slot.loadFailed = true
+    slot.startHeld = true
+    if (slot.nextLoadRetryTick === null) {
+      const delay = MUSIC_LOAD_RETRY_DELAYS_TICKS[slot.loadRetryCount]
+      slot.nextLoadRetryTick = delay !== undefined ? this.currentTick + delay : null
+    }
+    if (this.activeDeck === slot) {
+      this.pendingResumeDeck = slot
+    }
+  }
+
+  private clearLoadFailureState(slot: MusicDeckSlot): void {
+    slot.loadFailed = false
+    slot.loadRetryCount = 0
+    slot.nextLoadRetryTick = null
+    slot.lastReloadTick = null
+    slot.targetSeekSec = 0
+  }
+
+  /** Re-sources and calls `load()` on a failed deck so a browser stuck on `MEDIA_ERR_SRC_NOT_SUPPORTED` retries cleanly. */
+  private reloadDeck(slot: MusicDeckSlot): void {
+    const track = getMusicTrack113c(slot.trackId)
+    if (track === undefined) {
+      this.haltDeck(slot)
+      return
+    }
+    slot.loadFailed = false
+    slot.nextLoadRetryTick = null
+    slot.lastReloadTick = this.currentTick
+    this.clearPendingSeek(slot)
+    slot.element.src = track.url
+    if (typeof slot.element.load === 'function') {
+      slot.element.load()
+    }
+    if (slot.targetSeekSec > 0) {
+      this.seekDeck(slot, slot.targetSeekSec)
+    }
+    this.syncDeckGain(slot)
+    this.startDeck(slot)
+  }
+
+  private isTrackBusAudible(track: MusicTrackMeta113c, musicEnabled: boolean): boolean {
+    if (track.musicVol) return musicEnabled
+    return !this.muted && this.masterVolume > 0 && this.sfxVolume > 0
+  }
+
   /** Starts `slot`'s element and tracks the `play()` promise so a held start is not mistaken for a stopped song. */
   private startDeck(slot: MusicDeckSlot): void {
     slot.startToken += 1
     const token = slot.startToken
     slot.startHeld = true
+    slot.playInFlight = true
     const p = slot.element.play() as Promise<void> | undefined
     if (p === undefined || typeof p.then !== 'function') {
+      slot.playInFlight = false
       slot.startHeld = false
+      this.clearLoadFailureState(slot)
       return
     }
     p.then(
       () => {
         if (slot.startToken === token) {
+          slot.playInFlight = false
           slot.startHeld = false
+          this.clearLoadFailureState(slot)
+          if (this.pendingResumeDeck === slot) {
+            this.pendingResumeDeck = null
+          }
         }
       },
       (err: unknown) => {
         if (slot.startToken !== token) return
+        slot.playInFlight = false
+        const errName = (err as { name?: unknown } | null)?.name
         // `AbortError`: the start was cancelled by a pause or reload of the element that did not go
         // through `haltDeck()`. Nothing is waiting to play any more, which is the removed-record case
         // of `0x6FB37D20`, so the deck reads as stopped and MusicTick restarts curSong.
-        // Any other rejection keeps the hold: `NotAllowedError` is the autoplay gate (the start is
-        // still wanted and `unlock()` resumes it), and a source that cannot be loaded would only be
-        // requested again on every tick.
-        if ((err as { name?: unknown } | null)?.name === 'AbortError') {
+        // `NotSupportedError` (or a non-`NotAllowedError` with `element.error`): keep the hold so
+        // 25 Hz `MusicTick` does not storm, and arm bounded reload/backoff (or `unlock()` reload).
+        // `NotAllowedError`: autoplay gate — keep the hold until `unlock()` calls `play()` in place.
+        if (errName === 'AbortError') {
           slot.startHeld = false
+        } else if (errName === 'NotSupportedError' || (errName !== 'NotAllowedError' && slot.element.error != null)) {
+          this.markLoadFailed(slot)
+          return
         }
         if (this.activeDeck === slot) {
           this.pendingResumeDeck = slot
@@ -419,8 +500,10 @@ export class MusicStreamer {
   /** Pauses `slot`'s element and drops any held start, so the deck reads as stopped. */
   private haltDeck(slot: MusicDeckSlot): void {
     this.clearPendingSeek(slot)
+    this.clearLoadFailureState(slot)
     slot.startToken += 1
     slot.startHeld = false
+    slot.playInFlight = false
     slot.element.pause()
   }
 
@@ -566,6 +649,12 @@ export class MusicStreamer {
       fade: null,
       startHeld: false,
       startToken: 0,
+      playInFlight: false,
+      loadFailed: false,
+      loadRetryCount: 0,
+      nextLoadRetryTick: null,
+      lastReloadTick: null,
+      targetSeekSec: 0,
       pendingSeekCleanup: null,
       seekToken: 0,
     }
@@ -579,6 +668,12 @@ export class MusicStreamer {
       fade: null,
       startHeld: false,
       startToken: 0,
+      playInFlight: false,
+      loadFailed: false,
+      loadRetryCount: 0,
+      nextLoadRetryTick: null,
+      lastReloadTick: null,
+      targetSeekSec: 0,
       pendingSeekCleanup: null,
       seekToken: 0,
     }
@@ -788,7 +883,7 @@ export class MusicStreamer {
     for (const slot of [this.deckA, this.deckB]) {
       if (this.isQuestStingerId(slot.trackId)) continue
       if (slot.trackId <= 0) continue
-      const wasPlaying = !slot.element.paused
+      const wasPlaying = !slot.element.paused && !slot.loadFailed
       if (!preserveResumeMarker && wasPlaying && slot.element.currentTime > 0) {
         this.updateResumeMarkerForDeck(slot)
       }
@@ -818,10 +913,16 @@ export class MusicStreamer {
     const [slotA, slotB] = this.ensureDecks()
     this.ensureGraph()
 
-    // Same-Song continuity: if already playing this exact track, do not restart or swap decks
-    if (this.activeTrackId === soundId && this.activeDeck !== null && !this.activeDeck.element.paused) {
+    // Same-Song continuity: if already playing or held pending autoplay/load on this exact track,
+    // do not restart or swap decks.
+    if (
+      this.activeTrackId === soundId &&
+      this.activeDeck !== null &&
+      (!this.activeDeck.element.paused || this.activeDeck.startHeld)
+    ) {
       if (opts?.blockIndex !== undefined) {
         const seekSec = this.resolveSeekSeconds(track, opts)
+        this.activeDeck.targetSeekSec = seekSec
         this.seekDeck(this.activeDeck, seekSec)
       }
       return true
@@ -829,10 +930,10 @@ export class MusicStreamer {
 
     this.pendingResumeDeck = null
     const prevDeck = this.activeDeck
-    const wasPlaying = prevDeck !== null && !prevDeck.element.paused
+    const wasPlaying = prevDeck !== null && !prevDeck.element.paused && !prevDeck.loadFailed
     const incomingDeck = prevDeck === slotA ? slotB : slotA
 
-    if (!incomingDeck.element.paused) {
+    if (!incomingDeck.element.paused || incomingDeck.startHeld) {
       this.haltDeck(incomingDeck)
     }
 
@@ -874,9 +975,11 @@ export class MusicStreamer {
     incomingDeck.fade = null
     incomingDeck.trackId = soundId
     this.clearPendingSeek(incomingDeck)
+    this.clearLoadFailureState(incomingDeck)
     incomingDeck.element.src = track.url
     incomingDeck.element.loop = opts?.loop ?? track.loop
     const seekSec = this.resolveSeekSeconds(track, opts)
+    incomingDeck.targetSeekSec = seekSec
     this.seekDeck(incomingDeck, seekSec)
 
     const usedResumeMarker =
@@ -1193,7 +1296,7 @@ export class MusicStreamer {
     // 1. Step deck playback advances & fades (always runs every 25 Hz frame).
     if (this.deckA !== null && this.deckB !== null) {
       for (const slot of [this.deckA, this.deckB]) {
-        if (!slot.element.paused && typeof slot.element.advance === 'function') {
+        if (!slot.element.paused && !slot.loadFailed && typeof slot.element.advance === 'function') {
           slot.element.advance(1 / 25)
         }
         if (slot.fade !== null) {
@@ -1250,6 +1353,37 @@ export class MusicStreamer {
       }
     } else if (!musicEnabled && this.inGameSongId !== 0 && this.isPlayingTrack(this.inGameSongId)) {
       this.fadeOutBgm(false)
+    }
+
+    // 2a. Bounded automatic reload for an active deck stuck on a media/network load failure (#2213).
+    // Poll `element.error` instead of holding a permanent `'error'` listener so `0x6F9B66F0` deferred-seek
+    // listener accounting stays at 0 outside an active seek. Skip retry if a different room song is
+    // already pending debounce so we never re-fetch an outgoing track.
+    const active = this.activeDeck
+    if (
+      active !== null &&
+      !active.loadFailed &&
+      !active.playInFlight &&
+      active.trackId > 0 &&
+      active.element.error != null
+    ) {
+      this.markLoadFailed(active)
+    }
+    if (
+      active !== null &&
+      active.loadFailed &&
+      !active.playInFlight &&
+      active.trackId > 0 &&
+      active.nextLoadRetryTick !== null &&
+      this.currentTick >= active.nextLoadRetryTick &&
+      (active.fade === null || !active.fade.pauseOnComplete) &&
+      (this.pendingRoomSongId === null || this.pendingRoomSongId === active.trackId)
+    ) {
+      const retryTrack = getMusicTrack113c(active.trackId)
+      if (retryTrack !== undefined && this.isTrackBusAudible(retryTrack, musicEnabled)) {
+        active.loadRetryCount += 1
+        this.reloadDeck(active)
+      }
     }
 
     // 3. Song-override scheduler (`0x6FAF5788..0x6FAF5844`):
@@ -1323,6 +1457,7 @@ export class MusicStreamer {
     if (
       this.activeDeck !== null &&
       !this.activeDeck.element.paused &&
+      !this.activeDeck.loadFailed &&
       this.isInGameBgmId(this.activeTrackId)
     ) {
       this.ticksSinceResumeScan += 1
@@ -1375,10 +1510,26 @@ export class MusicStreamer {
     const deck =
       this.pendingResumeDeck !== null && this.pendingResumeDeck === this.activeDeck
         ? this.pendingResumeDeck
-        : this.activeDeck !== null && this.activeDeck.trackId > 0 && this.activeDeck.element.paused
+        : this.activeDeck !== null &&
+            this.activeDeck.trackId > 0 &&
+            (this.activeDeck.element.paused || this.activeDeck.loadFailed)
           ? this.activeDeck
           : null
     if (deck !== null) {
+      if (deck.loadFailed) {
+        if (deck.playInFlight) return
+        if (
+          deck.lastReloadTick !== null &&
+          this.currentTick >= deck.lastReloadTick &&
+          this.currentTick - deck.lastReloadTick < MUSIC_UNLOCK_RELOAD_COOLDOWN_TICKS
+        ) {
+          return
+        }
+        this.pendingResumeDeck = null
+        deck.loadRetryCount = 0
+        this.reloadDeck(deck)
+        return
+      }
       this.pendingResumeDeck = null
       this.startDeck(deck)
     }

@@ -1444,14 +1444,21 @@ export class D2FontRenderer {
     return total
   }
 
-  renderedWidth(ctx: CanvasRenderingContext2D, text: string, font: D2FontName = 'font16'): number {
+  renderedWidth(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    font: D2FontName = 'font16',
+    weight?: 'bold' | 'normal' | undefined,
+  ): number {
     const spans = parseColoredText(text)
-    if (typeof ctx.measureText !== 'function' || this.hasAnyBlitableGlyph(font, spans)) return this.measureText(text, font)
+    if (typeof ctx.measureText !== 'function' || (weight === undefined && this.hasAnyBlitableGlyph(font, spans))) return this.measureText(text, font)
     const pxSize = this.hdText && this.hdTextScale !== 1 ? Math.max(1, Math.round(FONT_PX_SIZE[font] * this.hdTextScale)) : FONT_PX_SIZE[font]
     ctx.save()
     const isTitleFont = font === 'font16' || font === 'font30' || font === 'font42' || font === 'fontexocet10'
     const isFormalFont = font === 'fontformal10' || font === 'fontformal11' || font === 'fontformal12' || font === 'fontingamechat'
-    ctx.font = `${isTitleFont ? 'bold ' : ''}${pxSize}px ${isFormalFont ? D2_FORMAL_FONT_STACK : D2_EXOCET_FONT_STACK}`
+    const weightPrefix = weight !== undefined ? (weight === 'bold' ? 'bold ' : '') : isTitleFont ? 'bold ' : ''
+    const stack = weight !== undefined ? D2_FORMAL_FONT_STACK : isFormalFont ? D2_FORMAL_FONT_STACK : D2_EXOCET_FONT_STACK
+    ctx.font = `${weightPrefix}${pxSize}px ${stack}`
     const width = spans.reduce((sum, span) => sum + ctx.measureText(span.text).width, 0)
     ctx.restore()
     return Math.ceil(width)
@@ -1621,6 +1628,8 @@ export class D2FontRenderer {
       align?: 'left' | 'center' | 'right'
       shadow?: boolean
       lang?: 'ENG' | 'CHI'
+      hexColor?: string | undefined
+      weight?: 'bold' | 'normal' | undefined
     } = {},
   ): void {
     const font = options.font ?? 'font16'
@@ -1697,11 +1706,13 @@ export class D2FontRenderer {
     ctx.save()
     const isTitleFont = font === 'font16' || font === 'font30' || font === 'font42' || font === 'fontexocet10'
     const isFormalFont = font === 'fontformal10' || font === 'fontformal11' || font === 'fontformal12' || font === 'fontingamechat'
-    const fontStack = isFormalFont ? D2_FORMAL_FONT_STACK : D2_EXOCET_FONT_STACK
-    ctx.font = `${isTitleFont ? 'bold ' : ''}${pxSize}px ${fontStack}`
+    const useCustomVector = options.hexColor !== undefined || options.weight !== undefined
+    const fontStack = useCustomVector || isFormalFont ? D2_FORMAL_FONT_STACK : D2_EXOCET_FONT_STACK
+    const weightPrefix = options.weight !== undefined ? (options.weight === 'bold' ? 'bold ' : '') : isTitleFont ? 'bold ' : ''
+    ctx.font = `${weightPrefix}${pxSize}px ${fontStack}`
     ctx.textBaseline = 'alphabetic'
 
-    if (typeof ctx.drawImage === 'function' && this.hasAnyBlitableGlyph(font, spans)) {
+    if (!useCustomVector && typeof ctx.drawImage === 'function' && this.hasAnyBlitableGlyph(font, spans)) {
       const meta = this.metas[font]!
       if (align !== 'left') {
         let hybridTotal = 0
@@ -1817,7 +1828,7 @@ export class D2FontRenderer {
         ctx.shadowOffsetY = 1
         ctx.shadowBlur = 0
       }
-      ctx.fillStyle = D2_COLOR_HEX[span.color]
+      ctx.fillStyle = options.hexColor ?? D2_COLOR_HEX[span.color]
       ctx.fillText(span.text, anchorX, baseY)
       ctx.restore()
       return
@@ -1844,7 +1855,7 @@ export class D2FontRenderer {
         ctx.shadowOffsetY = 1
         ctx.shadowBlur = 0
       }
-      ctx.fillStyle = D2_COLOR_HEX[span.color]
+      ctx.fillStyle = options.hexColor ?? D2_COLOR_HEX[span.color]
       ctx.fillText(span.text, curX, baseY)
       ctx.restore()
       curX += ctx.measureText(span.text).width

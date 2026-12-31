@@ -343,6 +343,17 @@ export function resolveTouchHudContext(hud: HudManager): TouchHudContext {
 /** Layout options shared by compact HUD draw and hit-test so both always agree (#1968). */
 export function buildCompactHudLayoutOptions(hud: HudManager): CompactHudLayoutOptions {
   const docking = hud.getDockingLayout()
+  const portraits =
+    hud.showPartyPortraits === false || hud.leftPanel !== 'none'
+      ? 0
+      : Number(Boolean(hud.merc && !hud.merc.isDead)) +
+        hud.summonPortraits.length +
+        hud.partyMembers.filter(
+          (member) =>
+            member &&
+            !member.isSelf &&
+            !(member.partyId === 0xffff && (member.partyState === 'none' || member.partyState === 0)),
+        ).length
   const safeInsets = readSafeAreaInsetsLogical(hud.viewportProfile.width, hud.viewportProfile.height)
   return {
     context: resolveTouchHudContext(hud),
@@ -350,6 +361,10 @@ export function buildCompactHudLayoutOptions(hud: HudManager): CompactHudLayoutO
     leftPanel: hud.leftPanel,
     rightPanel: hud.rightPanel,
     utilityMenuExpanded: hud.touchControls.utilityMenuExpanded,
+    portraitRight: portraits > 0 ? 16 + portraits * 56 : 0,
+    utilityBarCollapsed: hud.touchControls.utilityBarCollapsed,
+    utilitySlide: hud.touchControls.utilitySlide,
+    utilityMoving: hud.touchControls.utilityMoving,
     beltMaxRows: hud.belt.maxRows,
     marginRightPx: safeInsets.right,
     wheelPickerSlotIndex: hud.touchControls.wheelPickerSlotIndex,
@@ -700,6 +715,10 @@ export function handleCompactD2rHudClick(
   }
 
   switch (hit.kind) {
+    case 'utilityBarToggle':
+      hud.touchControls.settleUtilityBar(!hud.touchControls.utilityBarCollapsed)
+      hud.syncPublishedState()
+      return hit
     case 'moreUtilityToggle':
       hud.touchControls.utilityMenuExpanded = !hud.touchControls.utilityMenuExpanded
       hud.syncPublishedState()
@@ -1749,6 +1768,15 @@ export function bindHudWindowEvents(hud: HudManager): void {
     hud.touchControls.syncFromEnvironment()
   })
 
+  on(
+    window,
+    'scroll',
+    () => {
+      internal.invalidateCanvasRectCache()
+    },
+    { passive: true },
+  )
+
   on(window, 'keydown', (e) => {
     if (!hud.isInputFocused()) return
     hud.handleKeyDown(e as KeyboardEvent)
@@ -1768,6 +1796,9 @@ export function bindHudWindowEvents(hud: HudManager): void {
   })
 
   on(window, 'blur', () => {
+    hud.cursor?.handleMouseUp?.()
+    hud.handleHudMouseUp(-1, -1, 0)
+    hud.worldPanels.releaseMomentaryVendorButton()
     if (hud.showGroundLabels) {
       hud.showGroundLabels = false
       hud.syncPublishedState()
@@ -1776,7 +1807,16 @@ export function bindHudWindowEvents(hud: HudManager): void {
 
   on(window, 'mousemove', (e) => {
     if (!hud.isInputFocused()) return
-    const pt = hud.clientToLogical((e as MouseEvent).clientX, (e as MouseEvent).clientY)
+    const me = e as MouseEvent
+    if (
+      typeof me.buttons === 'number' &&
+      (me.buttons & 1) === 0 &&
+      (me.buttons & 2) === 0 &&
+      hud.cursor.state === 'CLICK_DOWN'
+    ) {
+      hud.cursor.handleMouseUp()
+    }
+    const pt = hud.clientToLogical(me.clientX, me.clientY)
     hud.handleMouseMove(pt.x, pt.y)
 
     const intercept =
@@ -1802,15 +1842,20 @@ export function bindHudWindowEvents(hud: HudManager): void {
     }
   })
 
-  on(window, 'mouseup', (e) => {
-    if (!hud.isInputFocused()) return
-    hud.cursor.handleMouseUp()
-    const pt = hud.clientToLogical((e as MouseEvent).clientX, (e as MouseEvent).clientY)
-    // `handleHudMouseUp` first: a latched panel close `X` must fire on this release
-    // before `releaseMomentaryVendorButton` pops the vendor/cube pressed cells.
-    hud.handleHudMouseUp(pt.x, pt.y, (e as MouseEvent).button, Boolean((e as MouseEvent).shiftKey))
-    hud.worldPanels.releaseMomentaryVendorButton()
-  })
+  on(
+    window,
+    'mouseup',
+    (e) => {
+      if (!hud.isInputFocused()) return
+      hud.cursor.handleMouseUp()
+      const pt = hud.clientToLogical((e as MouseEvent).clientX, (e as MouseEvent).clientY)
+      // `handleHudMouseUp` first: a latched panel close `X` must fire on this release
+      // before `releaseMomentaryVendorButton` pops the vendor/cube pressed cells.
+      hud.handleHudMouseUp(pt.x, pt.y, (e as MouseEvent).button, Boolean((e as MouseEvent).shiftKey))
+      hud.worldPanels.releaseMomentaryVendorButton()
+    },
+    true,
+  )
 
   on(
     window,
@@ -1845,7 +1890,10 @@ export function bindHudWindowEvents(hud: HudManager): void {
     e.preventDefault()
   })
 
-  on(internal.hudCanvas, 'mousedown', (e) => hud.handleHudMouseDown(e as MouseEvent))
+  on(internal.hudCanvas, 'mousedown', (e) => {
+    if (!hud.isInputFocused()) return
+    hud.handleHudMouseDown(e as MouseEvent)
+  })
 }
 
 export function disposeHudWindowEvents(hud: HudManager): void {

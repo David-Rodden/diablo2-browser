@@ -27,6 +27,7 @@ export type DropI18nKey =
   | 'drop.action.backToGame'
   | 'drop.action.exportJson'
   | 'drop.action.clearAll'
+  | 'drop.confirm.clearAll'
   | 'drop.summary.totalLabel'
   | 'drop.summary.totalSub'
   | 'drop.summary.setLabel'
@@ -134,6 +135,10 @@ export const DROP_I18N: PluginI18nDictionary<DropI18nKey> = {
   'drop.action.clearAll': {
     zh: '清空记录',
     en: 'Clear Drops',
+  },
+  'drop.confirm.clearAll': {
+    zh: '确认清空所有已记录的掉落数据？此操作不可撤销。',
+    en: 'Clear all recorded drop history? This action cannot be undone.',
   },
   'drop.summary.totalLabel': {
     zh: '总计掉落',

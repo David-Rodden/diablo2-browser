@@ -112,7 +112,9 @@ import {
 } from '../../common/items/active-weapon-113c.ts'
 import { isSkillAllowedInTown } from '../../common/skills/skills-meta.ts'
 import {
+  STAT_FASTERMOVEVELOCITY,
   computeActionFrameTicks,
+  computeFrwDiminishing113c,
   computeOneShotDurationMs,
   computeSequenceDurationMs,
   getCharAnimClip113c,
@@ -575,6 +577,74 @@ export function computeChargeVelocity113c(
   const dwVelocity = Math.trunc((baseVel * totalPct) / 100)
   const stepSpeed = dwVelocity / 4096
   return { dwVelocity, stepSpeed }
+}
+
+/**
+ * Resolves live 1.13c Whirlwind (#151) movement velocity (`D2Common.#10819` `0x6FD83331..0x6FD833CF`
+ * via `D2Game.dll` `SrvSt38` `0x6FC48290` → `0x6FC648E0` and `D2Client.dll` `StateSet`/`StateRem`):
+ * - Entering `PLRMODE_SEQUENCE` (mode 18) strips `STATLIST_MODE` (flag `0x04`), so there is NO
+ *   `+50%` Run bonus; `UNITS_IsMovingMode` (`0x6FD80C70`) still returns `1` for Whirlwind
+ *   (`(dwFlags & 0x01) !== 0 && (dwFlags & 0x1000) === 0`).
+ * - Players use `CharStats.WalkVelocity = 6` (`6 << 8 = 1536`) scaled by
+ *   `max(25, stat67 + effItemFrw)` where `stat67` includes base 100, `Increased Speed #148`,
+ *   active `S2C 0xA8` velocity buffs/slows, and armor speed penalty, and `effItemFrw` applies
+ *   `trunc(150 * frw / (150 + frw))` across equipped items, sockets, set bonuses, and active charms.
+ * - Monsters (e.g. Talic `#540`) use `MonStats.Velocity << 8` scaled by `max(25, npcStat67 + effItemFrw)`
+ *   where `npcStat67` starts at base `75` (`0x6FAFD1FF`).
+ * - Fixed-point velocity: `dwVelocity = trunc(((baseWalk << 8) * velocityPercent) / 100)`,
+ *   `stepSpeed = dwVelocity / 4096` sub-tiles per 25Hz tick.
+ */
+export function resolveWhirlwindStepSpeed113c(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+): { dwVelocity: number; stepSpeed: number; velocityPercent: number } {
+  if (unit.unitType === 'player') {
+    const speedInfo = world.resolvePlayerAnimSpeed('wl', unit.id, 151)
+    const velocityPercent = Math.max(25, Math.trunc(speedInfo.velocityPercent ?? 100))
+    const baseWalk = 6
+    const dwVelocity = Math.trunc(((baseWalk << 8) * velocityPercent) / 100)
+    const stepSpeed = Math.max(0.0625, dwVelocity / 4096)
+    return { dwVelocity, stepSpeed, velocityPercent }
+  }
+  const monRow = MONSTATS_113C_ROWS[unit.classId]
+  const baseWalk = Math.max(1, monRow?.velocity || 6)
+  const npcUnit = world.npcMotion?.getUnit?.(unit.id)
+  let stat67: number
+  if (unit.velocityPercent !== undefined && Math.trunc(unit.velocityPercent) !== 0) {
+    stat67 = Math.trunc(unit.velocityPercent)
+  } else if (npcUnit) {
+    stat67 = Math.trunc(npcUnit.stat67)
+  } else {
+    const hasBase = unit.stats.has(67)
+    stat67 = hasBase ? Math.trunc(unit.stats.get(67)) : 75 + Math.trunc(unit.stats.get(67))
+  }
+  const itemFrw = (npcUnit?.stat96 ?? 0) || unit.stats.get(STAT_FASTERMOVEVELOCITY)
+  const velocityPercent = Math.max(25, stat67 + computeFrwDiminishing113c(itemFrw))
+  const dwVelocity = Math.trunc(((baseWalk << 8) * velocityPercent) / 100)
+  const stepSpeed = Math.max(0.0625, dwVelocity / 4096)
+  return { dwVelocity, stepSpeed, velocityPercent }
+}
+
+/**
+ * Resolves signed `STAT_VELOCITYPERCENT` (stat 67) for Charge (`#107`/`#352`), matching
+ * `D2Game.dll` `0x6FCB97B8` & `D2Client.dll` `0x6FADC0C2` (`STATLIST_GetUnitStatSigned(pUnit, 67, 0)`):
+ * excludes item FRW (`stat 96`) and the `+50%` Run bonus, with base `100` for players and `75` for monsters.
+ */
+export function resolveChargeStat67_113c(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+): number {
+  if (unit.unitType === 'player') {
+    return world.resolvePlayerVelocityStat67(unit.id)
+  }
+  if (unit.velocityPercent !== undefined && Math.trunc(unit.velocityPercent) !== 0) {
+    return Math.trunc(unit.velocityPercent)
+  }
+  const npcUnit = world.npcMotion?.getUnit?.(unit.id)
+  if (npcUnit) {
+    return Math.trunc(npcUnit.stat67)
+  }
+  return unit.stats.has(67) ? Math.trunc(unit.stats.get(67)) : 75 + Math.trunc(unit.stats.get(67))
 }
 
 export function emitSkillCastSoundImpl(this: ClientWorldInternal, opts: {
@@ -4329,7 +4399,7 @@ export function spawnCltDo77MonInfernoSentryTick0x6FB75BA0(
   })
   const animLen = row.animLen || 15
   m.animSpeed = Math.max(1, Math.floor((animLen * 16) / maxTicks))
-  caster.flags = (caster.flags & ~0x40) >>> 0
+  clearUnitSkSrvDoFuncFlag0x40_113c(world, caster)
   return m
 }
 
@@ -4440,23 +4510,53 @@ export function setUnitTargetFlags0x0E113c(
 }
 
 /**
- * Sets `D2Unit.dwFlags` (`+0xC4`) bit `0x40` (`UNITFLAG_SKSRVDOFUNC`) on `caster`.
- * On monsters, `ClientUnit.flags` stores `pMonsterData->fTypeFlag` (where `0x40` maps to
- * `Ghostly` `MonUMod 36` on Champions), so route the write to `NpcMotionUnit.dwFlags`
- * without touching `caster.flags`. Pre-existing legacy `0x40` sites are tracked in #2215.
+ * Updates `D2Unit.dwFlags` (`+0xC4`) bit masks on `unit`: clears `clearMask`, then ORs `setMask`.
+ * On monsters, `ClientUnit.flags` stores `pMonsterData->fTypeFlag` (where `0x02` is `SuperUnique`
+ * and `0x40` maps to `Ghostly` `MonUMod 36` on Champions), so monster writes route to
+ * `NpcMotionUnit.dwFlags` without touching `unit.flags`.
  */
+export function updateUnitDwFlags113c(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+  clearMask: number,
+  setMask: number,
+): void {
+  if (unit.unitType === 'monster') {
+    const npcUnit = world.npcMotion?.getUnit(unit.id)
+    if (npcUnit) {
+      npcUnit.dwFlags = ((npcUnit.dwFlags & ~clearMask) | setMask) >>> 0
+    }
+    return
+  }
+  unit.flags = ((unit.flags & ~clearMask) | setMask) >>> 0
+}
+
+/** Sets `D2Unit.dwFlags` (`+0xC4`) bit `0x40` (`UNITFLAG_SKSRVDOFUNC`) on `caster`. */
 export function setUnitSkSrvDoFuncFlag0x40_113c(
   world: ClientWorldInternal,
   caster: ClientUnit,
 ): void {
-  if (caster.unitType === 'monster') {
-    const npcUnit = world.npcMotion?.getUnit(caster.id)
-    if (npcUnit) {
-      npcUnit.dwFlags = (npcUnit.dwFlags | 0x40) >>> 0
-    }
-    return
+  updateUnitDwFlags113c(world, caster, 0, 0x40)
+}
+
+/** Clears `D2Unit.dwFlags` (`+0xC4`) bit `0x40` (`UNITFLAG_SKSRVDOFUNC`) on `unit`. */
+export function clearUnitSkSrvDoFuncFlag0x40_113c(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+): void {
+  updateUnitDwFlags113c(world, unit, 0x40, 0)
+}
+
+/** Reads `D2Unit.dwFlags` (`+0xC4`) bit `0x40` (`UNITFLAG_SKSRVDOFUNC`) on `unit`. */
+export function hasUnitSkSrvDoFuncFlag0x40_113c(
+  world: ClientWorldInternal,
+  unit: ClientUnit,
+): boolean {
+  if (unit.unitType === 'monster') {
+    const npcUnit = world.npcMotion?.getUnit(unit.id)
+    return npcUnit !== undefined && (npcUnit.dwFlags & 0x40) !== 0
   }
-  caster.flags = (caster.flags | 0x40) >>> 0
+  return (unit.flags & 0x40) !== 0
 }
 
 /**
@@ -5342,7 +5442,7 @@ export function spawnMissilesForSkillImpl(
       getMonsterModeMissile113c(caster.classId, caster.mode) ??
       getMonsterModeMissile113c(caster.classId, 4) ??
       bowMod?.missileKey
-    caster.flags = (caster.flags | 0x40) >>> 0
+    setUnitSkSrvDoFuncFlag0x40_113c(this, caster)
     if (modeMissileKey) {
       const tx = dx === 0 && dy === 0 ? startX + Math.cos(baseAngle) * 10 : targetX
       const ty = dx === 0 && dy === 0 ? startY + Math.sin(baseAngle) * 10 : targetY
@@ -5363,7 +5463,7 @@ export function spawnMissilesForSkillImpl(
     // 2) Queries D2Common.#10709 (0x6FDA0D40): if missileId > 0 && missileId !== 31 (Bolt) -> spawns that
     //    arrow-modifier override (magicarrow #27 / explodingarrow #41) directly with slvl = overrideSkillLevel.
     // 3) Otherwise spawns Skills.txt cltmissilea (#336 -> 'rogue1' #120; #183 & #202 have empty cltmissilea -> 0 missiles).
-    caster.flags = (caster.flags | 0x40) >>> 0
+    setUnitSkSrvDoFuncFlag0x40_113c(this, caster)
     const bowMod = resolveBowArrowModifier0x6FDA0D40(this, caster)
     const tx = dx === 0 && dy === 0 ? startX + Math.cos(baseAngle) * 10 : targetX
     const ty = dx === 0 && dy === 0 ? startY + Math.sin(baseAngle) * 10 : targetY
@@ -5393,7 +5493,7 @@ export function spawnMissilesForSkillImpl(
     // 1.13c SkillCltDoFunc[1] (0x6FB52230 -> D2Common.#10709 0x6FDA0D40):
     // ORs UNITFLAG_SKSRVDOFUNC (0x40), resolves active-slot bow/crossbow projectile including
     // stat 157 (item_magicarrow -> magicarrow #27, slvl=statVal) and stat 158 (item_explosivearrow -> explodingarrow #41, slvl=statVal).
-    caster.flags = (caster.flags | 0x40) >>> 0
+    setUnitSkSrvDoFuncFlag0x40_113c(this, caster)
     const bowMod = resolveBowArrowModifier0x6FDA0D40(this, caster)
     if (bowMod) {
       const tx = dx === 0 && dy === 0 ? startX + Math.cos(baseAngle) * 10 : targetX
@@ -6421,7 +6521,7 @@ export function spawnMissilesForSkillImpl(
     if (corpseClassId === undefined || corpseClassId < 0) {
       return false
     }
-    caster.flags = (caster.flags | 0x40) >>> 0
+    setUnitSkSrvDoFuncFlag0x40_113c(this, caster)
     if (corpseUnit) {
       corpseUnit.states.add(104)
     }
@@ -7013,7 +7113,7 @@ export function spawnMissilesForSkillImpl(
         return false
       }
     }
-    caster.flags = (caster.flags | 0x40) >>> 0
+    setUnitSkSrvDoFuncFlag0x40_113c(this, caster)
     spawnBloodParticles0x6FAFC500(this, bestCorpse, 5, false)
     return true
   }
@@ -7179,7 +7279,7 @@ export function spawnMissilesForSkillImpl(
     if (!bestCorpse || !hasMonStats2Flag(bestCorpse.classId, MONSTATS2_FLAGINDEX.SOFT)) {
       return false
     }
-    caster.flags = (caster.flags | 0x40) >>> 0
+    setUnitSkSrvDoFuncFlag0x40_113c(this, caster)
     bestCorpse.states.add(104)
     bestCorpse.states.add(118)
     const freePos = findFreePlacementCell113c(this, bestCorpse.x, bestCorpse.y)
@@ -7568,7 +7668,7 @@ export function spawnMissilesForSkillImpl(
     )
     m.vx = 0
     m.vy = 0
-    caster.flags = (caster.flags | 0x40) >>> 0
+    setUnitSkSrvDoFuncFlag0x40_113c(this, caster)
     return true
   }
 
@@ -7641,7 +7741,7 @@ export function spawnMissilesForSkillImpl(
     if (!cltStSucceeds113c(this, caster, 253)) {
       return false
     }
-    caster.flags = (caster.flags | 0x40) >>> 0
+    setUnitSkSrvDoFuncFlag0x40_113c(this, caster)
     return true
   }
 
@@ -7899,7 +7999,7 @@ export function spawnMissilesForSkillImpl(
     // 2) Spawns 'impfireball' with params.dwFlags = 0x420 (lobClampRange: true -> distance-clamped Range).
     // 3) Reads cltcalc2 (+0x118 = 0) + caster's mounted altitude (0x6FB77EC0), computes integer
     //    velZ = trunc(-posZ / remRange) (fallback -trunc(posZ / 2)), and executes initial 1-tick Z step (0x6FB77FB0).
-    caster.flags = (caster.flags | 0x40) >>> 0
+    setUnitSkSrvDoFuncFlag0x40_113c(this, caster)
     if (pathTargetX === 0 && pathTargetY === 0) {
       return false
     }
@@ -8388,7 +8488,7 @@ export function stepBladeFuryDo0x6FAF13A0(
   targetY: number,
   skillLevel: number,
 ): boolean {
-  caster.flags = (caster.flags & ~0x40) >>> 0
+  clearUnitSkSrvDoFuncFlag0x40_113c(world, caster)
   const rem = caster.bladeFuryCooldownParam1 ?? caster.castState?.skillParam1 ?? 0
   if (rem <= 0) {
     const startX = caster.x
@@ -8746,16 +8846,13 @@ export function applySkillCastToUnitImpl(
   }
 
   let wwStepSpeed: number | undefined
+  let wwVelocity: number | undefined
   if (skillId === 151) {
-    // 0x6FB77480..0x6FB774BE: CharStats.WalkVelocity (6 -> 0.375 sub-tiles/tick base for all players)
-    // or MonStats.Velocity (e.g. 10 -> 0.625 for Talic) scaled by stat 67 velocityPercent.
-    const stat67 = unit.velocityPercent ?? (isSelf ? this._self.velocityPercent : 0) ?? 0
-    const monRow = unit.unitType === 'monster' ? MONSTATS_113C_ROWS[unit.classId] : undefined
-    const baseWalk =
-      unit.unitType === 'monster'
-        ? Math.max(1, monRow?.velocity || 6)
-        : 6
-    wwStepSpeed = Math.max(0.0625, (baseWalk * Math.max(25, 100 + stat67)) / 100 / 16)
+    // D2Game SrvSt38 (0x6FC48290 -> 0x6FC648E0 -> D2Common.#10819 0x6FD83110):
+    // WalkVelocity (6 -> 1536 fp8) / MonStats.Velocity scaled by max(25, stat67 + effItemFrw), no +50% Run bonus.
+    const wwVel = resolveWhirlwindStepSpeed113c(this, unit)
+    wwStepSpeed = wwVel.stepSpeed
+    wwVelocity = wwVel.dwVelocity
   }
 
   if (isChargeInPlace) {
@@ -8780,7 +8877,7 @@ export function applySkillCastToUnitImpl(
       const runVel = resolveLeapRunVelocity0x6FB75F82(unit) ?? 9
       leapParams = computeLeapTrajectoryParams113c(octDist, runVel > 0 ? runVel : 1)
     } else if (skillId === 107 || skillId === 352) {
-      const stat67 = unit.velocityPercent ?? (isSelf ? this._self.velocityPercent : 0) ?? 0
+      const stat67 = resolveChargeStat67_113c(this, unit)
       const monRow = unit.unitType === 'monster' ? MONSTATS_113C_ROWS[unit.classId] : undefined
       const baseRun =
         unit.unitType === 'monster'
@@ -8864,6 +8961,7 @@ export function applySkillCastToUnitImpl(
       ? {
           whirlwindBaseDir64: unit.direction,
           chargeStepSpeed: wwStepSpeed ?? 0.375,
+          ...(wwVelocity !== undefined ? { chargeVelocity: wwVelocity } : {}),
         }
       : {}),
     ...(leapParams !== undefined

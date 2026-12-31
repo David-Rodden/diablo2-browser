@@ -89,7 +89,9 @@ export interface D2OnlineFlow {
   createGame(spec: GameCreateSpec): Promise<void>
   joinGame(name: string, password?: string): Promise<GameServerAdapter>
   enterChat(): Promise<void>
-  joinChannel(channel: string): Promise<void>
+  joinChannel(channel: string, flags?: number): Promise<void>
+  leaveChat?(): Promise<void>
+  notifyJoin?(gameName: string, password?: string): Promise<void>
   sendChannelChat(text: string): Promise<void>
   sendChat(text: string): Promise<void>
   onChannelEvent(cb: (ev: ChatEvent) => void): () => void
@@ -884,10 +886,32 @@ export function createD2OnlineFlow(config: D2OnlineConfig): D2OnlineFlow {
       await exchange('bncs', () => session.enterChat(selectedCharName))
     },
 
-    async joinChannel(channel: string): Promise<void> {
+    async joinChannel(channel: string, flags?: number): Promise<void> {
       const session = requireBncs('joinChannel')
       try {
-        session.joinChannel(channel)
+        session.joinChannel(channel, flags)
+      } catch (err) {
+        const info = classifyExchangeFailure('bncs', err)
+        if (info) onConnectionLost(info)
+        throw err
+      }
+    },
+
+    async leaveChat(): Promise<void> {
+      const session = requireBncs('leaveChat')
+      try {
+        session.leaveChat()
+      } catch (err) {
+        const info = classifyExchangeFailure('bncs', err)
+        if (info) onConnectionLost(info)
+        throw err
+      }
+    },
+
+    async notifyJoin(gameName: string, password = ''): Promise<void> {
+      const session = requireBncs('notifyJoin')
+      try {
+        session.notifyJoin(gameName, password)
       } catch (err) {
         const info = classifyExchangeFailure('bncs', err)
         if (info) onConnectionLost(info)

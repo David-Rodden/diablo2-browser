@@ -14,6 +14,7 @@ import {
   removeStaleModalOverlayById,
 } from '../ui/dom-overlay.ts'
 import type { PluginHost, PluginHostToolbarPort } from './plugin-host.ts'
+import { tPluginMenu } from './plugin-menu-i18n.ts'
 import { buildPluginMenuViewModel } from './plugin-menu-model.ts'
 
 export interface PluginMenuOptions {
@@ -21,6 +22,7 @@ export interface PluginMenuOptions {
   readonly toolbar?: PluginHostToolbarPort | null | undefined
   readonly container?: HTMLElement | null | undefined
   readonly onOpen?: (() => void) | undefined
+  readonly confirmFn?: ((message: string) => boolean) | undefined
 }
 
 export class PluginMenu {
@@ -28,6 +30,7 @@ export class PluginMenu {
   private readonly toolbar: PluginHostToolbarPort | null
   private readonly container: HTMLElement | null
   private readonly onOpen: (() => void) | null
+  private readonly confirmFn: (message: string) => boolean
   private readonly unsubHost: () => void
   private readonly unsubLang: () => void
   private overlayEl: HTMLElement | null = null
@@ -63,6 +66,12 @@ export class PluginMenu {
     this.host = options.host
     this.toolbar = options.toolbar ?? null
     this.onOpen = options.onOpen ?? null
+    this.confirmFn =
+      options.confirmFn ??
+      ((msg: string) =>
+        typeof window !== 'undefined' && typeof window.confirm === 'function'
+          ? window.confirm(msg)
+          : true)
     this.container =
       options.container !== undefined
         ? options.container
@@ -581,6 +590,7 @@ export class PluginMenu {
     resetBtn.id = 'd2-plugin-menu-reset'
     resetBtn.className = 'd2-plugin-card__action'
     resetBtn.addEventListener('click', () => {
+      if (!this.confirmFn(tPluginMenu('pluginMenu.confirmResetAll', getGameLang()))) return
       void this.host.resetAllToDefaults()
     })
     footer.appendChild(resetBtn)

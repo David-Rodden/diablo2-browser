@@ -26,6 +26,10 @@ import { dirname, resolve } from 'node:path'
 export interface AdminAuditEntry {
   readonly ts: string
   readonly actor: string
+  /** Authenticated RBAC role when emitted by an authenticated admin request (optional for legacy NDJSON lines and `'system'` entries). */
+  readonly role?: string | undefined
+  /** Optional required RBAC permission recorded on authorization denials. */
+  readonly requiredPermission?: string | undefined
   readonly method: string
   readonly path: string
   readonly params: Record<string, unknown>
@@ -37,12 +41,19 @@ export interface AdminAuditEntry {
 export interface AdminAuditAppendInput {
   readonly ts?: string | undefined
   readonly actor: string
+  readonly role?: string | undefined
+  readonly requiredPermission?: string | undefined
   readonly method: string
   readonly path: string
   readonly params?: Readonly<Record<string, unknown>> | undefined
   readonly ok: boolean
   readonly statusCode: number
   readonly summary: string
+}
+
+export interface AdminAuditLogOptions {
+  /** Best-effort post-fsync hook (e.g. SQLite `audit_log` mirror for Litestream replication). */
+  readonly onAppended?: ((entry: AdminAuditEntry) => void) | undefined
 }
 
 export const DEFAULT_AUDIT_READ_LIMIT = 100
@@ -190,6 +201,8 @@ function isValidAuditEntry(value: unknown): value is AdminAuditEntry {
   return (
     typeof value.ts === 'string' &&
     typeof value.actor === 'string' &&
+    (value.role === undefined || typeof value.role === 'string') &&
+    (value.requiredPermission === undefined || typeof value.requiredPermission === 'string') &&
     typeof value.method === 'string' &&
     typeof value.path === 'string' &&
     isPlainObject(value.params) &&
@@ -230,21 +243,33 @@ async function readExactRange(
 export class AdminAuditLog {
   readonly filePath: string
   private readonly dirPath: string
+  private readonly onAppended?: ((entry: AdminAuditEntry) => void) | undefined
   private tail: Promise<void> = Promise.resolve()
 
-  constructor(filePath: string) {
+  constructor(filePath: string, options?: AdminAuditLogOptions) {
     if (typeof filePath !== 'string' || filePath.trim().length === 0) {
       throw new RangeError('AdminAuditLog requires a non-empty filePath')
     }
     this.filePath = resolve(filePath.trim())
     this.dirPath = dirname(this.filePath)
+    this.onAppended = options?.onAppended
   }
 
   /** Appends and `fsync`s a single sanitized JSONL audit entry in strict FIFO order. */
   append(input: AdminAuditAppendInput): Promise<AdminAuditEntry> {
+    const sanitizedRole =
+      input.role !== undefined ? sanitizeAuditText(input.role, 32) : ''
+    const sanitizedRequiredPermission =
+      input.requiredPermission !== undefined
+        ? sanitizeAuditText(input.requiredPermission, 64)
+        : ''
     const entry: AdminAuditEntry = {
       ts: sanitizeAuditText(input.ts ?? new Date().toISOString(), 64),
       actor: sanitizeAuditText(input.actor || 'admin', 64) || 'admin',
+      ...(sanitizedRole.length > 0 ? { role: sanitizedRole } : {}),
+      ...(sanitizedRequiredPermission.length > 0
+        ? { requiredPermission: sanitizedRequiredPermission }
+        : {}),
       method: sanitizeAuditText(input.method.toUpperCase(), 16) || 'POST',
       path: sanitizeAuditText(input.path.split('?')[0] ?? '/', 256) || '/',
       params: sanitizeAuditParams(input.params),
@@ -279,6 +304,21 @@ export class AdminAuditLog {
         await handle.sync()
       } finally {
         await handle.close()
+      }
+      if (this.onAppended !== undefined) {
+        try {
+          const hookResult: unknown = this.onAppended(entry)
+          if (
+            hookResult !== null &&
+            (typeof hookResult === 'object' || typeof hookResult === 'function') &&
+            'then' in hookResult &&
+            typeof (hookResult as PromiseLike<unknown>).then === 'function'
+          ) {
+            void Promise.resolve(hookResult).catch(() => {})
+          }
+        } catch {
+          // Best-effort secondary mirror (e.g. SQLite) must never break primary fsynced JSONL durability.
+        }
       }
       return entry
     }

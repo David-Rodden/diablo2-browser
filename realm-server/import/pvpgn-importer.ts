@@ -47,8 +47,14 @@ import {
   type RealmCharacterMeta,
   type RealmFileTime113c,
   type RealmLadderStoredEntry,
+  type RealmStorage,
 } from '../../src/server-host/index.ts'
 import { FileRealmStorage } from '../storage/file-storage.ts'
+import {
+  SqliteRealmStorage,
+  canonicalizeDirectoryPath,
+  canonicalizeSqliteDatabasePath,
+} from '../storage/sqlite-storage.ts'
 
 export const PVPGN_CHARINFO_MAGIC = 0x12345678
 export const PVPGN_CHARINFO_VERSION = 0x00010000
@@ -168,6 +174,8 @@ export interface PvpgnImportProgressEvent {
 export interface PvpgnImportOptions {
   readonly pvpgnDir: string
   readonly outDir: string
+  readonly storage?: 'file' | 'sqlite' | undefined
+  readonly sqlitePath?: string | undefined
   readonly dryRun?: boolean | undefined
   readonly seasonStart?: RealmFileTime113c | undefined
   readonly nowMs?: number | undefined
@@ -937,6 +945,19 @@ function isSameOrSubPath(candidate: string, ancestor: string): boolean {
 }
 
 /**
+ * Canonical location of a read-only source directory, for overlap comparison only. A source that
+ * cannot be canonicalized (for example because it is not a directory) keeps its lexical path: the
+ * import then simply finds nothing to read, as it always has.
+ */
+function canonicalizeSourceDirForComparison(dirPath: string, label: string): string {
+  try {
+    return canonicalizeDirectoryPath(dirPath, label)
+  } catch {
+    return dirPath
+  }
+}
+
+/**
  * Imports a PvPGN directory tree (`var/{users,charsave,charinfo,ladders}`) into a
  * `FileRealmStorage` layout without modifying anything in `pvpgnDir`.
  * When `dryRun: true`, performs full validation and produces the exact report while writing zero files.
@@ -944,17 +965,85 @@ function isSameOrSubPath(candidate: string, ancestor: string): boolean {
 export async function importPvpgnDirectory(
   options: PvpgnImportOptions,
 ): Promise<PvpgnImportReport> {
+  if (
+    typeof options.pvpgnDir !== 'string' ||
+    options.pvpgnDir.trim().length === 0 ||
+    options.pvpgnDir.includes('\0')
+  ) {
+    throw new RealmDomainError('BAD_REQUEST', 'pvpgnDir must be a non-empty path', 400)
+  }
+  if (
+    typeof options.outDir !== 'string' ||
+    options.outDir.trim().length === 0 ||
+    options.outDir.includes('\0')
+  ) {
+    throw new RealmDomainError('BAD_REQUEST', 'outDir must be a non-empty path', 400)
+  }
+  if (
+    options.sqlitePath !== undefined &&
+    (typeof options.sqlitePath !== 'string' ||
+      options.sqlitePath.trim().length === 0 ||
+      options.sqlitePath.includes('\0'))
+  ) {
+    throw new RealmDomainError('BAD_REQUEST', 'sqlitePath must be a non-empty path', 400)
+  }
   const pvpgnDir = resolve(options.pvpgnDir)
   const outDir = resolve(options.outDir)
+  const storageKind = options.storage ?? 'file'
+  if (storageKind !== 'file' && storageKind !== 'sqlite') {
+    throw new RealmDomainError(
+      'BAD_REQUEST',
+      `Unsupported PvPGN importer storage backend "${String(storageKind)}" (expected "file" or "sqlite")`,
+      400,
+    )
+  }
+  const resolvedSqlitePath =
+    storageKind === 'sqlite'
+      ? resolve(options.sqlitePath ?? join(outDir, 'realm.sqlite'))
+      : undefined
   const dryRun = options.dryRun === true
   const varRoot = await resolvePvpgnVarRoot(pvpgnDir)
 
-  if (!dryRun && (isSameOrSubPath(outDir, pvpgnDir) || isSameOrSubPath(outDir, varRoot))) {
-    throw new RealmDomainError(
-      'BAD_REQUEST',
-      'outDir must not equal or be nested inside the read-only pvpgnDir source tree',
-      400,
-    )
+  // Directories are resolved to their canonical location (a symlinked `outDir` / `pvpgnDir` is
+  // followed, not rejected); only the SQLite file and its sidecars must be regular files. Writes
+  // go to the canonical location, and the source-tree guard compares both spellings.
+  let targetDataDir = outDir
+  let targetSqlitePath = resolvedSqlitePath
+  if (!dryRun) {
+    const realPvpgnDir = canonicalizeSourceDirForComparison(pvpgnDir, 'pvpgnDir')
+    const realVarRoot = canonicalizeSourceDirForComparison(varRoot, 'pvpgnDir')
+    if (storageKind === 'file') {
+      const realOutDir = canonicalizeDirectoryPath(outDir, 'outDir')
+      if (
+        isSameOrSubPath(outDir, pvpgnDir) ||
+        isSameOrSubPath(outDir, varRoot) ||
+        isSameOrSubPath(realOutDir, realPvpgnDir) ||
+        isSameOrSubPath(realOutDir, realVarRoot)
+      ) {
+        throw new RealmDomainError(
+          'BAD_REQUEST',
+          'outDir must not equal or be nested inside the read-only pvpgnDir source tree',
+          400,
+        )
+      }
+      targetDataDir = realOutDir
+    }
+    if (resolvedSqlitePath !== undefined) {
+      const realSqlitePath = canonicalizeSqliteDatabasePath(resolvedSqlitePath, 'sqlitePath')
+      if (
+        isSameOrSubPath(resolvedSqlitePath, pvpgnDir) ||
+        isSameOrSubPath(resolvedSqlitePath, varRoot) ||
+        isSameOrSubPath(realSqlitePath, realPvpgnDir) ||
+        isSameOrSubPath(realSqlitePath, realVarRoot)
+      ) {
+        throw new RealmDomainError(
+          'BAD_REQUEST',
+          'sqlitePath must not equal or be nested inside the read-only pvpgnDir source tree',
+          400,
+        )
+      }
+      targetSqlitePath = realSqlitePath
+    }
   }
 
   const seasonStart: RealmFileTime113c = options.seasonStart ?? { lo: 0, hi: 0 }
@@ -967,16 +1056,27 @@ export async function importPvpgnDirectory(
   const charinfoDir = join(varRoot, 'charinfo')
   const laddersDir = join(varRoot, 'ladders')
 
-  const storage = dryRun
-    ? null
-    : new FileRealmStorage({
-        dataDir: outDir,
-        maxBackupsPerChar: options.maxBackupsPerChar,
-        tables,
-      })
-  if (storage !== null) {
-    await storage.init(`pvpgn-import-${process.pid}-${nowMs}`, { hydrateSessions: false })
-  }
+  let storage: RealmStorage | null = null
+  try {
+    if (!dryRun) {
+      if (targetSqlitePath !== undefined) {
+        const sqliteStorage = new SqliteRealmStorage({
+          sqlitePath: targetSqlitePath,
+          maxBackupsPerChar: options.maxBackupsPerChar,
+          tables,
+        })
+        storage = sqliteStorage
+        await sqliteStorage.init(`pvpgn-import-${process.pid}-${nowMs}`)
+      } else {
+        const fileStorage = new FileRealmStorage({
+          dataDir: targetDataDir,
+          maxBackupsPerChar: options.maxBackupsPerChar,
+          tables,
+        })
+        storage = fileStorage
+        await fileStorage.init(`pvpgn-import-${process.pid}-${nowMs}`, { hydrateSessions: false })
+      }
+    }
 
   const issues: PvpgnImportIssue[] = []
   const orphanSaves: string[] = []
@@ -1485,6 +1585,9 @@ export async function importPvpgnDirectory(
     corruptSaves,
     issues,
   }
+  } finally {
+    storage?.close?.()
+  }
 }
 
 // ─── CLI Entrypoint (only when executed directly) ────────────────────────────
@@ -1492,26 +1595,72 @@ export async function importPvpgnDirectory(
 function parseCliArgs(argv: readonly string[]): PvpgnImportOptions | null {
   let pvpgnDir = ''
   let outDir = ''
+  let storage: 'file' | 'sqlite' = 'file'
+  let sqlitePath: string | undefined
   let dryRun = false
   let seasonStartSec: number | undefined
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
-    if (arg === '--dry-run') {
+    if (arg === '--help' || arg === '-h') {
+      return null
+    } else if (arg === '--dry-run') {
       dryRun = true
-    } else if ((arg === '--pvpgn' || arg === '--in') && i + 1 < argv.length) {
+    } else if (arg === '--pvpgn' || arg === '--in') {
+      if (i + 1 >= argv.length || argv[i + 1]!.startsWith('-')) return null
       pvpgnDir = argv[++i]!
-    } else if (arg === '--out' && i + 1 < argv.length) {
+    } else if (arg.startsWith('--pvpgn=')) {
+      pvpgnDir = arg.slice('--pvpgn='.length)
+    } else if (arg.startsWith('--in=')) {
+      pvpgnDir = arg.slice('--in='.length)
+    } else if (arg === '--out') {
+      if (i + 1 >= argv.length || argv[i + 1]!.startsWith('-')) return null
       outDir = argv[++i]!
-    } else if (arg === '--season-start-unix' && i + 1 < argv.length) {
-      seasonStartSec = Number(argv[++i]!)
-    } else if (arg === '--help' || arg === '-h') {
+    } else if (arg.startsWith('--out=')) {
+      outDir = arg.slice('--out='.length)
+    } else if (arg.startsWith('--storage=')) {
+      const val = arg.slice('--storage='.length)
+      if (val !== 'file' && val !== 'sqlite') return null
+      storage = val
+    } else if (arg === '--storage') {
+      if (i + 1 >= argv.length || argv[i + 1]!.startsWith('-')) return null
+      const val = argv[++i]!
+      if (val !== 'file' && val !== 'sqlite') return null
+      storage = val
+    } else if (arg.startsWith('--sqlite-path=')) {
+      sqlitePath = arg.slice('--sqlite-path='.length)
+    } else if (arg === '--sqlite-path') {
+      if (i + 1 >= argv.length || argv[i + 1]!.startsWith('-')) return null
+      sqlitePath = argv[++i]!
+    } else if (arg === '--season-start-unix') {
+      if (i + 1 >= argv.length) return null
+      const raw = argv[++i]!
+      if (raw.trim().length === 0 || (raw.startsWith('-') && !Number.isFinite(Number(raw)))) {
+        return null
+      }
+      seasonStartSec = Number(raw)
+    } else if (arg.startsWith('--season-start-unix=')) {
+      const raw = arg.slice('--season-start-unix='.length)
+      if (raw.trim().length === 0) return null
+      seasonStartSec = Number(raw)
+    } else {
       return null
     }
   }
-  if (pvpgnDir.length === 0 || outDir.length === 0) return null
+  if (pvpgnDir.length === 0) return null
+  if (sqlitePath !== undefined && storage !== 'sqlite') return null
+  if (sqlitePath !== undefined && sqlitePath.trim().length === 0) return null
+  if (outDir.length === 0) {
+    if (storage === 'sqlite' && sqlitePath !== undefined && sqlitePath.length > 0) {
+      outDir = resolve(sqlitePath, '..')
+    } else {
+      return null
+    }
+  }
   return {
     pvpgnDir,
     outDir,
+    storage,
+    ...(sqlitePath !== undefined ? { sqlitePath } : {}),
     dryRun,
     ...(seasonStartSec !== undefined && Number.isFinite(seasonStartSec)
       ? { seasonStart: unixSecondsToWindowsFileTime(seasonStartSec) }
@@ -1529,7 +1678,7 @@ if (isDirectCli) {
   const opts = parseCliArgs(process.argv.slice(2))
   if (opts === null) {
     process.stderr.write(
-      'Usage: pvpgn-importer.ts --pvpgn <pvpgnDir> --out <dataDir> [--dry-run] [--season-start-unix <sec>]\n',
+      'Usage: pvpgn-importer.ts --pvpgn <pvpgnDir> --out <dataDir> [--storage=file|sqlite] [--sqlite-path=<path>] [--dry-run] [--season-start-unix <sec>]\n',
     )
     process.exitCode = 2
   } else {

@@ -63,6 +63,7 @@ export interface SessionLevelNavigationHost {
   readonly predictor: LocalMovementPredictor
   readonly interpolator: RemoteEntityInterpolator
   readonly audioRuntime: AudioRuntime113c
+  readonly commandMapper?: { readonly assists?: { cancelPending?(): void } } | undefined
   readonly pingMs: number
   levelView?: LevelView | null | undefined
   phaseValue: OnlineSessionPhase
@@ -729,6 +730,7 @@ export function syncActiveAreaFromPlayerPosition(
       if (prevAreaId > 0 && (playerSubX !== 0 || playerSubY !== 0)) {
         host.world.pruneStaleUnitsOutsideArea(playerSubX, playerSubY)
         host.pruneMissingInterpolatorEntities()
+        host.commandMapper?.assists?.cancelPending?.()
       }
       // Keep knownAreaIds bounded to active + revealed areas (+ immediate previous area + gate neighbours)
       host.knownAreaIds.clear()
@@ -772,6 +774,9 @@ export function syncActiveAreaFromPlayerPosition(
       }
     }
   } else if (host.world.areaId > 0 && host.world.areaId !== host.lastSyncedAreaId) {
+    if (host.lastSyncedAreaId > 0) {
+      host.commandMapper?.assists?.cancelPending?.()
+    }
     host.lastSyncedAreaId = host.world.areaId
     host.knownAreaIds.add(host.world.areaId)
     host.audioRuntime.enterLevel(
@@ -1230,11 +1235,11 @@ export function enforceActiveInteractionRange113c(host: SessionLevelNavigationHo
       if (stashObjects.length > 0) {
         validStash = stashObjects.some((obj) =>
           isObjectInInteractRange113c(
-            Math.round(selfX),
-            Math.round(selfY),
+            Math.trunc(selfX),
+            Math.trunc(selfY),
             2,
-            Math.round(obj.x),
-            Math.round(obj.y),
+            Math.trunc(obj.x),
+            Math.trunc(obj.y),
             267,
           ),
         )

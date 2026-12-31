@@ -12,13 +12,16 @@
  *      `REALM_SERVER_SESSION_RESUME_GRACE_MS`, `REALM_SERVER_MAX_RESUME_BUFFER_FRAMES`,
  *      `REALM_SERVER_MAX_RESUME_BUFFER_BYTES`, `REALM_SERVER_WORLD_EVENT_SCOPE`,
  *      `REALM_SERVER_SOJ_THRESHOLD_MIN`, `REALM_SERVER_SOJ_THRESHOLD_MAX`,
- *      `REALM_SERVER_MOTD`, `REALM_SERVER_MAX_FRIENDS`, `REALM_SERVER_MAX_SQUELCHED`)
+ *      `REALM_SERVER_MOTD`, `REALM_SERVER_MAX_FRIENDS`, `REALM_SERVER_MAX_SQUELCHED`,
+ *      `REALM_ADMIN_HOST`, `REALM_ADMIN_PORT`, `REALM_ADMIN_TOKEN`, `REALM_ADMIN_ACCOUNTS_FILE`,
+ *      `REALM_ADMIN_ALLOW_NON_LOCALHOST`)
  *   3. CLI flags (`--host=`, `--port=`, `--data-dir=`, `--drlg-dir=`, `--tls-cert=`, `--tls-key=`,
  *      `--tls-ca=`, `--dev-no-tls`, `--cors-origin=`, `--trust-proxy`, `--log-level=`,
  *      `--max-games-per-worker=`, `--max-workers=`, `--worker-mode=`, `--enable-bnet-events`,
  *      `--session-resume-grace-ms=`, `--max-resume-buffer-frames=`, `--max-resume-buffer-bytes=`,
  *      `--world-event-scope=`, `--soj-threshold-min=`, `--soj-threshold-max=`,
- *      `--motd=`, `--max-friends=`, `--max-squelched=`)
+ *      `--motd=`, `--max-friends=`, `--max-squelched=`, `--admin-host=`, `--admin-port=`,
+ *      `--admin-token=`, `--admin-accounts-file=`, `--allow-non-localhost-admin`)
  *
  * Strictly erasable TypeScript (Boundary Rule 13).
  */
@@ -28,16 +31,38 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AdminServerConfigInput } from './admin/index.ts'
 import type {
+  RealmClusterClientTlsConfig,
+  RealmClusterConfigInput,
   RealmServerConfigInput,
+  RealmServerRole,
+  RealmStorageBackend,
   RealmTlsConfig,
+  RealmTlsPathConfig,
   RealmWorkerMode,
   RealmWorldEventScope,
   RealmWorldEventsConfigInput,
 } from './config.ts'
+import { startGameNode } from './game-node.ts'
 import type { RealmLogLevel } from './logger.ts'
 import { startRealmServer } from './server.ts'
 
 export {
+  CLUSTER_NODE_ID_PATTERN,
+  CLUSTER_REGION_PATTERN,
+  DEFAULT_CLUSTER_HEARTBEAT_INTERVAL_MS,
+  DEFAULT_CLUSTER_HEARTBEAT_TIMEOUT_MS,
+  DEFAULT_CLUSTER_HOST,
+  DEFAULT_CLUSTER_LEASE_RENEW_INTERVAL_MS,
+  DEFAULT_CLUSTER_LEASE_SAFETY_MARGIN_MS,
+  DEFAULT_CLUSTER_LEASE_TTL_MS,
+  DEFAULT_CLUSTER_MAX_CONNECTIONS,
+  DEFAULT_CLUSTER_PORT,
+  DEFAULT_CLUSTER_RECONNECT_BASE_DELAY_MS,
+  DEFAULT_CLUSTER_RECONNECT_MAX_DELAY_MS,
+  DEFAULT_CLUSTER_REGION,
+  DEFAULT_CLUSTER_RPC_TIMEOUT_MS,
+  DEFAULT_CONFIG_SQLITE_BUSY_TIMEOUT_MS,
+  DEFAULT_CONFIG_SQLITE_WAL_AUTOCHECKPOINT,
   DEFAULT_DRLG_BUNDLE_DIR,
   DEFAULT_MAX_CONSECUTIVE_WORKER_CRASHES,
   DEFAULT_MAX_GAMES_PER_WORKER,
@@ -46,6 +71,8 @@ export {
   DEFAULT_REALM_HOST,
   DEFAULT_REALM_LIMITS,
   DEFAULT_REALM_PORT,
+  DEFAULT_REALM_ROLE,
+  DEFAULT_REALM_STORAGE_BACKEND,
   DEFAULT_SESSION_RESUME_GRACE_MS,
   DEFAULT_SOJ_THRESHOLD_MAX,
   DEFAULT_SOJ_THRESHOLD_MIN,
@@ -53,15 +80,25 @@ export {
   DEFAULT_WORKER_HEALTHY_RESET_MS,
   DEFAULT_WORLD_EVENTS_CONFIG,
   DEFAULT_WORLD_EVENT_SCOPE,
+  MAX_CLUSTER_SECRET_LENGTH,
+  MAX_CONFIG_SQLITE_WAL_AUTOCHECKPOINT,
   MAX_SOJ_THRESHOLD_DELTA,
+  MIN_CLUSTER_SECRET_LENGTH,
   isLoopbackBindHost,
   resolveRealmServerConfig,
+  type RealmClusterClientTlsConfig,
+  type RealmClusterConfig,
+  type RealmClusterConfigInput,
   type RealmLimitsConfig,
   type RealmRateBucketConfig,
   type RealmRateLimitConfig,
   type RealmServerConfig,
   type RealmServerConfigInput,
+  type RealmServerRole,
+  type RealmStorageBackend,
   type RealmTlsConfig,
+  type RealmTlsInlineConfig,
+  type RealmTlsPathConfig,
   type RealmWorkerMode,
   type RealmWorldEventBucketKey,
   type RealmWorldEventScope,
@@ -77,10 +114,120 @@ export {
 } from './s2c-retransmit-buffer.ts'
 export {
   MAX_DRLG_DECOMPRESSED_BYTES,
+  SYNTHETIC_DRLG_HASH,
+  computeDrlgBundleHash,
+  computeDrlgDirHash,
   loadSharedDrlgBundle,
   toDrlgBundleData,
   type SharedDrlgBundle,
 } from './drlg-loader.ts'
+export {
+  CLUSTER_AUTH_TIMEOUT_MS,
+  CLUSTER_BOOT_ID_RE,
+  CLUSTER_CLOSE_AUTH_FAILED,
+  CLUSTER_CLOSE_DRLG_MISMATCH,
+  CLUSTER_CLOSE_HEARTBEAT_TIMEOUT,
+  CLUSTER_CLOSE_PROTOCOL_ERROR,
+  CLUSTER_CLOSE_REPLACED,
+  CLUSTER_CLOSE_SHUTDOWN,
+  CLUSTER_NODE_ID_RE,
+  CLUSTER_NONCE_BYTES,
+  CLUSTER_PROTOCOL_VERSION,
+  CLUSTER_REGION_RE,
+  MAX_CLUSTER_AUTH_SKEW_MS,
+  MAX_CLUSTER_FRAME_BYTES,
+  computeNodeRegisterMac,
+  computeServerAckMac,
+  deserializeClusterRpcError,
+  encodeClusterMessage,
+  generateClusterNonce,
+  isValidClusterBootId,
+  isValidClusterNodeId,
+  isValidClusterRegion,
+  isValidDrlgHash,
+  parseClusterMessage,
+  serializeClusterRpcError,
+  verifyNodeRegisterMac,
+  verifyServerAckMac,
+  type ClusterAuthChallengeMessage,
+  type ClusterNodeRegisterMessage,
+  type ClusterNodeState,
+  type ClusterNodeStatsResponse,
+  type ClusterNodeStatusSnapshot,
+  type ClusterRegisterErrCode,
+  type ClusterRegisterErrMessage,
+  type ClusterRegisterOkMessage,
+  type ClusterRpcErrorPayload,
+  type ClusterWireMessage,
+  type ControlToNodeRpcMap,
+  type ControlToNodeRpcMethod,
+  type ControlToNodeRpcRequest,
+  type ControlToNodeRpcResponse,
+  type NodeHeartbeatEventPayload,
+  type NodeInGameWhisperEventPayload,
+  type NodeRegisterMacInput,
+  type NodeToControlEventMessage,
+  type NodeToControlEventPayload,
+  type NodeToControlRpcMap,
+  type NodeToControlRpcMethod,
+  type NodeToControlRpcRequest,
+  type NodeToControlRpcResponse,
+  type RemoteJoinAcceptPayload,
+  type RemoteRenewLeaseErrorCode,
+  type RemoteRenewLeaseItem,
+  type RemoteRenewLeaseItemResult,
+  type RemoteRenewLeasesRequest,
+  type RemoteRenewLeasesResponse,
+  type RemoteSaveCharRequest,
+  type RemoteSaveCharResponse,
+  type ServerAckMacInput,
+} from './node-protocol.ts'
+export {
+  ControlHub,
+  type ControlHubHandlers,
+  type ControlHubListenInfo,
+  type ControlHubOptions,
+} from './control-hub.ts'
+export {
+  CONTROL_LINK_TLS_FAILURE_LOG_MESSAGE,
+  startGameNode,
+  type GameNodeBookkeepingSnapshot,
+  type GameNodeHandle,
+  type GameNodeRegisterError,
+} from './game-node.ts'
+export {
+  DEFAULT_SQLITE_BUSY_TIMEOUT_MS,
+  DEFAULT_SQLITE_WAL_AUTOCHECKPOINT,
+  MAX_SQLITE_WAL_AUTOCHECKPOINT,
+  SqliteRealmStorage,
+  openNodeSqliteDatabase,
+  runImmediateTransaction,
+  type SqliteAuditMirrorEntry,
+  type SqliteIntegrityCheckResult,
+  type SqliteRealmStorageInitResult,
+  type SqliteRealmStorageOptions,
+} from './storage/sqlite-storage.ts'
+export {
+  CURRENT_SQLITE_SCHEMA_VERSION,
+  MIGRATION_V001_NAME,
+  MIGRATION_V001_SQL,
+  MIGRATION_V001_VERSION,
+  SQLITE_MIGRATIONS,
+  applyMigrationV001,
+  getSqliteUserVersion,
+  runSqliteMigrations,
+  type RunSqliteMigrationsResult,
+  type SqliteMigration,
+} from './storage/migrations/index.ts'
+export {
+  ALL_STORAGE_MIGRATION_TABLES,
+  migrateFileToSqlite,
+  type MigrateStorageOptions,
+  type StorageMigrationCounts,
+  type StorageMigrationDirection,
+  type StorageMigrationReport,
+  type StorageMigrationTable,
+} from './import/migrate-file-to-sqlite.ts'
 export {
   RealmLogger,
   createRealmLogger,
@@ -117,6 +264,7 @@ export {
 } from './scheduler.ts'
 export {
   GameManager,
+  MAX_PENDING_INGAME_WHISPERS,
   type AdminForceCloseRoomOptions,
   type AdminForceCloseRoomResult,
   type AdminHoldAcquireResult,
@@ -125,9 +273,10 @@ export {
   type AdminRoomPlayerView,
   type AdminRoomSummary,
   type GamePresenceChangeEvent,
+  type InGameWhisperEvent,
 } from './game-manager.ts'
 export { ChatWsServer, type ChatWsServerOptions } from './chat-ws.ts'
-export { GameWsServer } from './game-ws.ts'
+export { GameWsServer, type GameWsBackend, type GameWsServerOptions } from './game-ws.ts'
 export {
   startRealmServer,
   type RealmBanDisconnectResult,
@@ -148,6 +297,7 @@ export {
   type MainToWorkerMessage,
   type TickLatencyHistogramSnapshot,
   type WorkerGameRuntimeInfo,
+  type WorkerInGameWhisperEvent,
   type WorkerPlayerRuntimeInfo,
   type WorkerRealmCallbackPayload,
   type WorkerSojSoldEvent,
@@ -185,6 +335,7 @@ export {
   type WorldEventRoomGateway,
   type WorldEventRoomInfo,
   type WorldEventSingleRoomTriggerResult,
+  type WorldEventStore,
   type WorldEventStoreReadResult,
   type WorldEventTriggerBatchResult,
   type WorldEventTriggerRoomOptions,
@@ -192,37 +343,107 @@ export {
   type WorldEventsStatusSnapshot,
 } from './world-events.ts'
 export {
+  ADMIN_ID_RE,
+  ADMIN_PERMISSIONS,
+  ADMIN_PERMISSION_SET,
+  ADMIN_ROLES,
+  ADMIN_ROLE_PERMISSIONS,
+  ADMIN_SCRYPT_KEY_BYTES,
+  ADMIN_SCRYPT_SALT_BYTES,
   ADMIN_SECURITY_HEADERS,
   AdminAuditLog,
+  AdminAuthBusyError,
+  AdminAuthenticator,
   DEFAULT_ADMIN_ACTOR_HEADER,
   DEFAULT_ADMIN_HOST,
   DEFAULT_ADMIN_MAX_FAILED_AUTH_PER_MINUTE,
+  DEFAULT_ADMIN_MAX_FAILED_AUTH_PER_PRINCIPAL_PER_MINUTE,
   DEFAULT_ADMIN_MAX_JSON_BODY_BYTES,
   DEFAULT_ADMIN_MAX_SAVE_IMPORT_BYTES,
   DEFAULT_ADMIN_PORT,
+  DEFAULT_ADMIN_SCRYPT_PARAMS,
   DEFAULT_AUDIT_READ_LIMIT,
+  DEFAULT_AUTH_CACHE_TTL_MS,
+  LEGACY_ADMIN_PRINCIPAL_ID,
+  MAX_ADMIN_ACCOUNTS,
+  MAX_ADMIN_ACCOUNTS_FILE_BYTES,
+  MAX_ADMIN_CREDENTIAL_LENGTH,
+  MAX_ADMIN_DISPLAY_NAME_LENGTH,
+  MAX_ADMIN_SCRYPT_MEM_BYTES,
+  MAX_ADMIN_SCRYPT_WORK,
+  MAX_ADMIN_SECRET_LENGTH,
+  MAX_ADMIN_SECRET_SALT_BYTES,
   MAX_AUDIT_READ_LIMIT,
+  MAX_AUTH_CACHE_ENTRIES,
+  MAX_CONCURRENT_SCRYPT,
+  MAX_QUEUED_SCRYPT,
+  MIN_ADMIN_SECRET_LENGTH,
+  MIN_ADMIN_SECRET_SALT_BYTES,
   PROMETHEUS_CONTENT_TYPE,
+  RESERVED_ADMIN_IDS,
   createAdminRequestHandler,
+  doesRoomControlRequireSandbox,
+  doesRoomSnapshotRequireSandboxReset,
+  extractCandidatePrincipalKey,
   formatPrometheusMetrics,
+  getRequiredRoomControlCancelPermission,
+  getRequiredRoomControlExecutePermission,
+  getRequiredRoomControlResetPermission,
+  hasAdminPermission,
+  hasPermission,
+  hashAdminSecret,
+  hashAdminSecretSaltedSha256,
+  hashAdminSecretScrypt,
   hashAdminTokenSha256,
+  isAdminPermission,
+  isAdminRole,
   isLoopbackAdminHost,
+  loadAdminAccountsFileSync,
+  resolveAdminRoutePolicy,
   resolveAdminServerConfig,
+  resolveEffectivePermissions,
   sanitizeAuditParams,
   sanitizeAuditText,
   startAdminServer,
+  validateAdminAccounts,
+  validateAdminSecretHash,
+  verifyAdminSecret,
+  verifyAdminSecretHash,
+  type AdminAccountConfigInput,
   type AdminAuditAppendInput,
   type AdminAuditEntry,
+  type AdminAuditLogOptions,
+  type AdminAuthRateLimitCheck,
+  type AdminAuthRateLimitState,
+  type AdminAuthenticateOptions,
+  type AdminAuthenticatorOptions,
+  type AdminPermission,
+  type AdminPermissionSubject,
+  type AdminRole,
+  type AdminRoutePolicy,
   type AdminRouterDeps,
+  type AdminScryptSecretHash,
+  type AdminSecretHash,
+  type AdminSecretScheme,
   type AdminServerConfig,
   type AdminServerConfigInput,
   type AdminServerHandle,
+  type AdminSha256SaltedSecretHash,
+  type AuthenticatedAdminPrincipal,
+  type HashAdminSecretOptions,
+  type HashAdminSecretScryptOptions,
+  type HashAdminSecretSha256Options,
+  type LoadAdminAccountsFileResult,
   type PrometheusExtraMetrics,
+  type ResolvedAdminAccount,
+  type ResolvedEffectivePermissions,
 } from './admin/index.ts'
 
 const BOOL_CLI_FLAGS = new Set<string>([
   'dev-no-tls',
   'allow-insecure-non-local-http',
+  'allow-insecure-non-local-rpc',
+  'cluster-allow-insecure-non-local-rpc',
   'trust-proxy',
   'enable-bnet-events',
   'allow-non-localhost-admin',
@@ -230,6 +451,28 @@ const BOOL_CLI_FLAGS = new Set<string>([
 
 const VALUE_CLI_FLAGS = new Set<string>([
   'config',
+  'role',
+  'storage',
+  'sqlite-path',
+  'sqlite-busy-timeout-ms',
+  'sqlite-wal-autocheckpoint',
+  'cluster-host',
+  'cluster-port',
+  'cluster-secret',
+  'cluster-tls-cert',
+  'cluster-tls-key',
+  'cluster-tls-ca',
+  'node-id',
+  'node-region',
+  'control-url',
+  'expected-drlg-hash',
+  'node-max-games',
+  'heartbeat-interval-ms',
+  'heartbeat-timeout-ms',
+  'lease-ttl-ms',
+  'lease-renew-interval-ms',
+  'lease-safety-margin-ms',
+  'pending-save-dump-dir',
   'host',
   'port',
   'data-dir',
@@ -255,6 +498,7 @@ const VALUE_CLI_FLAGS = new Set<string>([
   'admin-host',
   'admin-port',
   'admin-token',
+  'admin-accounts-file',
 ])
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -284,6 +528,14 @@ function requireNonFalseFileTls(fileTls: RealmTlsConfig | undefined): Exclude<Re
   throw new Error(
     'TLS configuration is required (supply --tls-cert & --tls-key, config.tls, or explicit --dev-no-tls for local dev)',
   )
+}
+
+function firstNonEmptyEnv(...values: readonly (string | undefined)[]): string | undefined {
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i]
+    if (v !== undefined && v !== '') return v
+  }
+  return undefined
 }
 
 /** Parses CLI flags, env vars, and optional JSON config file with strict `file < env < CLI` precedence (I10). */
@@ -325,7 +577,9 @@ export function loadRealmServerConfigFromCli(
         }
       }
       const parsed = val === undefined ? true : parseBoolOpt(val, `--${key}`, false)!
-      cliBools.set(key, parsed)
+      const canonicalKey =
+        key === 'cluster-allow-insecure-non-local-rpc' ? 'allow-insecure-non-local-rpc' : key
+      cliBools.set(canonicalKey, parsed)
       continue
     }
 
@@ -364,11 +618,28 @@ export function loadRealmServerConfigFromCli(
     fileCfg = parsed as Partial<RealmServerConfigInput>
   }
 
+  const role = (cliArgs.get('role') ?? env.REALM_SERVER_ROLE ?? fileCfg.role) as
+    | RealmServerRole
+    | undefined
+  const storage = (cliArgs.get('storage') ?? env.REALM_SERVER_STORAGE ?? fileCfg.storage) as
+    | RealmStorageBackend
+    | undefined
+  const sqlitePath =
+    cliArgs.get('sqlite-path') ??
+    firstNonEmptyEnv(env.REALM_SERVER_SQLITE_PATH, env.REALM_SQLITE_PATH) ??
+    fileCfg.sqlitePath
+  const sqliteBusyTimeoutMsStr =
+    cliArgs.get('sqlite-busy-timeout-ms') ??
+    firstNonEmptyEnv(env.REALM_SERVER_SQLITE_BUSY_TIMEOUT_MS, env.REALM_SQLITE_BUSY_TIMEOUT_MS)
+  const sqliteWalAutocheckpointStr =
+    cliArgs.get('sqlite-wal-autocheckpoint') ??
+    firstNonEmptyEnv(env.REALM_SERVER_SQLITE_WAL_AUTOCHECKPOINT, env.REALM_SQLITE_WAL_AUTOCHECKPOINT)
+
   const host = cliArgs.get('host') ?? env.REALM_SERVER_HOST ?? fileCfg.host
   const portStr = cliArgs.get('port') ?? env.REALM_SERVER_PORT
   const port = portStr !== undefined ? parseIntOpt(portStr, 'port') : fileCfg.port
-  const dataDir =
-    cliArgs.get('data-dir') ?? env.REALM_SERVER_DATA_DIR ?? fileCfg.dataDir ?? './realm-data'
+  const explicitDataDir = cliArgs.get('data-dir') ?? env.REALM_SERVER_DATA_DIR ?? fileCfg.dataDir
+  const dataDir = role === 'game-node' ? explicitDataDir : (explicitDataDir ?? './realm-data')
   const drlgBundleDir =
     cliArgs.get('drlg-dir') ?? env.REALM_SERVER_DRLG_DIR ?? fileCfg.drlgBundleDir
 
@@ -529,46 +800,231 @@ export function loadRealmServerConfigFromCli(
   }
   const hasResumeLimitOverrides = Object.keys(resumeLimitOverrides).length > 0
 
-  const adminHost = cliArgs.get('admin-host') ?? env.REALM_ADMIN_HOST ?? fileCfg.admin?.host
+  if (fileCfg.admin !== undefined && !isPlainObject(fileCfg.admin)) {
+    throw new TypeError('Invalid config.admin: expected plain object')
+  }
+  const fileAdmin = fileCfg.admin as AdminServerConfigInput | undefined
+  const adminHost = cliArgs.get('admin-host') ?? env.REALM_ADMIN_HOST ?? fileAdmin?.host
   const adminPortStr = cliArgs.get('admin-port') ?? env.REALM_ADMIN_PORT
   const adminPort =
-    adminPortStr !== undefined ? parseIntOpt(adminPortStr, 'admin-port') : fileCfg.admin?.port
-  const adminToken = cliArgs.get('admin-token') ?? env.REALM_ADMIN_TOKEN ?? fileCfg.admin?.token
+    adminPortStr !== undefined ? parseIntOpt(adminPortStr, 'admin-port') : fileAdmin?.port
+  const adminToken = cliArgs.get('admin-token') ?? env.REALM_ADMIN_TOKEN ?? fileAdmin?.token
+  const cliAccountsFile = cliArgs.get('admin-accounts-file')
+  const envAccountsFile = env.REALM_ADMIN_ACCOUNTS_FILE
+  const hasCliOrEnvAccountsFile = cliAccountsFile !== undefined || envAccountsFile !== undefined
+  const adminAccountsFile = cliAccountsFile ?? envAccountsFile ?? fileAdmin?.accountsFile
   const cliAllowNonLocalAdmin = cliBools.get('allow-non-localhost-admin')
   const envAllowNonLocalAdmin = parseBoolOpt(
     env.REALM_ADMIN_ALLOW_NON_LOCALHOST,
     'REALM_ADMIN_ALLOW_NON_LOCALHOST',
   )
   const allowNonLocalhostAdmin =
-    cliAllowNonLocalAdmin ?? envAllowNonLocalAdmin ?? fileCfg.admin?.allowNonLocalhostAdmin ?? false
+    cliAllowNonLocalAdmin ?? envAllowNonLocalAdmin ?? fileAdmin?.allowNonLocalhostAdmin ?? false
   // Strict file < env < CLI: only explicit `true` (not `=false`) activates admin when no other admin flag is supplied.
   const hasAdminCliOrEnv =
     cliArgs.has('admin-host') ||
     cliArgs.has('admin-port') ||
     cliArgs.has('admin-token') ||
+    cliArgs.has('admin-accounts-file') ||
     (cliAllowNonLocalAdmin ?? envAllowNonLocalAdmin) === true ||
     env.REALM_ADMIN_HOST !== undefined ||
     env.REALM_ADMIN_PORT !== undefined ||
-    env.REALM_ADMIN_TOKEN !== undefined
-  const adminConfig: AdminServerConfigInput | undefined =
-    hasAdminCliOrEnv || (fileCfg.admin !== undefined && fileCfg.admin.enabled !== false)
-      ? {
-          ...fileCfg.admin,
-          enabled: true,
-          ...(adminHost !== undefined ? { host: adminHost } : {}),
-          ...(adminPort !== undefined ? { port: adminPort } : {}),
-          allowNonLocalhostAdmin,
-          token: adminToken ?? '',
+    env.REALM_ADMIN_TOKEN !== undefined ||
+    env.REALM_ADMIN_ACCOUNTS_FILE !== undefined
+
+  let adminConfig: AdminServerConfigInput | undefined
+  if (hasAdminCliOrEnv || (fileAdmin !== undefined && fileAdmin.enabled !== false)) {
+    const baseAdmin: Record<string, unknown> = fileAdmin !== undefined ? { ...fileAdmin } : {}
+    // CLI/env `admin-accounts-file` cleanly overrides inline `fileCfg.admin.accounts`.
+    if (hasCliOrEnvAccountsFile) {
+      delete baseAdmin.accounts
+    }
+    delete baseAdmin.token
+    delete baseAdmin.accountsFile
+    adminConfig = {
+      ...(baseAdmin as AdminServerConfigInput),
+      enabled: true,
+      ...(adminHost !== undefined ? { host: adminHost } : {}),
+      ...(adminPort !== undefined ? { port: adminPort } : {}),
+      allowNonLocalhostAdmin,
+      ...(adminToken !== undefined ? { token: adminToken } : {}),
+      ...(adminAccountsFile !== undefined ? { accountsFile: adminAccountsFile } : {}),
+    }
+  } else {
+    adminConfig = fileAdmin
+  }
+
+  if (fileCfg.cluster !== undefined && !isPlainObject(fileCfg.cluster)) {
+    throw new TypeError('Invalid config.cluster: expected plain object')
+  }
+  const fileCluster = fileCfg.cluster as RealmClusterConfigInput | undefined
+  const clusterHost = cliArgs.get('cluster-host') ?? env.REALM_CLUSTER_HOST
+  const clusterPortStr = cliArgs.get('cluster-port') ?? env.REALM_CLUSTER_PORT
+  const clusterSecret = cliArgs.get('cluster-secret') ?? env.REALM_CLUSTER_SECRET
+  const clusterTlsCert = cliArgs.get('cluster-tls-cert') ?? env.REALM_CLUSTER_TLS_CERT
+  const clusterTlsKey = cliArgs.get('cluster-tls-key') ?? env.REALM_CLUSTER_TLS_KEY
+  const clusterTlsCa = cliArgs.get('cluster-tls-ca') ?? env.REALM_CLUSTER_TLS_CA
+  const cliAllowInsecureRpc = cliBools.get('allow-insecure-non-local-rpc')
+  const envAllowInsecureRpc = parseBoolOpt(
+    firstNonEmptyEnv(
+      env.REALM_ALLOW_INSECURE_NON_LOCAL_RPC,
+      env.REALM_CLUSTER_ALLOW_INSECURE_NON_LOCAL_RPC,
+    ),
+    'REALM_ALLOW_INSECURE_NON_LOCAL_RPC',
+  )
+  const clusterAllowInsecureNonLocalRpc = cliAllowInsecureRpc ?? envAllowInsecureRpc
+  const nodeId = cliArgs.get('node-id') ?? env.REALM_NODE_ID
+  const nodeRegion = cliArgs.get('node-region') ?? env.REALM_NODE_REGION
+  const controlUrl = cliArgs.get('control-url') ?? env.REALM_CONTROL_URL
+  const expectedDrlgHash = cliArgs.get('expected-drlg-hash') ?? env.REALM_EXPECTED_DRLG_HASH
+  const nodeMaxGamesStr = cliArgs.get('node-max-games') ?? env.REALM_NODE_MAX_GAMES
+  const heartbeatIntervalMsStr =
+    cliArgs.get('heartbeat-interval-ms') ?? env.REALM_CLUSTER_HEARTBEAT_INTERVAL_MS
+  const heartbeatTimeoutMsStr =
+    cliArgs.get('heartbeat-timeout-ms') ?? env.REALM_CLUSTER_HEARTBEAT_TIMEOUT_MS
+  const leaseTtlMsStr = cliArgs.get('lease-ttl-ms') ?? env.REALM_CLUSTER_LEASE_TTL_MS
+  const leaseRenewIntervalMsStr =
+    cliArgs.get('lease-renew-interval-ms') ?? env.REALM_CLUSTER_LEASE_RENEW_INTERVAL_MS
+  const leaseSafetyMarginMsStr =
+    cliArgs.get('lease-safety-margin-ms') ?? env.REALM_CLUSTER_LEASE_SAFETY_MARGIN_MS
+  const pendingSaveDumpDir =
+    cliArgs.get('pending-save-dump-dir') ?? env.REALM_CLUSTER_PENDING_SAVE_DUMP_DIR
+
+  const hasClusterCliOrEnv =
+    clusterHost !== undefined ||
+    clusterPortStr !== undefined ||
+    clusterSecret !== undefined ||
+    clusterTlsCert !== undefined ||
+    clusterTlsKey !== undefined ||
+    clusterTlsCa !== undefined ||
+    clusterAllowInsecureNonLocalRpc !== undefined ||
+    nodeId !== undefined ||
+    nodeRegion !== undefined ||
+    controlUrl !== undefined ||
+    expectedDrlgHash !== undefined ||
+    nodeMaxGamesStr !== undefined ||
+    heartbeatIntervalMsStr !== undefined ||
+    heartbeatTimeoutMsStr !== undefined ||
+    leaseTtlMsStr !== undefined ||
+    leaseRenewIntervalMsStr !== undefined ||
+    leaseSafetyMarginMsStr !== undefined ||
+    pendingSaveDumpDir !== undefined
+
+  let clusterConfig: RealmClusterConfigInput | undefined
+  if (hasClusterCliOrEnv || fileCluster !== undefined) {
+    if (fileCluster?.clientTls !== undefined && !isPlainObject(fileCluster.clientTls)) {
+      throw new TypeError('Invalid config.cluster.clientTls: expected plain object')
+    }
+    let clusterTlsOverride: RealmTlsConfig | undefined
+    let clusterClientTlsOverride: RealmClusterClientTlsConfig | undefined
+    if (role === 'game-node') {
+      if (
+        clusterTlsCa !== undefined ||
+        clusterTlsCert !== undefined ||
+        clusterTlsKey !== undefined
+      ) {
+        clusterClientTlsOverride = {
+          ...(fileCluster?.clientTls ?? {}),
+          ...(clusterTlsCa !== undefined ? { caPath: clusterTlsCa } : {}),
+          ...(clusterTlsCert !== undefined ? { certPath: clusterTlsCert } : {}),
+          ...(clusterTlsKey !== undefined ? { keyPath: clusterTlsKey } : {}),
         }
-      : fileCfg.admin
+      }
+    } else if (
+      clusterTlsCert !== undefined ||
+      clusterTlsKey !== undefined ||
+      clusterTlsCa !== undefined
+    ) {
+      const fileTls = fileCluster?.tls
+      const isFilePathTls =
+        isPlainObject(fileTls) && ('certPath' in fileTls || 'keyPath' in fileTls)
+      if (clusterTlsCert === undefined && clusterTlsKey === undefined) {
+        if (!isFilePathTls) {
+          throw new RangeError(
+            'Cannot specify --cluster-tls-ca / REALM_CLUSTER_TLS_CA without cluster TLS certPath/keyPath',
+          )
+        }
+        clusterTlsOverride = {
+          ...(fileTls as unknown as RealmTlsPathConfig),
+          caPath: clusterTlsCa!,
+        }
+      } else if (isFilePathTls) {
+        const basePathTls = fileTls as unknown as Partial<RealmTlsPathConfig>
+        const mergedCa = clusterTlsCa ?? basePathTls.caPath
+        clusterTlsOverride = {
+          certPath: clusterTlsCert ?? basePathTls.certPath ?? '',
+          keyPath: clusterTlsKey ?? basePathTls.keyPath ?? '',
+          ...(mergedCa !== undefined ? { caPath: mergedCa } : {}),
+        }
+      } else {
+        clusterTlsOverride = {
+          certPath: clusterTlsCert ?? '',
+          keyPath: clusterTlsKey ?? '',
+          ...(clusterTlsCa !== undefined ? { caPath: clusterTlsCa } : {}),
+        }
+      }
+    }
+
+    clusterConfig = {
+      ...(fileCluster ?? {}),
+      ...(clusterHost !== undefined ? { host: clusterHost } : {}),
+      ...(clusterPortStr !== undefined
+        ? { port: parseIntOpt(clusterPortStr, 'cluster-port') }
+        : {}),
+      ...(clusterTlsOverride !== undefined ? { tls: clusterTlsOverride } : {}),
+      ...(clusterClientTlsOverride !== undefined ? { clientTls: clusterClientTlsOverride } : {}),
+      ...(clusterAllowInsecureNonLocalRpc !== undefined
+        ? { allowInsecureNonLocalRpc: clusterAllowInsecureNonLocalRpc }
+        : {}),
+      ...(clusterSecret !== undefined ? { secret: clusterSecret } : {}),
+      ...(nodeId !== undefined ? { nodeId } : {}),
+      ...(nodeRegion !== undefined ? { region: nodeRegion } : {}),
+      ...(controlUrl !== undefined ? { controlUrl } : {}),
+      ...(expectedDrlgHash !== undefined ? { expectedDrlgHash } : {}),
+      ...(nodeMaxGamesStr !== undefined
+        ? { maxGames: parseIntOpt(nodeMaxGamesStr, 'node-max-games') }
+        : {}),
+      ...(heartbeatIntervalMsStr !== undefined
+        ? { heartbeatIntervalMs: parseIntOpt(heartbeatIntervalMsStr, 'heartbeat-interval-ms') }
+        : {}),
+      ...(heartbeatTimeoutMsStr !== undefined
+        ? { heartbeatTimeoutMs: parseIntOpt(heartbeatTimeoutMsStr, 'heartbeat-timeout-ms') }
+        : {}),
+      ...(leaseTtlMsStr !== undefined
+        ? { leaseTtlMs: parseIntOpt(leaseTtlMsStr, 'lease-ttl-ms') }
+        : {}),
+      ...(leaseRenewIntervalMsStr !== undefined
+        ? { leaseRenewIntervalMs: parseIntOpt(leaseRenewIntervalMsStr, 'lease-renew-interval-ms') }
+        : {}),
+      ...(leaseSafetyMarginMsStr !== undefined
+        ? { leaseSafetyMarginMs: parseIntOpt(leaseSafetyMarginMsStr, 'lease-safety-margin-ms') }
+        : {}),
+      ...(pendingSaveDumpDir !== undefined ? { pendingSaveDumpDir } : {}),
+    }
+  }
 
   return {
     ...fileCfg,
+    ...(role !== undefined ? { role } : {}),
+    ...(storage !== undefined ? { storage } : {}),
+    ...(sqlitePath !== undefined ? { sqlitePath } : {}),
+    ...(sqliteBusyTimeoutMsStr !== undefined
+      ? { sqliteBusyTimeoutMs: parseIntOpt(sqliteBusyTimeoutMsStr, 'sqlite-busy-timeout-ms') }
+      : {}),
+    ...(sqliteWalAutocheckpointStr !== undefined
+      ? {
+          sqliteWalAutocheckpoint: parseIntOpt(
+            sqliteWalAutocheckpointStr,
+            'sqlite-wal-autocheckpoint',
+          ),
+        }
+      : {}),
+    ...(clusterConfig !== undefined ? { cluster: clusterConfig } : {}),
     ...(host !== undefined ? { host } : {}),
     ...(port !== undefined ? { port } : {}),
     tls,
     allowInsecureNonLocalHttp,
-    dataDir,
+    ...(dataDir !== undefined ? { dataDir } : {}),
     ...(drlgBundleDir !== undefined ? { drlgBundleDir } : {}),
     ...(corsAllowedOrigins !== undefined ? { corsAllowedOrigins } : {}),
     trustProxy,
@@ -601,7 +1057,10 @@ export function loadRealmServerConfigFromCli(
 
 async function runCliMain(): Promise<void> {
   const configInput = loadRealmServerConfigFromCli(process.argv.slice(2))
-  const handle = await startRealmServer(configInput)
+  const handle =
+    configInput.role === 'game-node'
+      ? await startGameNode(configInput)
+      : await startRealmServer(configInput)
 
   let stopping = false
   const onSignal = (signal: string): void => {

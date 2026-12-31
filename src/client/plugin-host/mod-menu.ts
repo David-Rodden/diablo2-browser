@@ -14,6 +14,7 @@ export interface ModMenuOptions {
   readonly container?: HTMLElement | null | undefined
   readonly layout?: MenuLayout | undefined
   readonly onOpen?: (() => void) | undefined
+  readonly confirmFn?: ((message: string) => boolean) | undefined
 }
 
 interface Parts {
@@ -36,6 +37,7 @@ export class ModMenu {
   private readonly toolbar: PluginHostToolbarPort | null
   private readonly layout: MenuLayout
   private readonly onOpen: (() => void) | null
+  private readonly confirmFn: (message: string) => boolean
   private readonly parts: Parts | null
   private readonly unsubscribe: readonly (() => void)[]
   private selectedId: string | null = null
@@ -61,6 +63,12 @@ export class ModMenu {
     this.toolbar = options.toolbar ?? null
     this.layout = options.layout ?? NO_LAYOUT
     this.onOpen = options.onOpen ?? null
+    this.confirmFn =
+      options.confirmFn ??
+      ((msg: string) =>
+        typeof window !== 'undefined' && typeof window.confirm === 'function'
+          ? window.confirm(msg)
+          : true)
     const container = options.container !== undefined ? options.container : typeof document !== 'undefined' ? document.body : null
     this.parts = typeof document !== 'undefined' ? this.mount(document, container) : null
     if (container !== null && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -197,6 +205,7 @@ export class ModMenu {
       this.close()
     })
     reset.addEventListener('click', () => {
+      if (!this.confirmFn(menuText('confirmReset', getGameLang()))) return
       void this.host.resetAllToDefaults()
     })
     if (container) {

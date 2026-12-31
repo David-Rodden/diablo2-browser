@@ -18,7 +18,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { gunzipSync } from 'node:zlib'
+
+import { readGzipBufferSync } from './lib/ndjson-gzip-lines.ts'
 
 import { createMapServiceAreaLevelSource } from '../../src/client/map/map-service-area-source.ts'
 import { parsePlayRecordingBundle113c, replayPlayRecording113c } from '../../src/server-host/index.ts'
@@ -70,8 +71,8 @@ export function refreshPlayBundle(options: RefreshPlayBundleOptions): RefreshPla
     throw new Error(`${bundlePath}: no sibling real-DLL trace ${tracePath}`)
   }
   const bundle = parsePlayRecordingBundle113c(JSON.parse(readFileSync(bundlePath, 'utf8')))
-  const oracleText = gunzipSync(readFileSync(tracePath)).toString('utf8')
-  const probe = createUnitStateProbe(oracleText)
+  const oracleBuf = readGzipBufferSync(tracePath)
+  const probe = createUnitStateProbe(oracleBuf)
   const isMc = isMultiClientBundle(bundle)
   const res = isMc
     ? replayMultiClientPlayRecording113c(bundle, {
@@ -95,10 +96,10 @@ export function refreshPlayBundle(options: RefreshPlayBundleOptions): RefreshPla
     throw new Error(`${bundle.name}: inputs did not replay: ${JSON.stringify(res.firstMismatch)}`)
   }
   const cmp = isMc
-    ? compareMultiClientOracleWithRecording(oracleText, res.replayed, bundle.scenario, {
+    ? compareMultiClientOracleWithRecording(oracleBuf, res.replayed, bundle.scenario, {
         expectedQueue0: oracleQueue0InputsForMultiClient(bundle.scenario),
       })
-    : compareOracleWithRecording(oracleText, res.replayed.d2cap, bundle.scenario.frames, {
+    : compareOracleWithRecording(oracleBuf, res.replayed.d2cap, bundle.scenario.frames, {
         expectedQueue0: oracleQueue0InputsFromScenario(bundle.scenario),
       })
   if (cmp.firstDivergence !== null) {

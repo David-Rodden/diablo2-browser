@@ -39,6 +39,7 @@ export interface MountDropTrackerPageOptions {
   readonly tracker?: DropTracker | undefined
   readonly pageContext?: PluginPageContext | undefined
   readonly lang?: GameLang | undefined
+  readonly confirmFn?: ((message: string) => boolean) | undefined
 }
 
 export interface MountedDropTrackerPage {
@@ -460,11 +461,19 @@ export function mountDropTrackerPage(
   })
   actionsBox.appendChild(exportBtn)
 
+  const confirmFn =
+    options.confirmFn ??
+    ((msg: string) =>
+      typeof window !== 'undefined' && typeof window.confirm === 'function'
+        ? window.confirm(msg)
+        : true)
+
   const clearBtn = doc.createElement('button')
   clearBtn.type = 'button'
   clearBtn.id = 'd2-drops-clear-btn'
   clearBtn.className = 'd2-drops__btn d2-drops__btn--danger'
   clearBtn.addEventListener('click', () => {
+    if (!confirmFn(tDrop('drop.confirm.clearAll', currentLang))) return
     void tracker.clearAll().then(() => {
       render()
     })

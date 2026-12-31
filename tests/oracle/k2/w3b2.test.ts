@@ -25,7 +25,11 @@ import {
   STATLIST_MergeStatLists113c,
   STATLIST_SetUnitStat113c,
 } from '../../../src/server/common/statlist.ts'
-import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { MONSTER_DispatchMinionComponentCallbacks113c } from '../../../src/server/game/boot-init-gap-a-113c.ts'
+import {
+  SUNIT_GetServerUnit113c,
+  SUNIT_InsertServerUnit113c,
+} from '../../../src/server/game/game-strc.ts'
 import * as w3b2Exports from '../../../src/server/game/k2-w3b2-113c.ts'
 import {
   AI_SelectAndCastHirelingSkill_6FC3C4E0_113c,
@@ -81,6 +85,7 @@ import {
 import { EVENT_InitTimerQueue113c, EVENT_SetEventFull113c } from '../../../src/server/game/timer-wheel.ts'
 import { D2LevelsTxt, D2LevelsTxt_SIZE } from '../../../src/server/mem/layout.generated.ts'
 import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 
 function createW3B2World() {
   const m = new SparseMemory113c()
@@ -581,5 +586,220 @@ describe('Milestone 33 [K2] Wave 3 Batch 2 (w3b2): 45 D2Game 0x6FC3BCA0..0x6FC52
     m.setU32(pObjGroupTxt + 0x20, 83)
     const pShrine = OBJECTS_SpawnPresetShrineFromGroup_6FC525C0_113c(m, pGame, pRoom, 0x23f, 106, 106, 1)
     expect(pShrine).toBeGreaterThan(0)
+  })
+
+  it('forwards isUnique (bTrigger) in 0x6FC468E0 dispatch for CE/LE while keeping Scarab/PoisonHit unconditional (#2219)', () => {
+    const { m, pGame } = createW3B2World()
+    const { pRoom } = allocRoom(m, 100, 100, 20, 20, 2)
+    let nextMonGuid = 100
+
+    const allocConfiguredMonster = (opts: {
+      bTypeFlags: number
+      uMods: readonly number[]
+      flags17?: number
+      lastFrame?: number
+      animMode?: number
+    }) => {
+      const unit = allocMonster(m, pGame, pRoom, 5, nextMonGuid++, 108, 108)
+      m.setU32(unit.pMon + 0x10, opts.animMode ?? 0)
+      m.setU8(unit.pMonData + 0x16, opts.bTypeFlags)
+      m.setU8(unit.pMonData + 0x17, opts.flags17 ?? 0)
+      m.setU32(unit.pMonData + 0x18, opts.lastFrame ?? 0)
+      for (let i = 0; i < 9; i++) {
+        m.setU8(unit.pMonData + 0x1c + i, opts.uMods[i] ?? 0)
+      }
+      return unit
+    }
+
+    const dispatchMonUMod = (pUnit: number, slot: number) => {
+      const guidBefore = m.u32(pGame + 0x9c)
+      let hits = new Set<string>()
+      beginVaTrace113c()
+      try {
+        MONSTER_DispatchMinionComponentCallbacks113c(m, pGame, pUnit, 0, slot)
+      } finally {
+        hits = endVaTrace113c()
+      }
+      const guidAfter = m.u32(pGame + 0x9c)
+      const byClass: Record<number, number> = {}
+      for (let id = guidBefore + 1; id <= guidAfter; id++) {
+        const pMissile = SUNIT_GetServerUnit113c(m, pGame, 3, id)
+        if (pMissile !== 0) {
+          const classId = m.u32(pMissile + 0x04)
+          byClass[classId] = (byClass[classId] ?? 0) + 1
+        }
+      }
+      return { spawned: guidAfter - guidBefore, byClass, hits }
+    }
+
+    // CE (uMod 18, slot 2): minion (0x10) enters 0x6FC462D0 and spawns 0; boss (0x08) spawns 64x coldunique (194).
+    const ceMinion = allocConfiguredMonster({ bTypeFlags: 0x10, uMods: [18] })
+    const ceMinionRes = dispatchMonUMod(ceMinion.pMon, 2)
+    expect.soft(ceMinionRes.spawned, 'CE minion spawned').toBe(0)
+    expect.soft(ceMinionRes.hits.has('D2Game:0x6FC462D0'), 'CE minion VA hit').toBe(true)
+
+    const ceBoss = allocConfiguredMonster({ bTypeFlags: 0x08, uMods: [18] })
+    const ceBossRes = dispatchMonUMod(ceBoss.pMon, 2)
+    expect.soft(ceBossRes.spawned, 'CE boss spawned').toBe(64)
+    expect.soft(ceBossRes.byClass, 'CE boss missile classes').toEqual({ 194: 64 })
+    expect.soft(ceBossRes.hits.has('D2Game:0x6FC462D0'), 'CE boss VA hit').toBe(true)
+
+    // LE (uMod 17, slot 2): minion (0x10) off cooldown (50 vs frame 100) enters 0x6FC46320, spawns 0, and leaves +0x17/+0x18 untouched.
+    const leMinionOff = allocConfiguredMonster({
+      bTypeFlags: 0x10,
+      uMods: [17],
+      flags17: 0x02,
+      lastFrame: 50,
+    })
+    const leMinionOffRes = dispatchMonUMod(leMinionOff.pMon, 2)
+    expect.soft(leMinionOffRes.spawned, 'LE minion off-cooldown spawned').toBe(0)
+    expect.soft(m.u32(leMinionOff.pMonData + 0x18), 'LE minion off-cooldown +0x18').toBe(50)
+    expect.soft(m.u8(leMinionOff.pMonData + 0x17), 'LE minion off-cooldown +0x17').toBe(0x02)
+    expect.soft(leMinionOffRes.hits.has('D2Game:0x6FC46320'), 'LE minion off-cooldown VA hit').toBe(true)
+
+    // LE (uMod 17, slot 2): minion (0x10) inside 10-frame cooldown (95 vs frame 100) does not clear +0x17 bit 0.
+    const leMinionCd = allocConfiguredMonster({
+      bTypeFlags: 0x10,
+      uMods: [17],
+      flags17: 0x03,
+      lastFrame: 95,
+    })
+    const leMinionCdRes = dispatchMonUMod(leMinionCd.pMon, 2)
+    expect.soft(leMinionCdRes.spawned, 'LE minion on-cooldown spawned').toBe(0)
+    expect.soft(m.u32(leMinionCd.pMonData + 0x18), 'LE minion on-cooldown +0x18').toBe(95)
+    expect.soft(m.u8(leMinionCd.pMonData + 0x17), 'LE minion on-cooldown +0x17').toBe(0x03)
+    expect.soft(leMinionCdRes.hits.has('D2Game:0x6FC46320'), 'LE minion on-cooldown VA hit').toBe(true)
+
+    // LE (uMod 17, slot 2): boss (0x08) spawns 8x lightunique (195), writes +0x18 = 100, and sets +0x17 bit 0.
+    const leBoss = allocConfiguredMonster({
+      bTypeFlags: 0x08,
+      uMods: [17],
+      flags17: 0x02,
+      lastFrame: 50,
+    })
+    const leBossRes = dispatchMonUMod(leBoss.pMon, 2)
+    expect.soft(leBossRes.spawned, 'LE boss spawned').toBe(8)
+    expect.soft(leBossRes.byClass, 'LE boss missile classes').toEqual({ 195: 8 })
+    expect.soft(m.u32(leBoss.pMonData + 0x18), 'LE boss +0x18').toBe(100)
+    expect.soft(m.u8(leBoss.pMonData + 0x17), 'LE boss +0x17').toBe(0x03)
+    expect.soft(leBossRes.hits.has('D2Game:0x6FC46320'), 'LE boss VA hit').toBe(true)
+
+    // LE (uMod 17, slot 4 -> 0x6FC468C0): minion exits before 0x6FC46320; boss enters and spawns 8x lightunique (195).
+    const leSlot4Minion = allocConfiguredMonster({
+      bTypeFlags: 0x10,
+      uMods: [17],
+      flags17: 0x02,
+      lastFrame: 50,
+      animMode: 1,
+    })
+    const leSlot4MinionRes = dispatchMonUMod(leSlot4Minion.pMon, 4)
+    expect.soft(leSlot4MinionRes.spawned, 'LE slot 4 minion spawned').toBe(0)
+    expect.soft(m.u32(leSlot4Minion.pMonData + 0x18), 'LE slot 4 minion +0x18').toBe(50)
+    expect.soft(m.u8(leSlot4Minion.pMonData + 0x17), 'LE slot 4 minion +0x17').toBe(0x02)
+    expect.soft(leSlot4MinionRes.hits.has('D2Game:0x6FC468C0'), 'LE slot 4 minion wrapper VA hit').toBe(true)
+    expect.soft(leSlot4MinionRes.hits.has('D2Game:0x6FC46320'), 'LE slot 4 minion skips 0x6FC46320').toBe(false)
+
+    const leSlot4Boss = allocConfiguredMonster({
+      bTypeFlags: 0x08,
+      uMods: [17],
+      flags17: 0x02,
+      lastFrame: 50,
+      animMode: 1,
+    })
+    const leSlot4BossRes = dispatchMonUMod(leSlot4Boss.pMon, 4)
+    expect.soft(leSlot4BossRes.spawned, 'LE slot 4 boss spawned').toBe(8)
+    expect.soft(leSlot4BossRes.byClass, 'LE slot 4 boss missile classes').toEqual({ 195: 8 })
+    expect.soft(m.u32(leSlot4Boss.pMonData + 0x18), 'LE slot 4 boss +0x18').toBe(100)
+    expect.soft(m.u8(leSlot4Boss.pMonData + 0x17), 'LE slot 4 boss +0x17').toBe(0x03)
+    expect.soft(leSlot4BossRes.hits.has('D2Game:0x6FC468C0'), 'LE slot 4 boss wrapper VA hit').toBe(true)
+    expect.soft(leSlot4BossRes.hits.has('D2Game:0x6FC46320'), 'LE slot 4 boss inner VA hit').toBe(true)
+
+    // Combined Scarab + LE + CE ([20, 17, 18, 0], slot 2) on minion: only Scarab (20 -> 8x buglightning 225) fires, not 80.
+    const combinedMinion = allocConfiguredMonster({
+      bTypeFlags: 0x10,
+      uMods: [20, 17, 18, 0],
+      flags17: 0x02,
+      lastFrame: 50,
+    })
+    const combinedRes = dispatchMonUMod(combinedMinion.pMon, 2)
+    expect.soft(combinedRes.spawned, 'combined [20, 17, 18] minion spawned').toBe(8)
+    expect.soft(combinedRes.byClass, 'combined [20, 17, 18] minion missile classes').toEqual({ 225: 8 })
+    expect.soft(m.u32(combinedMinion.pMonData + 0x18), 'combined minion +0x18').toBe(50)
+    expect.soft(m.u8(combinedMinion.pMonData + 0x17), 'combined minion +0x17').toBe(0x02)
+    expect.soft(combinedRes.hits.has('D2Game:0x6FC460D0'), 'combined minion Scarab VA hit').toBe(true)
+    expect.soft(combinedRes.hits.has('D2Game:0x6FC46320'), 'combined minion LE VA hit').toBe(true)
+    expect.soft(combinedRes.hits.has('D2Game:0x6FC462D0'), 'combined minion CE VA hit').toBe(true)
+
+    // PoisonHit (uMod 23, slot 0 -> 0x6FC45CC0) on minion remains unconditional (8x queenpoisoncloud 321).
+    const poisonMinion = allocConfiguredMonster({ bTypeFlags: 0x10, uMods: [23] })
+    const poisonRes = dispatchMonUMod(poisonMinion.pMon, 0)
+    expect.soft(poisonRes.spawned, 'PoisonHit minion spawned').toBe(8)
+    expect.soft(poisonRes.byClass, 'PoisonHit minion missile classes').toEqual({ 321: 8 })
+    expect.soft(poisonRes.hits.has('D2Game:0x6FC45CC0'), 'PoisonHit minion VA hit').toBe(true)
+
+    // Flag edge cases: normal (0x00) is suppressed; champion with fOther|fChamp|fBoss (0x0d) fires (fresh monsters avoid LE cooldown).
+    const normalCe = allocConfiguredMonster({ bTypeFlags: 0x00, uMods: [18] })
+    const normalCeRes = dispatchMonUMod(normalCe.pMon, 2)
+    expect.soft(normalCeRes.spawned, 'normal 0x00 CE spawned').toBe(0)
+    expect.soft(normalCeRes.hits.has('D2Game:0x6FC462D0'), 'normal 0x00 CE VA hit').toBe(true)
+
+    const normalLe = allocConfiguredMonster({
+      bTypeFlags: 0x00,
+      uMods: [17],
+      flags17: 0x02,
+      lastFrame: 50,
+    })
+    const normalLeRes = dispatchMonUMod(normalLe.pMon, 2)
+    expect.soft(normalLeRes.spawned, 'normal 0x00 LE spawned').toBe(0)
+    expect.soft(m.u32(normalLe.pMonData + 0x18), 'normal 0x00 LE +0x18').toBe(50)
+    expect.soft(m.u8(normalLe.pMonData + 0x17), 'normal 0x00 LE +0x17').toBe(0x02)
+    expect.soft(normalLeRes.hits.has('D2Game:0x6FC46320'), 'normal 0x00 LE VA hit').toBe(true)
+
+    const champCe = allocConfiguredMonster({ bTypeFlags: 0x0d, uMods: [18] })
+    const champCeRes = dispatchMonUMod(champCe.pMon, 2)
+    expect.soft(champCeRes.spawned, 'champion 0x0d CE spawned').toBe(64)
+    expect.soft(champCeRes.byClass, 'champion 0x0d CE missile classes').toEqual({ 194: 64 })
+
+    const champLe = allocConfiguredMonster({
+      bTypeFlags: 0x0d,
+      uMods: [17],
+      flags17: 0x00,
+      lastFrame: 50,
+    })
+    const champLeRes = dispatchMonUMod(champLe.pMon, 2)
+    expect.soft(champLeRes.spawned, 'champion 0x0d LE spawned').toBe(8)
+    expect.soft(champLeRes.byClass, 'champion 0x0d LE missile classes').toEqual({ 195: 8 })
+    expect.soft(m.u32(champLe.pMonData + 0x18), 'champion 0x0d LE +0x18').toBe(100)
+    expect.soft(m.u8(champLe.pMonData + 0x17), 'champion 0x0d LE +0x17').toBe(0x01)
+
+    // Null, non-monster dwUnitType, null pMonData, and nMonUMod[0] = 0 (with non-zero trailing mods) early exits.
+    const nullUnitRes = dispatchMonUMod(0, 2)
+    expect.soft(nullUnitRes.spawned, 'pMonster=0 spawned').toBe(0)
+    expect.soft(nullUnitRes.hits.has('D2Game:0x6FC462D0'), 'pMonster=0 CE VA hit').toBe(false)
+    expect.soft(nullUnitRes.hits.has('D2Game:0x6FC46320'), 'pMonster=0 LE VA hit').toBe(false)
+
+    const playerUnit = allocConfiguredMonster({ bTypeFlags: 0x08, uMods: [18, 17], lastFrame: 50 })
+    m.setU32(playerUnit.pMon, 0)
+    const playerRes = dispatchMonUMod(playerUnit.pMon, 2)
+    expect.soft(playerRes.spawned, 'dwUnitType=0 spawned').toBe(0)
+    expect.soft(playerRes.hits.has('D2Game:0x6FC462D0'), 'dwUnitType=0 CE VA hit').toBe(false)
+    expect.soft(playerRes.hits.has('D2Game:0x6FC46320'), 'dwUnitType=0 LE VA hit').toBe(false)
+
+    const nullMonData = allocConfiguredMonster({ bTypeFlags: 0x08, uMods: [18, 17], lastFrame: 50 })
+    m.setU32(nullMonData.pMon + 0x14, 0)
+    const nullMonDataRes = dispatchMonUMod(nullMonData.pMon, 2)
+    expect.soft(nullMonDataRes.spawned, 'pMonData=0 spawned').toBe(0)
+    expect.soft(nullMonDataRes.hits.has('D2Game:0x6FC462D0'), 'pMonData=0 CE VA hit').toBe(false)
+    expect.soft(nullMonDataRes.hits.has('D2Game:0x6FC46320'), 'pMonData=0 LE VA hit').toBe(false)
+
+    const emptyFirstMod = allocConfiguredMonster({
+      bTypeFlags: 0x08,
+      uMods: [0, 18, 17, 0],
+      lastFrame: 50,
+    })
+    const emptyFirstModRes = dispatchMonUMod(emptyFirstMod.pMon, 2)
+    expect.soft(emptyFirstModRes.spawned, 'nMonUMod[0]=0 spawned').toBe(0)
+    expect.soft(emptyFirstModRes.hits.has('D2Game:0x6FC462D0'), 'nMonUMod[0]=0 CE VA hit').toBe(false)
+    expect.soft(emptyFirstModRes.hits.has('D2Game:0x6FC46320'), 'nMonUMod[0]=0 LE VA hit').toBe(false)
   })
 })

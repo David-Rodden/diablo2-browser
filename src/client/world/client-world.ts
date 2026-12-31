@@ -22,8 +22,11 @@ import {
   type UnitType,
   type UnitTypeName,
 } from '../../netproto/index.ts'
+import { extractBncsReplyTarget113c } from '../../common/chat/chat-113c.ts'
 import { isItemInactive113c } from '../../common/items/item-types.ts'
 import { computeSetBonusStats, resolveSetItemIdByCodeOrName } from '../ui-model/set-bonuses.ts'
+import { activeCharms } from '../ui-model/stat-engine.ts'
+import { CHARACTER_CLASS_CODES } from '../../common/units/classes.ts'
 import { shouldFreezeMonsterSequenceAtEnd113c } from '../../common/units/monai-113c.ts'
 import {
   isInMeleeRange113c,
@@ -498,6 +501,7 @@ export class ClientWorld {
   private readonly _activeChatStream: ChatLogEntry[] = []
   private _nextChatEntryId = 1
   private _lastWhisperTarget: string | null = null
+  private _lastOutgoingWhisperTarget: string | null = null
   /**
    * `/nopickup` flag (D2Client.dll `0x6FBCC2F0`, toggled by the chat command at `0x6fb20abc`): while set,
    * hover selection `0x6fb01e80` skips ground items (`unit type 4`, `0x6fb01ed6` / `0x6fb02011`).
@@ -2119,6 +2123,103 @@ export class ClientWorld {
     return fadeStat > 0
   }
 
+  private resolvePlayerActiveCharms(unitId: number, isSelf: boolean): readonly ItemData[] | undefined {
+    if (!isSelf) return undefined
+    const owner = unitId !== 0 ? this.getUnit('player', unitId) : undefined
+    const classId =
+      owner && owner.classId >= 0 && owner.classId <= 6 ? owner.classId : (this._self.charClass ?? 0)
+    const classCode = CHARACTER_CLASS_CODES[classId] ?? null
+    return activeCharms(this._containers, this._self.level, classCode, owner?.deactivatedItemIds)
+  }
+
+  private resolvePlayerIncreasedSpeedPercent(
+    unit: ClientUnit | undefined,
+    isSelf: boolean,
+    excludingShrineSkill = false,
+  ): number {
+    // States.txt row 82 (increasedspeed) does not set nosend=1; when S2C 0xA8 has already
+    // populated state 82's stat 67 on the StatList, avoid double-counting the local passive calc.
+    const hasState82Stat67 = (list: readonly ItemStat[] | undefined): boolean =>
+      Boolean(list?.some((st) => st.statId === STAT_VELOCITYPERCENT && (st.param ?? 0) === 0))
+    if (
+      hasState82Stat67(unit?.stats.getStateStats(82)) ||
+      (isSelf && hasState82Stat67(this._self.stats.getStateStats(82)))
+    ) {
+      return 0
+    }
+    const hasShrineSkill =
+      !excludingShrineSkill &&
+      (Boolean(unit?.states.has(134)) || (isSelf && this._self.states.has(134)))
+    const shrineSkillBonus = hasShrineSkill ? 2 : 0
+    if (isSelf) {
+      const entry148 = this._self.skillEntries.get(148)
+      const base148 = entry148
+        ? Math.max(0, Number(entry148.baseLevel ?? entry148.level ?? 0))
+        : Math.max(0, Number(this._self.skills.get(148) ?? 0))
+      const eff148 =
+        base148 > 0
+          ? Math.max(
+              base148 + Math.max(0, Number(entry148?.bonus ?? 0)),
+              Number(this._self.skills.get(148) ?? base148),
+            ) + shrineSkillBonus
+          : 0
+      if (eff148 > 0) {
+        // Increased Speed #148 passivecalc1 = dm12 (7, 50) → D2Common 0x6FD9DC30 (issue #1678).
+        return computeDiminishingReturns(7, 50, eff148)
+      }
+      return 0
+    }
+    if (unit) {
+      const remoteBase148 = Math.max(0, Number(unit.skills.get(148) ?? 0))
+      if (remoteBase148 > 0) {
+        return computeDiminishingReturns(7, 50, remoteBase148 + shrineSkillBonus)
+      }
+    }
+    return 0
+  }
+
+  /**
+   * Resolves a player's signed `STAT_VELOCITYPERCENT` (stat 67, base 100) without the `+50%` Run
+   * mode bonus and without item FRW (`stat 96`), matching `STATLIST_GetUnitStatSigned(pUnit, 67, 0)`
+   * inside `D2Game.dll` `0x6FCB97B8` and `D2Client.dll` `0x6FADC0C2` (Charge).
+   */
+  resolvePlayerVelocityStat67(unitId = this.selfId, excludingShrineSkill = false): number {
+    const unit = unitId !== 0 ? this.getUnit('player', unitId) : undefined
+    const isSelf = unitId === this.selfId || this.selfId === 0
+    if (unit?.velocityPercent !== undefined && Math.trunc(unit.velocityPercent) !== 0) {
+      return Math.trunc(unit.velocityPercent)
+    }
+    let armorSpeedPenalty = 0
+    for (const item of this.resolvePlayerActiveEquipment(unitId, isSelf) ?? []) {
+      if (!isItemInactive113c(item) && !item.inSocket) {
+        armorSpeedPenalty += resolveArmorSpeed113c(item.code)
+      }
+    }
+    const unitVal67 = unit?.stats.get(STAT_VELOCITYPERCENT) ?? 0
+    const unitBase67 = unit?.stats.getBase(STAT_VELOCITYPERCENT)
+    const selfVal67 = isSelf ? this._self.stats.get(STAT_VELOCITYPERCENT) : 0
+    const selfBase67 = isSelf ? this._self.stats.getBase(STAT_VELOCITYPERCENT) : undefined
+    let stateVelDelta = 0
+    if (unitBase67 === 100) {
+      const unitDelta67 = unitVal67 - 100
+      if (unitDelta67 !== 0) {
+        stateVelDelta = unitDelta67
+      } else if (selfBase67 === 100) {
+        stateVelDelta = selfVal67 - 100
+      } else if (selfVal67 !== 0) {
+        return Math.trunc(selfVal67)
+      }
+    } else if (unitVal67 !== 0) {
+      return Math.trunc(unitVal67)
+    } else if (selfBase67 === 100) {
+      stateVelDelta = selfVal67 - 100
+    } else if (selfVal67 !== 0) {
+      return Math.trunc(selfVal67)
+    }
+    const incSpeed = this.resolvePlayerIncreasedSpeedPercent(unit, isSelf, excludingShrineSkill)
+    return 100 + incSpeed + stateVelDelta - armorSpeedPenalty
+  }
+
   /**
    * Resolves 1.13c character animation speed parameters (`frames`, `baseSpeed`, `effRate`,
    * `stepSpeed256`, `durationMs`) for `modeOrClipKey` from the unit's stats and equipped items.
@@ -2139,37 +2240,16 @@ export class ClientWorld {
       hasState: (st) => Boolean(unit?.states.has(st)) || (isSelf && this._self.states.has(st)),
     })
     const morphMonsterClassId = eff.transformed && eff.unitType === 'monster' ? eff.classId : undefined
-    const hasShrineSkill =
-      !excludingShrineSkill &&
-      (Boolean(unit?.states.has(134)) || (isSelf && this._self.states.has(134)))
-    const shrineSkillBonus = hasShrineSkill ? 2 : 0
-    let skillVelocityPercent = 0
-    if (isSelf) {
-      const entry148 = this._self.skillEntries.get(148)
-      const base148 = entry148
-        ? Math.max(0, Number(entry148.baseLevel ?? entry148.level ?? 0))
-        : Math.max(0, Number(this._self.skills.get(148) ?? 0))
-      const eff148 =
-        base148 > 0
-          ? Math.max(
-              base148 + Math.max(0, Number(entry148?.bonus ?? 0)),
-              Number(this._self.skills.get(148) ?? base148),
-            ) + shrineSkillBonus
-          : 0
-      if (eff148 > 0) {
-        // Increased Speed #148 passivecalc1 = dm12 (7, 50) → D2Common 0x6FD9DC30 (issue #1678).
-        skillVelocityPercent += computeDiminishingReturns(7, 50, eff148)
-      }
-    } else if (unit) {
-      const remoteBase148 = Math.max(0, Number(unit.skills.get(148) ?? 0))
-      if (remoteBase148 > 0) {
-        skillVelocityPercent += computeDiminishingReturns(7, 50, remoteBase148 + shrineSkillBonus)
-      }
-    }
+    const skillVelocityPercent = this.resolvePlayerIncreasedSpeedPercent(
+      unit,
+      isSelf,
+      excludingShrineSkill,
+    )
     return resolveCharacterAnimSpeedParams(classId, modeOrClipKey, {
       unitStats: unit?.stats,
       selfStats: isSelf ? this._self.stats : undefined,
       equipment: this.resolvePlayerActiveEquipment(unitId, isSelf),
+      charms: this.resolvePlayerActiveCharms(unitId, isSelf),
       sockets: isSelf ? this._containers.sockets : undefined,
       setBonusStats: this.resolvePlayerSetBonusStats(unitId),
       stat67VelocityPercent: unit?.velocityPercent ?? undefined,
@@ -2246,23 +2326,35 @@ export class ClientWorld {
     const selfUnitId = this.selfId !== 0 ? this.selfId : 1
     const unit = this._units.get(makeUnitKey('player', selfUnitId))
     const stats = unit?.stats
+    const activeEquip = Array.from(this.resolvePlayerActiveEquipment(selfUnitId, true) ?? [])
+    const activeCharmItems = this.resolvePlayerActiveCharms(selfUnitId, true)
     let armorSpeedPenaltyPercent = 0
-    for (const item of this.resolvePlayerActiveEquipment(selfUnitId, true) ?? []) {
+    for (const item of activeEquip) {
       if (!isItemInactive113c(item) && !item.inSocket) {
         armorSpeedPenaltyPercent += resolveArmorSpeed113c(item.code)
       }
     }
     const baseStat67 = stats?.getBase(STAT_VELOCITYPERCENT) ?? 0
     const totalStat67 = stats?.get(STAT_VELOCITYPERCENT) ?? 0
+    const increasedSpeedPct =
+      unit?.velocityPercent !== undefined ? 0 : this.resolvePlayerIncreasedSpeedPercent(unit, true)
     const stat67Delta =
-      unit?.velocityPercent !== undefined
+      (unit?.velocityPercent !== undefined
         ? unit.velocityPercent
         : baseStat67 === 100
           ? totalStat67 - 100
-          : totalStat67
+          : totalStat67) + increasedSpeedPct
+    const fasterRunWalkPercent = resolveCharacterStatTotal(STAT_FASTERMOVEVELOCITY, {
+      unitStats: stats,
+      selfStats: this._self.stats,
+      equipment: activeEquip,
+      charms: activeCharmItems,
+      sockets: this._containers.sockets,
+      setBonusStats: this.resolvePlayerSetBonusStats(selfUnitId),
+    })
     const slowRaw = stats?.get(150) ?? 0
     return {
-      fasterRunWalkPercent: stats?.get(STAT_FASTERMOVEVELOCITY) ?? 0,
+      fasterRunWalkPercent,
       skillVelocityPercent: Math.max(0, Math.trunc(stat67Delta)),
       armorSpeedPenaltyPercent,
       slowPercent: Math.max(0, -Math.trunc(slowRaw)) + Math.max(0, -Math.trunc(stat67Delta)),
@@ -4179,7 +4271,7 @@ export class ClientWorld {
       if (item.x === 0 && item.y === 0) continue
       if (item.x >= minSubX && item.x < maxSubX && item.y >= minSubY && item.y < maxSubY) {
         if (this.resolveAreaFromRevealedRooms(item.x, item.y) === 0) {
-          this._containers.removeItemById(item.id)
+          this._containers.removeGroundItemById(item.id)
           this._units.delete(makeUnitKey('item', item.id))
         }
       }
@@ -4225,7 +4317,7 @@ export class ClientWorld {
       const unrevealedFar =
         this._revealedRooms.size > 0 && itemRoomArea === 0 && dist > 60
       if (dist > maxDistanceSubTiles || unrevealedFar) {
-        this._containers.removeItemById(item.id)
+        this._containers.removeGroundItemById(item.id)
         this._units.delete(makeUnitKey('item', item.id))
         pruned += 1
       }
@@ -4475,11 +4567,37 @@ export class ClientWorld {
   }
 
   get lastWhisperTarget(): string | null {
-    return this._lastWhisperTarget
+    return this._lastWhisperTarget ?? this._lastOutgoingWhisperTarget
   }
 
   set lastWhisperTarget(target: string | null) {
-    this._lastWhisperTarget = target && target.trim() ? target.trim() : null
+    const normalized = target ? extractBncsReplyTarget113c(target) : ''
+    this._lastWhisperTarget = normalized || null
+    if (!normalized) {
+      this._lastOutgoingWhisperTarget = null
+    }
+  }
+
+  get lastIncomingWhisperTarget(): string | null {
+    return this._lastWhisperTarget
+  }
+
+  get lastOutgoingWhisperTarget(): string | null {
+    return this._lastOutgoingWhisperTarget
+  }
+
+  recordIncomingWhisperTarget(target: string | null | undefined): void {
+    const normalized = target ? extractBncsReplyTarget113c(target) : ''
+    if (normalized) {
+      this._lastWhisperTarget = normalized
+    }
+  }
+
+  recordOutgoingWhisperTarget(target: string | null | undefined): void {
+    const normalized = target ? extractBncsReplyTarget113c(target) : ''
+    if (normalized) {
+      this._lastOutgoingWhisperTarget = normalized
+    }
   }
 
   expireChatAndOverhead(nowMs?: number): void {
@@ -4998,6 +5116,7 @@ export class ClientWorld {
     ;(this as { _lastChatNotifyFrame?: number })._lastChatNotifyFrame = -1
     this._nextChatEntryId = 1
     this._lastWhisperTarget = null
+    this._lastOutgoingWhisperTarget = null
     this._squelchedPlayerIds.clear()
     this._ignoredPlayerIds.clear()
     this._squelchedPlayerNames.clear()

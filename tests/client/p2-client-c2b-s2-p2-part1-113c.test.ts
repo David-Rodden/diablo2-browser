@@ -1047,6 +1047,8 @@ describe('Wave C2b Batch 3: NPC Menu Gates, Welcome-Back, Speech Chain, Hire Dia
       type: 'UnitAssign',
       unit: { unitType: 1, id: 600, classId: 514, x: 5003, y: 5002, lifePct: 128, mode: 4, flags: 0x40 },
     })
+    const nihlNpcBefore = world.npcMotion.getUnit(600)!
+    nihlNpcBefore.dwFlags = ((nihlNpcBefore.dwFlags & ~0x02) | 0x40) >>> 0
     world.apply({
       type: 'UnitAssign',
       unit: { unitType: 1, id: 601, classId: 527, x: 5004, y: 5004, lifePct: 128, mode: 1 },
@@ -1066,8 +1068,10 @@ describe('Wave C2b Batch 3: NPC Menu Gates, Welcome-Back, Speech Chain, Hire Dia
     expect(world.mercHireList).toHaveLength(0)
     expect(world.npcMessageList).toBeNull()
     const nihlUnit = world.getUnit('monster', 600)!
-    expect(nihlUnit.flags & 0x02).toBe(0x02)
-    expect(nihlUnit.flags & 0x40).toBe(0)
+    const nihlNpc = world.npcMotion.getUnit(600)!
+    expect(nihlNpc.dwFlags & 0x02).toBe(0x02)
+    expect(nihlNpc.dwFlags & 0x40).toBe(0)
+    expect(nihlUnit.flags).toBe(0x40)
     expect(nihlUnit.mode).toBe(1)
 
     // 0x6FAF83B0: Nihlathak idle sound 0x11D0 fires once after 120+rand(30)s

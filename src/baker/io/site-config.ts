@@ -6,7 +6,8 @@
  * 1. Environment variable `VITE_ENABLE_SINGLE_PLAYER` (`true`/`1` or `false`/`0`), or
  * 2. Server-local `public/site-config.json` (`{ "singlePlayerEnabled": boolean }`), git-ignored.
  *
- * Strictly fail-closed (`singlePlayerEnabled: false`) when neither is configured or valid.
+ * Single player is ON by default (`singlePlayerEnabled: true`) when neither is configured or valid;
+ * an explicit `false` (env or `public/site-config.json`) disables it.
  */
 
 import { existsSync, readFileSync } from 'node:fs'
@@ -24,7 +25,7 @@ export interface SiteConfigMiddlewareOptions {
 }
 
 export const DEFAULT_SITE_DEPLOYMENT_CONFIG: SiteDeploymentConfig = Object.freeze({
-  singlePlayerEnabled: false,
+  singlePlayerEnabled: true,
 })
 
 /**
@@ -63,7 +64,7 @@ export function parseExplicitSinglePlayerBackend(raw: unknown): 'd2kern-113c' | 
 
 /**
  * Resolves the active deployment configuration from environment variables and `public/site-config.json`.
- * Precedence: explicit `VITE_ENABLE_SINGLE_PLAYER` env var > `public/site-config.json` > `false`.
+ * Precedence: explicit `VITE_ENABLE_SINGLE_PLAYER` env var > `public/site-config.json` > `true`.
  */
 export function resolveServerSiteConfig(options: SiteConfigMiddlewareOptions): SiteDeploymentConfig {
   const env = options.env ?? process.env
@@ -78,7 +79,7 @@ export function resolveServerSiteConfig(options: SiteConfigMiddlewareOptions): S
     try {
       parsed = JSON.parse(readFileSync(configFile, 'utf8')) as unknown
     } catch {
-      // Malformed JSON fails closed to singlePlayerEnabled: false
+      // Malformed JSON falls back to the default (singlePlayerEnabled: true)
     }
   }
   if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -87,7 +88,7 @@ export function resolveServerSiteConfig(options: SiteConfigMiddlewareOptions): S
     diskBackend = parseExplicitSinglePlayerBackend(obj.singlePlayerBackend)
   }
 
-  const effectiveEnabled = envFlag !== undefined ? envFlag : diskFlag !== undefined ? diskFlag : false
+  const effectiveEnabled = envFlag !== undefined ? envFlag : diskFlag !== undefined ? diskFlag : true
   const effectiveBackend = envBackend !== undefined ? envBackend : diskBackend
   if (effectiveBackend !== undefined) {
     return {
@@ -96,7 +97,7 @@ export function resolveServerSiteConfig(options: SiteConfigMiddlewareOptions): S
     }
   }
   if (effectiveEnabled === false) {
-    return DEFAULT_SITE_DEPLOYMENT_CONFIG
+    return { singlePlayerEnabled: false }
   }
   return { singlePlayerEnabled: true }
 }

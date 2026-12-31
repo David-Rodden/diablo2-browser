@@ -89,6 +89,7 @@ export type RealmDomainErrorCode =
   | 'CORRUPT_SAVE'
   | 'BACKUP_NOT_FOUND'
   | 'LOCK_TOKEN_MISMATCH'
+  | 'STALE_EPOCH'
   | 'GAME_ALREADY_EXISTS'
   | 'INVALID_GAME_NAME'
   | 'GAME_NOT_FOUND'
@@ -199,6 +200,7 @@ export interface RealmCharacterMeta {
   readonly playerInfoFileTime: RealmFileTime113c
   readonly summary: RealmCharacterSummaryJson
   readonly selectedAt?: number | undefined
+  readonly fencingEpoch?: number | undefined
 }
 
 export interface RealmCharacterRecord {
@@ -233,9 +235,17 @@ export interface CreateCharacterStoreOptions {
   readonly maxCharsPerAccount?: number | undefined
 }
 
+export interface SaveCharacterD2sOptions {
+  /** Atomically enforces `characters.fencing_epoch === expectedFencingEpoch` (rejects with `409 STALE_EPOCH`). */
+  readonly expectedFencingEpoch?: number | undefined
+  /** When provided alongside an active lock, enforces `character_locks.lock_token === expectedLockToken` and `state !== 'admin_maintenance'`. */
+  readonly expectedLockToken?: string | undefined
+}
+
 export interface SaveCharacterD2sResult {
   readonly meta: RealmCharacterMeta
   readonly backupVersionId: string | null
+  readonly fencingEpoch?: number | undefined
 }
 
 // ─── Character Lock Records ──────────────────────────────────────────────────
@@ -253,7 +263,10 @@ export interface CharacterLockInfo {
   readonly acquiredAt: number
   readonly gameId?: number | undefined
   readonly workerId?: number | undefined
+  readonly nodeId?: string | undefined
+  readonly fencingEpoch?: number | undefined
   readonly expiresAt?: number | undefined
+  readonly leaseExpiresAt?: number | undefined
   /**
    * When set on an active `pending`/`ingame` lock, releasing the lock transitions it in-place
    * to `admin_maintenance` (with `adminHoldToken` if provided) instead of deleting the lock file,
@@ -272,7 +285,10 @@ export interface AcquireCharLockInput {
   readonly acquiredAt: number
   readonly gameId?: number | undefined
   readonly workerId?: number | undefined
+  readonly nodeId?: string | undefined
+  readonly fencingEpoch?: number | undefined
   readonly expiresAt?: number | undefined
+  readonly leaseExpiresAt?: number | undefined
 }
 
 export interface TransitionCharLockInput {
@@ -282,8 +298,60 @@ export interface TransitionCharLockInput {
   readonly acquiredAt?: number | undefined
   readonly gameId?: number | undefined
   readonly workerId?: number | undefined
+  readonly nodeId?: string | undefined
+  readonly fencingEpoch?: number | undefined
   readonly expiresAt?: number | undefined
+  readonly leaseExpiresAt?: number | undefined
   readonly pendingAdminHold?: boolean | undefined
+  readonly adminHoldToken?: string | undefined
+}
+
+export interface RenewCharLockBatchItem {
+  readonly charName: string
+  readonly lockToken: string
+  readonly fencingEpoch?: number | undefined
+  readonly nodeId?: string | undefined
+  readonly newLeaseExpiresAt: number
+}
+
+export interface RenewCharLockBatchResult {
+  readonly charName: string
+  readonly ok: boolean
+  readonly code?:
+    | 'STALE_EPOCH'
+    | 'LOCK_MISSING'
+    | 'LOCK_TOKEN_MISMATCH'
+    | 'ADMIN_HOLD'
+    | 'NODE_MISMATCH'
+    | undefined
+  readonly fencingEpoch?: number | undefined
+  readonly leaseExpiresAt?: number | undefined
+}
+
+export interface ReclaimLocksFilter {
+  /** When provided, matches locks owned by `nodeId`. Combined with `expiredBeforeMs` via strict **AND** (Audit C4). */
+  readonly nodeId?: string | undefined
+  /** Matches locks where `lease_expires_at IS NOT NULL AND lease_expires_at <= expiredBeforeMs`. */
+  readonly expiredBeforeMs?: number | undefined
+  /**
+   * Explicit bypass of `lease_expires_at` check when `nodeId` is specified.
+   * MUST ONLY be set `true` when the node has been verified dead/rebooted via a NEW `nodeBootId`
+   * (proving the prior node process and all its rooms are dead). NEVER set on heartbeat timeout!
+   */
+  readonly ignoreLeaseExpiry?: boolean | undefined
+  readonly nowMs: number
+}
+
+export interface ReclaimedLockEntry {
+  readonly charName: string
+  readonly accountName: string
+  readonly lockToken: string
+  readonly nodeId?: string | undefined
+  readonly gameId?: number | undefined
+  readonly previousEpoch: number
+  readonly newEpoch: number
+  /** True when the reclaimed lock had `pendingAdminHold === true` and transitioned in-place to `admin_maintenance` (Audit C4). */
+  readonly handedOffToAdmin: boolean
   readonly adminHoldToken?: string | undefined
 }
 
@@ -401,6 +469,7 @@ export interface CharacterStore {
     summary: RealmCharacterSummaryJson,
     reason: RealmSaveReason,
     updatedAt: number,
+    options?: SaveCharacterD2sOptions,
   ): Promise<SaveCharacterD2sResult>
   updateMeta(meta: RealmCharacterMeta): Promise<RealmCharacterMeta>
   /** Atomically updates `selectedAt` after verifying character existence & account ownership. */
@@ -435,6 +504,19 @@ export interface CharacterLockStore {
   releaseCharLock(charName: string, ownerToken: string): Promise<boolean>
   listLocks(): Promise<readonly CharacterLockInfo[]>
   recoverStaleLocks(currentProcessBootId: string): Promise<readonly StaleLockRecoveryEntry[]>
+  renewCharLock?(
+    charName: string,
+    ownerToken: string,
+    newLeaseExpiresAt: number,
+    expectedFencingEpoch?: number,
+    nodeId?: string,
+  ): Promise<CharacterLockInfo>
+  renewCharLocksBatch?(
+    items: readonly RenewCharLockBatchItem[],
+  ): Promise<readonly RenewCharLockBatchResult[]>
+  forceReclaimExpiredOrNodeLocks?(
+    filter: ReclaimLocksFilter,
+  ): Promise<readonly ReclaimedLockEntry[]>
 }
 
 export interface SessionStore {
@@ -500,6 +582,7 @@ export interface RealmStorage {
   readonly social?: SocialStore | undefined
   readonly motd?: MotdStore | undefined
   readonly stats: RealmStorageStats
+  close?(): void
 }
 
 // ─── Pure Deterministic Helpers ──────────────────────────────────────────────

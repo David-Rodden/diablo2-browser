@@ -1,10 +1,12 @@
 /**
- * Admin Management System v1 HTTP route dispatcher (`realm-server/admin/admin-routes.ts`,
- * SPEC.md §§7.2–7.3).
+ * Admin Management System HTTP route dispatcher (`realm-server/admin/admin-routes.ts`,
+ * SPEC.md §§7.2–7.3 & Issue #2209).
  *
  * Endpoints:
  * - UI: `GET /`, `GET /admin` -> `302 /admin/`; `GET/HEAD /favicon.ico` -> `204`; `GET /admin/`, `GET /admin/index.html` -> standalone UI
- * - Rooms: `GET /admin/api/rooms`, `GET /admin/api/rooms/:gameId`
+ * - Identity: `GET /admin/api/me` (authenticated principal id, role, effective permissions)
+ * - Rooms: `GET /admin/api/rooms`, `GET /admin/api/rooms/:gameId`, `POST /admin/api/rooms/:gameId/close`,
+ *   `GET /admin/api/rooms/:gameId/controls`, `POST /admin/api/rooms/:gameId/controls/{sandbox,execute,cancel,reset}`
  * - Players: `GET /admin/api/players`, `POST /admin/api/players/:charName/kick`
  * - Saves: `GET /admin/api/saves`, `GET /admin/api/saves/:charName`,
  *   `GET /admin/api/saves/:charName/export`, `POST /admin/api/saves/:charName/import` (32 KiB cap),
@@ -12,6 +14,8 @@
  * - Broadcasts: `POST /admin/api/broadcast` (`global` | `room` | `channel`, real-DLL `S2C 0x26`)
  * - World Events: `GET /admin/api/world-events`, `POST /admin/api/world-events/soj`,
  *   `POST /admin/api/world-events/trigger-dclone` (SoJ counter & DClone walk)
+ * - Lobby MOTD: `GET /admin/api/motd`, `PUT /admin/api/motd`
+ * - Drain Mode: `POST /admin/api/drain`
  * - Accounts: `GET /admin/api/accounts?q=&limit=&offset=`, `GET /admin/api/accounts/:username`,
  *   `POST /admin/api/accounts/:username/ban`, `POST /admin/api/accounts/:username/unban`,
  *   `POST /admin/api/accounts/:username/reset-password`
@@ -21,18 +25,22 @@
  * Security & integrity guarantees:
  * - Mandatory CSP, Referrer-Policy, X-Content-Type-Options, Cache-Control on EVERY response;
  *   never emits wildcard CORS headers.
- * - Constant-time SHA-256 + `crypto.timingSafeEqual` Bearer authentication on `/admin/api/**`
- *   and `/admin/metrics`; never accepts `?token=` query parameters; per-IP failed-auth
- *   brute-force rate limit (`429`).
+ * - Multi-admin hashed credential + backward-compatible legacy Bearer authentication on
+ *   `/admin/api/**` and `/admin/metrics`; never accepts `?token=` query parameters; dual
+ *   per-IP + per-principal failed-auth rate limiters (`429`) and bounded `scrypt` queue.
+ * - Centralized fail-closed RBAC gate (`resolveAdminRoutePolicy`) BEFORE reading request
+ *   bodies, plus secondary `rooms:control_sandbox` enforcement on room controls.
+ * - Unforgeable audit `actor` bound strictly to authenticated `principal.id` (never trusts
+ *   client `X-Admin-Actor`). Every mutating request AND every `403` denial flushes its
+ *   sanitized JSONL audit entry to disk BEFORE responding.
  * - Save import/rollback ALWAYS validates `.d2s` checksum + structure BEFORE kicking any player
  *   and uses TOCTOU-free `admin_maintenance` / `kickAndAcquireAdminHold` locking (`409 CHAR_ONLINE`
  *   when locked and `kickFirst !== true`).
- * - Every mutating request flushes its sanitized JSONL audit entry to disk BEFORE responding.
  *
  * Strictly erasable TypeScript (Boundary Rule 13).
  */
 
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
   getDefault113cItemDataTables,
@@ -65,7 +73,7 @@ import { mergeTickHistograms } from '../game-worker.ts'
 import { parseIncomingUrl } from '../http-routes.ts'
 import { normalizeIpAddress } from '../rate-limit.ts'
 import type { RealmServerHandle, RealmServerStatusSnapshot } from '../server.ts'
-import type { TickLatencyHistogramSnapshot } from '../worker-protocol.ts'
+import type { TickLatencyHistogramSnapshot, WorkerStatsSnapshot } from '../worker-protocol.ts'
 import {
   MAX_ADMIN_SOJ_DELTA,
   MAX_WORLD_EVENT_NEXT_THRESHOLD,
@@ -78,7 +86,24 @@ import {
   sanitizeAuditText,
   type AdminAuditLog,
 } from './audit-log.ts'
+import {
+  AdminAuthBusyError,
+  AdminAuthenticator,
+  extractCandidatePrincipalKey,
+  hashAdminTokenSha256,
+  type AuthenticatedAdminPrincipal,
+} from './auth.ts'
 import { PROMETHEUS_CONTENT_TYPE, formatPrometheusMetrics } from './prometheus-metrics.ts'
+import {
+  getRequiredRoomControlCancelPermission,
+  getRequiredRoomControlExecutePermission,
+  getRequiredRoomControlResetPermission,
+  hasAdminPermission,
+  resolveAdminRoutePolicy,
+  type AdminPermission,
+} from './rbac.ts'
+
+export { hashAdminTokenSha256 }
 
 export const ADMIN_SECURITY_HEADERS: Readonly<Record<string, string>> = {
   'Content-Security-Policy':
@@ -93,11 +118,16 @@ export interface AdminRouterDeps {
   readonly realm: RealmServerHandle
   readonly auditLog: AdminAuditLog
   readonly uiHtml: Buffer
-  readonly tokenSha256: Buffer
-  readonly actorHeaderName: string
+  /** Preferred multi-admin + RBAC authenticator (built from resolved `AdminServerConfig`). */
+  readonly authenticator?: AdminAuthenticator | undefined
+  /** Legacy single-token SHA-256 digest (supported for backward-compatible direct callers when `authenticator` is omitted). */
+  readonly tokenSha256?: Buffer | undefined
+  /** @deprecated Ignored for audit actor binding; retained for backward-compatible caller signatures. */
+  readonly actorHeaderName?: string | undefined
   readonly maxJsonBodyBytes: number
   readonly maxSaveImportBytes: number
   readonly maxFailedAuthPerMinute: number
+  readonly maxFailedAuthPerPrincipalPerMinute?: number | undefined
   readonly tables?: ItemDataTables | undefined
 }
 
@@ -126,6 +156,7 @@ const MAX_ROOM_CONTROL_OPT_KEYS = 32
 const ENCODED_CTRL_CHAR_RE = /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i
 const ENCODED_BACKSLASH_RE = /%5c/i
 const PRINTABLE_ASCII_RE = /^[\x20-\x7e]{1,15}$/
+const CLUSTER_NODE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/
 const POSITIVE_INT_RE = /^[1-9]\d*$/
 const NON_NEGATIVE_INT_HEADER_RE = /^\d+$/
 const CANONICAL_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/
@@ -216,19 +247,22 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-export function hashAdminTokenSha256(token: string): Buffer {
-  return createHash('sha256').update(token, 'utf8').digest()
-}
-
-function verifyBearerTokenConstantTime(req: IncomingMessage, expectedSha256: Buffer): boolean {
+function extractBearerCredential(req: IncomingMessage): string | null {
+  // Fail closed if duplicate Authorization headers are present on the wire (Node's
+  // `req.headers.authorization` silently retains only the first occurrence).
+  if (Array.isArray(req.rawHeaders)) {
+    let authHeaderCount = 0
+    for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      if (req.rawHeaders[i]?.toLowerCase() === 'authorization') {
+        authHeaderCount++
+        if (authHeaderCount > 1) return null
+      }
+    }
+  }
   const header = req.headers.authorization
-  if (typeof header !== 'string') return false
+  if (typeof header !== 'string') return null
   const match = /^Bearer (\S+)$/i.exec(header.trim())
-  if (match === null) return false
-  const supplied = match[1]!
-  const actualSha256 = hashAdminTokenSha256(supplied)
-  if (actualSha256.byteLength !== expectedSha256.byteLength) return false
-  return timingSafeEqual(actualSha256, expectedSha256)
+  return match !== null ? match[1]! : null
 }
 
 function hasForbiddenQueryToken(url: URL): boolean {
@@ -238,13 +272,6 @@ function hasForbiddenQueryToken(url: URL): boolean {
     }
   }
   return false
-}
-
-function extractActor(req: IncomingMessage, actorHeaderName: string): string {
-  const raw = req.headers[actorHeaderName]
-  const text = typeof raw === 'string' ? raw : Array.isArray(raw) ? (raw[0] ?? '') : ''
-  const cleaned = text.replace(/[^A-Za-z0-9._@-]/g, '').slice(0, 64)
-  return cleaned.length > 0 ? cleaned : 'admin'
 }
 
 function hasUnsafeRawRequestPath(rawUrl: string): boolean {
@@ -712,7 +739,10 @@ function sanitizeLockInfo(lock: CharacterLockInfo | null): Record<string, unknow
     acquiredAt: lock.acquiredAt,
     ...(lock.gameId !== undefined ? { gameId: lock.gameId } : {}),
     ...(lock.workerId !== undefined ? { workerId: lock.workerId } : {}),
+    ...(lock.nodeId !== undefined ? { nodeId: lock.nodeId } : {}),
+    ...(lock.fencingEpoch !== undefined ? { fencingEpoch: lock.fencingEpoch } : {}),
     ...(lock.expiresAt !== undefined ? { expiresAt: lock.expiresAt } : {}),
+    ...(lock.leaseExpiresAt !== undefined ? { leaseExpiresAt: lock.leaseExpiresAt } : {}),
     ...(lock.pendingAdminHold === true ? { pendingAdminHold: true } : {}),
   }
 }
@@ -963,7 +993,21 @@ export function createAdminRequestHandler(
   deps: AdminRouterDeps,
 ): (req: IncomingMessage, res: ServerResponse) => void {
   const tables = deps.tables ?? getDefault113cItemDataTables()
-  const authLimiter = new FailedAuthRateLimiter(deps.maxFailedAuthPerMinute)
+  let authenticator: AdminAuthenticator
+  if (deps.authenticator !== undefined) {
+    authenticator = deps.authenticator
+  } else if (deps.tokenSha256 !== undefined) {
+    authenticator = new AdminAuthenticator({ legacyTokenSha256: deps.tokenSha256 })
+  } else {
+    throw new RangeError(
+      'createAdminRequestHandler requires either authenticator or tokenSha256 (fail-closed)',
+    )
+  }
+
+  const ipAuthLimiter = new FailedAuthRateLimiter(deps.maxFailedAuthPerMinute)
+  const principalAuthLimiter = new FailedAuthRateLimiter(
+    deps.maxFailedAuthPerPrincipalPerMinute ?? deps.maxFailedAuthPerMinute,
+  )
   const { realm, auditLog } = deps
 
   async function flushAuditAndSendJson(
@@ -972,6 +1016,8 @@ export function createAdminRequestHandler(
     audit: {
       readonly required: boolean
       readonly actor: string
+      readonly role?: string | undefined
+      readonly requiredPermission?: string | undefined
       readonly method: string
       readonly path: string
       readonly params: Record<string, unknown>
@@ -987,6 +1033,10 @@ export function createAdminRequestHandler(
       try {
         await auditLog.append({
           actor: audit.actor,
+          ...(audit.role !== undefined ? { role: audit.role } : {}),
+          ...(audit.requiredPermission !== undefined
+            ? { requiredPermission: audit.requiredPermission }
+            : {}),
           method: audit.method,
           path: audit.path,
           params: audit.params,
@@ -1020,6 +1070,65 @@ export function createAdminRequestHandler(
     sendJson(req, res, audit.statusCode, body, extraHeaders, closeAfterEnd)
   }
 
+  async function sendForbidden(
+    req: IncomingMessage,
+    res: ServerResponse,
+    principal: AuthenticatedAdminPrincipal,
+    method: string,
+    pathname: string,
+    requiredPermission: AdminPermission,
+    opts?: {
+      readonly controlId?: string | undefined
+      readonly bodyConsumed?: boolean | undefined
+    },
+  ): Promise<void> {
+    const isMutating = MUTATING_METHODS.has(method)
+    const message = `Forbidden: role "${principal.role}" lacks required permission "${requiredPermission}"`
+    const closeAfterEnd = isMutating && opts?.bodyConsumed !== true
+    if (closeAfterEnd) {
+      // Prevent unread mutating request body / TCP RST from crashing while awaiting audit fsync.
+      req.on('error', NOOP_STREAM_ERROR)
+      req.pause()
+    }
+    const params: Record<string, unknown> = {
+      code: 'INSUFFICIENT_PERMISSION',
+      requiredPermission,
+      role: principal.role,
+      ...(opts?.controlId !== undefined ? { controlId: opts.controlId } : {}),
+    }
+    await flushAuditAndSendJson(
+      req,
+      res,
+      {
+        required: true,
+        actor: principal.id,
+        role: principal.role,
+        requiredPermission,
+        method,
+        path: pathname,
+        params,
+        ok: false,
+        statusCode: 403,
+        summary: message,
+      },
+      {
+        ok: false,
+        code: 'INSUFFICIENT_PERMISSION',
+        message,
+        requiredPermission,
+        role: principal.role,
+        error: {
+          code: 'INSUFFICIENT_PERMISSION',
+          message,
+          requiredPermission,
+          role: principal.role,
+        },
+      },
+      undefined,
+      closeAfterEnd,
+    )
+  }
+
   async function dispatch(req: IncomingMessage, res: ServerResponse): Promise<void> {
     // Emit mandatory security headers unconditionally on every response.
     applySecurityHeaders(res)
@@ -1027,9 +1136,12 @@ export function createAdminRequestHandler(
     const method = (req.method ?? 'GET').toUpperCase()
     const rawUrl = req.url ?? '/'
     const isMutating = MUTATING_METHODS.has(method)
-    const actor = extractActor(req, deps.actorHeaderName)
 
     if (hasUnsafeRawRequestPath(rawUrl)) {
+      if (isMutating) {
+        req.on('error', NOOP_STREAM_ERROR)
+        req.pause()
+      }
       sendJson(
         req,
         res,
@@ -1043,6 +1155,8 @@ export function createAdminRequestHandler(
 
     const url = parseIncomingUrl(req, '127.0.0.1')
     if (url === null || url.origin !== 'http://127.0.0.1') {
+      req.on('error', NOOP_STREAM_ERROR)
+      req.pause()
       sendJson(
         req,
         res,
@@ -1079,15 +1193,30 @@ export function createAdminRequestHandler(
     }
 
     if (!pathname.startsWith('/admin/api/') && pathname !== '/admin/metrics') {
-      sendJson(req, res, 404, { ok: false, code: 'NOT_FOUND', message: 'Endpoint not found' })
+      if (isMutating) {
+        req.on('error', NOOP_STREAM_ERROR)
+        req.pause()
+      }
+      sendJson(
+        req,
+        res,
+        404,
+        { ok: false, code: 'NOT_FOUND', message: 'Endpoint not found' },
+        undefined,
+        isMutating,
+      )
       return
     }
 
-    // ── Mandatory constant-time Bearer token auth on /admin/api/** and /admin/metrics ──
+    // ── Dual brute-force rate limiters & Bearer authentication on /admin/api/** and /admin/metrics ──
     const clientIp = normalizeIpAddress(req.socket.remoteAddress)
     const nowMs = Date.now()
-    const blockState = authLimiter.checkBlocked(clientIp, nowMs)
-    if (blockState.blocked) {
+    const ipBlockState = ipAuthLimiter.checkBlocked(clientIp, nowMs)
+    if (ipBlockState.blocked) {
+      if (isMutating) {
+        req.on('error', NOOP_STREAM_ERROR)
+        req.pause()
+      }
       sendJson(
         req,
         res,
@@ -1097,23 +1226,95 @@ export function createAdminRequestHandler(
           code: 'RATE_LIMITED',
           message: 'Too many failed authentication attempts',
         },
-        { 'Retry-After': String(blockState.retryAfterSec) },
+        { 'Retry-After': String(ipBlockState.retryAfterSec) },
         isMutating,
       )
       return
     }
 
-    // Explicitly reject any query-string token parameter (case-insensitive) on /admin/api/**.
+    const rawToken = extractBearerCredential(req)
+    const candidatePrincipalKey =
+      rawToken !== null ? extractCandidatePrincipalKey(rawToken) : null
+    if (candidatePrincipalKey !== null) {
+      const principalBlockState = principalAuthLimiter.checkBlocked(candidatePrincipalKey, nowMs)
+      if (principalBlockState.blocked) {
+        if (isMutating) {
+          req.on('error', NOOP_STREAM_ERROR)
+          req.pause()
+        }
+        sendJson(
+          req,
+          res,
+          429,
+          {
+            ok: false,
+            code: 'RATE_LIMITED',
+            message: 'Too many failed authentication attempts',
+          },
+          { 'Retry-After': String(principalBlockState.retryAfterSec) },
+          isMutating,
+        )
+        return
+      }
+    }
+
+    // Explicitly reject any query-string token parameter (case-insensitive) on /admin/api/** and /admin/metrics.
     const hasQueryToken = hasForbiddenQueryToken(url)
-    const authed = !hasQueryToken && verifyBearerTokenConstantTime(req, deps.tokenSha256)
-    if (!authed) {
-      authLimiter.recordFailure(clientIp, nowMs)
+    let principal: AuthenticatedAdminPrincipal | null = null
+    if (!hasQueryToken && rawToken !== null) {
+      try {
+        principal = await authenticator.authenticate(rawToken, {
+          beforeScrypt: () => {
+            const checkNow = Date.now()
+            const ipState = ipAuthLimiter.checkBlocked(clientIp, checkNow)
+            if (ipState.blocked) return ipState
+            if (candidatePrincipalKey !== null) {
+              const pState = principalAuthLimiter.checkBlocked(candidatePrincipalKey, checkNow)
+              if (pState.blocked) return pState
+            }
+            return { blocked: false, retryAfterSec: 0 }
+          },
+        })
+      } catch (err) {
+        if (err instanceof AdminAuthBusyError) {
+          if (isMutating) {
+            req.on('error', NOOP_STREAM_ERROR)
+            req.pause()
+          }
+          sendJson(
+            req,
+            res,
+            429,
+            {
+              ok: false,
+              code: 'RATE_LIMITED',
+              message: 'Too many concurrent authentication attempts',
+            },
+            { 'Retry-After': String(err.retryAfterSec) },
+            isMutating,
+          )
+          return
+        }
+        throw err
+      }
+    }
+
+    if (principal === null) {
+      const failNow = Date.now()
+      ipAuthLimiter.recordFailure(clientIp, failNow)
+      if (candidatePrincipalKey !== null) {
+        principalAuthLimiter.recordFailure(candidatePrincipalKey, failNow)
+      }
       realm.logger.warn('admin', 'Rejected unauthorized admin API request', {
         method,
         path: pathname,
         ip: clientIp,
         hadQueryToken: hasQueryToken,
       })
+      if (isMutating) {
+        req.on('error', NOOP_STREAM_ERROR)
+        req.pause()
+      }
       await flushAuditAndSendJson(
         req,
         res,
@@ -1135,7 +1336,102 @@ export function createAdminRequestHandler(
       )
       return
     }
-    authLimiter.clear(clientIp)
+
+    // Never clear `ipAuthLimiter` on auth success (prevents low-privilege accounts from resetting
+    // the per-IP counter between brute-force guesses). Clear `principalAuthLimiter` strictly for
+    // the authenticated identity (including legacy tokens containing `:` in hybrid mode).
+    if (!principal.legacySingleToken) {
+      principalAuthLimiter.clear(principal.id.toLowerCase())
+    } else if (candidatePrincipalKey !== null) {
+      principalAuthLimiter.clear(candidatePrincipalKey)
+    }
+
+    // Unforgeable authenticated identity bound to audit log `actor` and MOTD `updatedBy`.
+    const actor = principal.id
+    const role = principal.role
+
+    // ── Centralized fail-closed RBAC gate BEFORE reading request bodies ──
+    const policy = resolveAdminRoutePolicy(method, pathname)
+    if (policy.kind === 'not_found') {
+      if (isMutating) {
+        req.on('error', NOOP_STREAM_ERROR)
+        req.pause()
+      }
+      await flushAuditAndSendJson(
+        req,
+        res,
+        {
+          required: isMutating,
+          actor,
+          role,
+          method,
+          path: pathname,
+          params: {},
+          ok: false,
+          statusCode: 404,
+          summary: 'NOT_FOUND: Admin API endpoint not found',
+        },
+        { ok: false, code: 'NOT_FOUND', message: 'Admin API endpoint not found' },
+        undefined,
+        isMutating,
+      )
+      return
+    }
+
+    if (policy.kind === 'method_not_allowed') {
+      if (!hasAdminPermission(principal, policy.permission)) {
+        await sendForbidden(req, res, principal, method, pathname, policy.permission)
+        return
+      }
+      if (isMutating) {
+        req.on('error', NOOP_STREAM_ERROR)
+        req.pause()
+      }
+      const allowMsg =
+        policy.allow === 'GET, HEAD'
+          ? 'Method not allowed; use GET or HEAD'
+          : `Method not allowed; use ${policy.allow}`
+      await flushAuditAndSendJson(
+        req,
+        res,
+        {
+          required: isMutating,
+          actor,
+          role,
+          method,
+          path: pathname,
+          params: {},
+          ok: false,
+          statusCode: 405,
+          summary: `METHOD_NOT_ALLOWED: ${allowMsg}`,
+        },
+        {
+          ok: false,
+          code: 'METHOD_NOT_ALLOWED',
+          message: allowMsg,
+        },
+        { Allow: policy.allow },
+        isMutating,
+      )
+      return
+    }
+
+    if (policy.kind === 'require' && !hasAdminPermission(principal, policy.permission)) {
+      await sendForbidden(req, res, principal, method, pathname, policy.permission)
+      return
+    }
+
+    if (policy.kind === 'authenticated_self') {
+      sendJson(req, res, 200, {
+        ok: true,
+        id: principal.id,
+        role: principal.role,
+        permissions: principal.permissionsList,
+        legacySingleToken: principal.legacySingleToken,
+        ...(principal.displayName !== undefined ? { displayName: principal.displayName } : {}),
+      })
+      return
+    }
 
     const auditParams: Record<string, unknown> = {}
     let auditSummary = `${method} ${pathname}`
@@ -1143,60 +1439,39 @@ export function createAdminRequestHandler(
     try {
       // ── Prometheus Metrics (`GET` / `HEAD` only) ─────────────────────────
       if (pathname === '/admin/metrics') {
-        if (method === 'GET' || method === 'HEAD') {
-          const snap = await realm.refreshStatus().catch(() => realm.getStatus())
-          const retiredHist = realm.scheduler.getRetiredTickHistogram()
-          const mergedTickHistogram =
-            retiredHist.tickCount > 0
-              ? mergeTickHistograms([snap.tickHistogram, retiredHist])
-              : snap.tickHistogram
-          const metricsSnap: RealmServerStatusSnapshot = {
-            ...snap,
-            tickHistogram: mergedTickHistogram,
-            totalOverrunCount: mergedTickHistogram.overrunCount,
-          }
-          const text = formatPrometheusMetrics(metricsSnap, {
-            savesSucceededTotal: realm.saveCoordinator.totalSucceeded,
-            saveRetriesTotal: realm.saveCoordinator.totalRetries,
-            savePersistentFailuresTotal: realm.saveCoordinator.persistentFailures,
-          })
-          const payload = Buffer.from(text, 'utf8')
-          if (!res.writableEnded && !res.destroyed) {
-            res.statusCode = 200
-            res.setHeader('Content-Type', PROMETHEUS_CONTENT_TYPE)
-            res.setHeader('Content-Length', String(payload.byteLength))
-            finishResponse(req, res, method === 'HEAD' ? undefined : payload, false)
-          }
-          return
+        const snap = await realm.refreshStatus().catch(() => realm.getStatus())
+        const retiredHist = realm.scheduler.getRetiredTickHistogram()
+        const mergedTickHistogram =
+          retiredHist.tickCount > 0
+            ? mergeTickHistograms([snap.tickHistogram, retiredHist])
+            : snap.tickHistogram
+        const metricsSnap: RealmServerStatusSnapshot = {
+          ...snap,
+          tickHistogram: mergedTickHistogram,
+          totalOverrunCount: mergedTickHistogram.overrunCount,
         }
-
-        await flushAuditAndSendJson(
-          req,
-          res,
-          {
-            required: isMutating,
-            actor,
-            method,
-            path: pathname,
-            params: {},
-            ok: false,
-            statusCode: 405,
-            summary: 'METHOD_NOT_ALLOWED: Method not allowed; use GET or HEAD',
-          },
-          {
-            ok: false,
-            code: 'METHOD_NOT_ALLOWED',
-            message: 'Method not allowed; use GET or HEAD',
-          },
-          { Allow: 'GET, HEAD' },
-          isMutating,
-        )
+        const text = formatPrometheusMetrics(metricsSnap, {
+          savesSucceededTotal: realm.saveCoordinator.totalSucceeded,
+          saveRetriesTotal: realm.saveCoordinator.totalRetries,
+          savePersistentFailuresTotal: realm.saveCoordinator.persistentFailures,
+        })
+        const payload = Buffer.from(text, 'utf8')
+        if (!res.writableEnded && !res.destroyed) {
+          res.statusCode = 200
+          res.setHeader('Content-Type', PROMETHEUS_CONTENT_TYPE)
+          res.setHeader('Content-Length', String(payload.byteLength))
+          finishResponse(req, res, method === 'HEAD' ? undefined : payload, false)
+        }
         return
       }
 
       // ── Rooms ────────────────────────────────────────────────────────────
       if (method === 'GET' && pathname === '/admin/api/rooms') {
-        await realm.scheduler.refreshWorkerStats(1_000).catch(() => [])
+        if (realm.controlHub !== null) {
+          await realm.controlHub.refreshAllNodeStats(1_000).catch(() => [])
+        } else {
+          await realm.scheduler.refreshWorkerStats(1_000).catch(() => [])
+        }
         const rooms = realm.listRooms().map((r) => formatRoomSummary(r))
         sendJson(req, res, 200, { ok: true, rooms })
         return
@@ -1259,6 +1534,7 @@ export function createAdminRequestHandler(
             {
               required: true,
               actor,
+              role,
               method,
               path: pathname,
               params: auditParams,
@@ -1286,6 +1562,9 @@ export function createAdminRequestHandler(
           const subAction = parts[2]!
           auditParams.gameId = gameId
           const body = await readJsonObjectBody(req, deps.maxJsonBodyBytes)
+          const hasSandboxPerm = hasAdminPermission(principal, 'rooms:control_sandbox')
+          const requireNonSandbox = !hasSandboxPerm
+          let commandControlId: string | undefined
 
           let command: RoomControlCommand
           if (subAction === 'sandbox') {
@@ -1310,6 +1589,51 @@ export function createAdminRequestHandler(
               throw new AdminHttpError(400, 'BAD_REQUEST', 'controlId must be at most 64 characters')
             }
             const controlId = sanitizeAuditText(body.controlId.trim(), 64)
+            if (controlId.length === 0) {
+              throw new AdminHttpError(400, 'BAD_REQUEST', 'controlId string is required')
+            }
+            commandControlId = controlId
+            // Secondary RBAC gate BEFORE remaining parameter validation or execution (I5, C3).
+            const enableSandboxOpt = body.enableSandbox
+            if (enableSandboxOpt !== undefined && typeof enableSandboxOpt !== 'boolean') {
+              let prePerm = getRequiredRoomControlExecutePermission(controlId, false)
+              if (prePerm === 'rooms:control' && controlId === 'ctrl_reset_all' && requireNonSandbox) {
+                const controls = await realm.getRoomControls(gameId)
+                prePerm = getRequiredRoomControlExecutePermission(controlId, false, controls)
+              }
+              if (!hasAdminPermission(principal, prePerm)) {
+                await sendForbidden(req, res, principal, method, pathname, prePerm, {
+                  controlId,
+                  bodyConsumed: true,
+                })
+                return
+              }
+              throw new AdminHttpError(400, 'BAD_REQUEST', 'enableSandbox must be a boolean')
+            }
+            let requiredExecPerm = getRequiredRoomControlExecutePermission(
+              controlId,
+              enableSandboxOpt,
+            )
+            if (
+              requiredExecPerm === 'rooms:control' &&
+              controlId === 'ctrl_reset_all' &&
+              requireNonSandbox
+            ) {
+              const controls = await realm.getRoomControls(gameId)
+              requiredExecPerm = getRequiredRoomControlExecutePermission(
+                controlId,
+                enableSandboxOpt,
+                controls,
+              )
+            }
+            if (!hasAdminPermission(principal, requiredExecPerm)) {
+              await sendForbidden(req, res, principal, method, pathname, requiredExecPerm, {
+                controlId,
+                bodyConsumed: true,
+              })
+              return
+            }
+
             if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
               throw new AdminHttpError(400, 'BAD_REQUEST', 'enabled must be a boolean')
             }
@@ -1337,9 +1661,6 @@ export function createAdminRequestHandler(
             if (body.autoBroadcast !== undefined && typeof body.autoBroadcast !== 'boolean') {
               throw new AdminHttpError(400, 'BAD_REQUEST', 'autoBroadcast must be a boolean')
             }
-            if (body.enableSandbox !== undefined && typeof body.enableSandbox !== 'boolean') {
-              throw new AdminHttpError(400, 'BAD_REQUEST', 'enableSandbox must be a boolean')
-            }
             if (body.confirmed !== undefined && typeof body.confirmed !== 'boolean') {
               throw new AdminHttpError(400, 'BAD_REQUEST', 'confirmed must be a boolean')
             }
@@ -1349,7 +1670,7 @@ export function createAdminRequestHandler(
             if (parsedValue !== undefined) auditParams.value = parsedValue
             if (parsedTarget !== undefined) auditParams.target = parsedTarget
             if (body.durationSec !== undefined) auditParams.durationSec = body.durationSec
-            if (body.enableSandbox === true) auditParams.enableSandbox = true
+            if (enableSandboxOpt === true) auditParams.enableSandbox = true
             if (parsedOpts !== undefined) auditParams.opts = parsedOpts
 
             command = {
@@ -1361,8 +1682,9 @@ export function createAdminRequestHandler(
               ...(parsedTarget !== undefined ? { target: parsedTarget } : {}),
               ...(body.durationSec !== undefined ? { durationSec: body.durationSec } : {}),
               ...(body.autoBroadcast !== undefined ? { autoBroadcast: body.autoBroadcast } : {}),
-              ...(body.enableSandbox !== undefined ? { enableSandbox: body.enableSandbox } : {}),
+              ...(enableSandboxOpt !== undefined ? { enableSandbox: enableSandboxOpt } : {}),
               ...(body.confirmed !== undefined ? { confirmed: body.confirmed } : {}),
+              ...(requireNonSandbox ? { requireNonSandbox: true } : {}),
             }
             auditSummary = `Executed room #${gameId} control "${controlId}"`
           } else if (subAction === 'cancel') {
@@ -1373,6 +1695,19 @@ export function createAdminRequestHandler(
               throw new AdminHttpError(400, 'BAD_REQUEST', 'controlId must be at most 64 characters')
             }
             const controlId = sanitizeAuditText(body.controlId.trim(), 64)
+            if (controlId.length === 0) {
+              throw new AdminHttpError(400, 'BAD_REQUEST', 'controlId string is required')
+            }
+            commandControlId = controlId
+            // Secondary RBAC gate BEFORE remaining validation or execution (I5).
+            const requiredCancelPerm = getRequiredRoomControlCancelPermission(controlId)
+            if (!hasAdminPermission(principal, requiredCancelPerm)) {
+              await sendForbidden(req, res, principal, method, pathname, requiredCancelPerm, {
+                controlId,
+                bodyConsumed: true,
+              })
+              return
+            }
             if (body.autoBroadcast !== undefined && typeof body.autoBroadcast !== 'boolean') {
               throw new AdminHttpError(400, 'BAD_REQUEST', 'autoBroadcast must be a boolean')
             }
@@ -1381,9 +1716,23 @@ export function createAdminRequestHandler(
               action: 'cancel',
               controlId,
               ...(body.autoBroadcast !== undefined ? { autoBroadcast: body.autoBroadcast } : {}),
+              ...(requireNonSandbox ? { requireNonSandbox: true } : {}),
             }
             auditSummary = `Cancelled room #${gameId} control "${controlId}"`
           } else if (subAction === 'reset') {
+            commandControlId = 'ctrl_reset_all'
+            // Secondary RBAC gate BEFORE remaining validation or execution (C3, I5).
+            if (requireNonSandbox) {
+              const controls = await realm.getRoomControls(gameId)
+              const requiredResetPerm = getRequiredRoomControlResetPermission(controls)
+              if (!hasAdminPermission(principal, requiredResetPerm)) {
+                await sendForbidden(req, res, principal, method, pathname, requiredResetPerm, {
+                  controlId: 'ctrl_reset_all',
+                  bodyConsumed: true,
+                })
+                return
+              }
+            }
             if (body.confirmed !== undefined && typeof body.confirmed !== 'boolean') {
               throw new AdminHttpError(400, 'BAD_REQUEST', 'confirmed must be a boolean')
             }
@@ -1395,13 +1744,41 @@ export function createAdminRequestHandler(
               action: 'reset_all',
               confirmed: body.confirmed === true,
               ...(body.autoBroadcast !== undefined ? { autoBroadcast: body.autoBroadcast } : {}),
+              ...(requireNonSandbox ? { requireNonSandbox: true } : {}),
             }
             auditSummary = `Reset all modifiers for room #${gameId}`
           } else {
             throw new AdminHttpError(404, 'NOT_FOUND', 'Admin API endpoint not found')
           }
 
-          const result = await realm.executeRoomControl(gameId, command)
+          let result: Awaited<ReturnType<RealmServerHandle['executeRoomControl']>>
+          try {
+            result = await realm.executeRoomControl(gameId, command)
+          } catch (execErr) {
+            if (
+              execErr instanceof RoomControlError &&
+              (execErr.code === 'INSUFFICIENT_PERMISSION' || execErr.httpStatus === 403)
+            ) {
+              const deniedControlId =
+                typeof execErr.details?.controlId === 'string'
+                  ? execErr.details.controlId
+                  : commandControlId
+              await sendForbidden(
+                req,
+                res,
+                principal,
+                method,
+                pathname,
+                'rooms:control_sandbox',
+                {
+                  ...(deniedControlId !== undefined ? { controlId: deniedControlId } : {}),
+                  bodyConsumed: true,
+                },
+              )
+              return
+            }
+            throw execErr
+          }
           if (result.metrics !== undefined) {
             auditParams.metrics = result.metrics
           }
@@ -1411,6 +1788,7 @@ export function createAdminRequestHandler(
             {
               required: true,
               actor,
+              role,
               method,
               path: pathname,
               params: auditParams,
@@ -1429,9 +1807,15 @@ export function createAdminRequestHandler(
 
       // ── Players ──────────────────────────────────────────────────────────
       if (method === 'GET' && pathname === '/admin/api/players') {
-        const allStats = await realm.scheduler
-          .refreshWorkerStats(1_000)
-          .catch(() => realm.scheduler.getWorkerStats())
+        let allStats: readonly WorkerStatsSnapshot[]
+        if (realm.controlHub !== null) {
+          await realm.controlHub.refreshAllNodeStats(1_000).catch(() => [])
+          allStats = realm.controlHub.getAggregatedWorkers()
+        } else {
+          allStats = await realm.scheduler
+            .refreshWorkerStats(1_000)
+            .catch(() => realm.scheduler.getWorkerStats())
+        }
         const liveByGameClient = new Map<
           string,
           { readonly areaId: number; readonly rttMs: number; readonly level: number }
@@ -1483,6 +1867,7 @@ export function createAdminRequestHandler(
             {
               required: true,
               actor,
+              role,
               method,
               path: pathname,
               params: auditParams,
@@ -1679,6 +2064,7 @@ export function createAdminRequestHandler(
               {
                 required: true,
                 actor,
+                role,
                 method,
                 path: pathname,
                 params: auditParams,
@@ -1773,6 +2159,7 @@ export function createAdminRequestHandler(
               {
                 required: true,
                 actor,
+                role,
                 method,
                 path: pathname,
                 params: auditParams,
@@ -1913,6 +2300,7 @@ export function createAdminRequestHandler(
           {
             required: true,
             actor,
+            role,
             method,
             path: pathname,
             params: auditParams,
@@ -2040,6 +2428,7 @@ export function createAdminRequestHandler(
               {
                 required: true,
                 actor,
+                role,
                 method,
                 path: pathname,
                 params: auditParams,
@@ -2068,6 +2457,7 @@ export function createAdminRequestHandler(
               {
                 required: true,
                 actor,
+                role,
                 method,
                 path: pathname,
                 params: auditParams,
@@ -2109,6 +2499,7 @@ export function createAdminRequestHandler(
               {
                 required: true,
                 actor,
+                role,
                 method,
                 path: pathname,
                 params: auditParams,
@@ -2283,6 +2674,7 @@ export function createAdminRequestHandler(
           {
             required: true,
             actor,
+            role,
             method,
             path: pathname,
             params: auditParams,
@@ -2404,6 +2796,7 @@ export function createAdminRequestHandler(
           {
             required: true,
             actor,
+            role,
             method,
             path: pathname,
             params: auditParams,
@@ -2489,6 +2882,7 @@ export function createAdminRequestHandler(
             {
               required: true,
               actor,
+              role,
               method,
               path: pathname,
               params: auditParams,
@@ -2629,6 +3023,7 @@ export function createAdminRequestHandler(
           {
             required: true,
             actor,
+            role,
             method,
             path: pathname,
             params: auditParams,
@@ -2644,6 +3039,93 @@ export function createAdminRequestHandler(
         return
       }
 
+      // ── Cluster Nodes (SPEC_2212 §5.2) ───────────────────────────────────
+      if (method === 'GET' && pathname === '/admin/api/nodes') {
+        const nodes = realm.listClusterNodes()
+        sendJson(req, res, 200, {
+          ok: true,
+          role: realm.config.role,
+          storageBackend: realm.config.storage,
+          storage: realm.config.storage,
+          nodes,
+        })
+        return
+      }
+
+      if (pathname.startsWith('/admin/api/nodes/')) {
+        const parts = pathname.slice('/admin/api/nodes/'.length).split('/')
+        if (parts.length === 2 && parts[1] === 'drain' && method === 'POST') {
+          const nodeId = decodePathParam(parts[0]!, 'nodeId')
+          auditParams.nodeId = nodeId
+          if (!CLUSTER_NODE_ID_RE.test(nodeId)) {
+            throw new AdminHttpError(
+              400,
+              'BAD_REQUEST',
+              'Invalid nodeId (must match /^[a-z0-9][a-z0-9_-]{0,31}$/)',
+            )
+          }
+          const body = await readJsonObjectBody(req, deps.maxJsonBodyBytes)
+          const hasEnabled = body.enabled !== undefined
+          const hasDraining = body.draining !== undefined
+          if (hasEnabled && typeof body.enabled !== 'boolean') {
+            throw new AdminHttpError(400, 'BAD_REQUEST', 'enabled must be a boolean')
+          }
+          if (hasDraining && typeof body.draining !== 'boolean') {
+            throw new AdminHttpError(400, 'BAD_REQUEST', 'draining must be a boolean')
+          }
+          if (!hasEnabled && !hasDraining) {
+            throw new AdminHttpError(400, 'BAD_REQUEST', 'enabled boolean is required')
+          }
+          if (hasEnabled && hasDraining && body.enabled !== body.draining) {
+            throw new AdminHttpError(
+              400,
+              'BAD_REQUEST',
+              'enabled and draining must match when both are provided',
+            )
+          }
+          const enabled = (hasEnabled ? body.enabled : body.draining) as boolean
+          auditParams.enabled = enabled
+          const reason = parseOptionalReason(body.reason)
+          if (enabled && reason !== undefined) {
+            auditParams.reason = reason
+          }
+          if (realm.isShuttingDown) {
+            throw new AdminHttpError(503, 'SERVER_DOWN', 'Realm server is shutting down')
+          }
+          const node = await realm.setClusterNodeDraining(
+            nodeId,
+            enabled,
+            enabled ? (reason ?? null) : null,
+          )
+          if (node === null) {
+            throw new AdminHttpError(404, 'NOT_FOUND', `Cluster node "${nodeId}" not found`)
+          }
+          auditParams.region = node.region
+          auditParams.state = node.state
+          auditParams.draining = node.draining
+          auditSummary = enabled
+            ? `Enabled drain on cluster node "${node.nodeId}" (region=${node.region}${reason !== undefined ? `, reason=${reason}` : ''})`
+            : `Disabled drain on cluster node "${node.nodeId}" (region=${node.region})`
+          await flushAuditAndSendJson(
+            req,
+            res,
+            {
+              required: true,
+              actor,
+              role,
+              method,
+              path: pathname,
+              params: auditParams,
+              ok: true,
+              statusCode: 200,
+              summary: auditSummary,
+            },
+            { ok: true, node },
+          )
+          return
+        }
+      }
+
       // ── Server Status & Audit ────────────────────────────────────────────
       if (method === 'GET' && pathname === '/admin/api/status') {
         const snap = await realm.refreshStatus()
@@ -2655,6 +3137,9 @@ export function createAdminRequestHandler(
           ok: true,
           draining: snap.draining,
           drain: snap.drain,
+          ...(snap.role !== undefined ? { role: snap.role } : {}),
+          ...(snap.storageBackend !== undefined ? { storageBackend: snap.storageBackend } : {}),
+          ...(snap.nodes !== undefined ? { nodes: snap.nodes } : {}),
           status: {
             ...snap,
             connections: {
@@ -2700,6 +3185,7 @@ export function createAdminRequestHandler(
         {
           required: isMutating,
           actor,
+          role,
           method,
           path: pathname,
           params: auditParams,

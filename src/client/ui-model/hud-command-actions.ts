@@ -1434,7 +1434,12 @@ export function openArtisanWindowImpl(
         hud.chatInputText = ''
         if (wasChatOpen) hud.onCloseChatInput?.()
       } else if (uiToClose === UI_113C.questAlert && hud.questAlert) {
-        hud.questAlert = { ...hud.questAlert, alertVisible: false }
+        if (typeof hud.hideQuestAlert113c === 'function') {
+          hud.hideQuestAlert113c()
+        } else {
+          hud.questAlert.alertVisible = false
+          hud.questAlert.alertPressed = false
+        }
       } else if (uiToClose === UI_113C.npcMenu) wp.npcMenu = null
       else if (uiToClose === UI_113C.waypoint) wp.waypointOpen = false
       else if (

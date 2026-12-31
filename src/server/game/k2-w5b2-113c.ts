@@ -303,7 +303,8 @@ function sunitdmgRollMeleeToHitAndBlock_6FCFE5A0(
   }
 
   if ((wFlags & 1) !== 0) {
-    const blockMask = SUNITDMG_RollPassiveWeaponBlockOrShieldBlock113c(m, def) | 0
+    const blockMask =
+      SUNITDMG_RollPassiveWeaponBlockOrShieldBlock113c(m, def, pGame, 0, 0, att, 1) | 0
     if ((blockMask & 2) !== 0) wFlags |= 0x100
     if ((blockMask & 4) !== 0) wFlags |= 0x80
     if ((blockMask & 0x10) !== 0) wFlags |= 0x8000
@@ -1906,7 +1907,7 @@ export function SKILLS_ApplyProgressiveElemChargeAndConversion_6FCB18D0_113c(
       nConvPct = 100
     }
     const nPhysDmg = m.u32((dmg + 0x08) >>> 0) | 0
-    let nConverted = mulDiv113c(nPhysDmg, nConvPct, 100) | 0
+    let nConverted = mulDiv113c(nConvPct, nPhysDmg, 100) | 0
     if (nConverted >= nPhysDmg) {
       nConverted = nPhysDmg
     }
@@ -3559,7 +3560,9 @@ export function SKILLS_SrvDo_SpawnLeapOrChargeProjectile_6FCB94C0_113c(
     PATH_SetType113c(m, pMissilePath, 0x0e)
     PATH_Compute113c(m, pMissilePath, pMissile, 0)
 
-    const nScaleBonus = SKILLS_ScaleValueByMasteryAndSkillParam1113c(m, caster, skillLevel) | 0
+    // D2Game:0x6FCB95AC..0x6FCB95B2 reloads [esp+0x7c] = nSkillId (not [esp+0x80] nSkillLevel)
+    // before calling D2Common.#10037 (0x6FD9FE80).
+    const nScaleBonus = SKILLS_ScaleValueByMasteryAndSkillParam1113c(m, caster, skillId) | 0
     if (nScaleBonus !== 0) {
       const nFactor = (nScaleBonus + 100) | 0
       const nBase34 = STATLIST_GetUnitBaseStat113c(m, pMissile, 0x34, 0) | 0

@@ -19,6 +19,7 @@ import {
   type UnitTypeId,
 } from '../../netproto/index.ts'
 import {
+  extractBncsReplyTarget113c,
   extractPlayersCommandCount,
   isLocalPlayersAllowed113c,
   isWhisperTargetInGameRoster113c,
@@ -338,7 +339,11 @@ export function submitSessionChatInput(
           if (name) rosterNames.push(name)
         }
         if (!isWhisperTargetInGameRoster113c(parsed.target, rosterNames)) {
-          return host.sendBncsChatCommand(`${parsed.command} ${parsed.target} ${parsed.text}`)
+          const bncsTarget = extractBncsReplyTarget113c(parsed.target)
+          if (!parsed.isReply) {
+            host.world.recordOutgoingWhisperTarget(bncsTarget)
+          }
+          return host.sendBncsChatCommand(`${parsed.command} ${bncsTarget} ${parsed.text}`)
         }
       }
       return host.dispatchCommand(
@@ -574,7 +579,7 @@ export function forwardSessionCommandToAdapter(
  * `LocalMovementPredictor`, `RemoteEntityInterpolator`, and `HudModel`.
  */
 export function handleServerEvent(host: SessionEventProcessorHost, rawEv: ServerEvent): void {
-  const prevChatCount = host.world.chatLog.length
+  const prevLastChatId = host.world.chatLog.at(-1)?.id ?? 0
   const evAny = rawEv as Record<string, any>
   let ev: ServerEvent = rawEv
   if (evAny.type === 'PortalOwner' || evAny.type === 'PortalInfo') {
@@ -2213,6 +2218,7 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       // S2C 0x04 LoadDone (D2Client.dll 0x6fb5dfe0): zero pPlayerData+0x150..+0x15C pending interaction/queued skill fields
       // and finish any active in-game Wanderer-door transition overlay (`0x6FB71580`).
       host.commandMapper.clearAllPendingInteractions()
+      host.commandMapper.assists?.cancelPending?.()
       host.hudManager.finishActLoadingScreen113c?.()
       break
     }
@@ -2221,6 +2227,7 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       // S2C 0x05 UnloadDone (D2Client.dll 0x6fb5cb70 -> 0x6fb30220 WeatherFree): unload current act weather and clear pending interactions.
       host.weather.onUnloadDone()
       host.commandMapper.clearAllPendingInteractions()
+      host.commandMapper.assists?.cancelPending?.()
       break
     }
 
@@ -2250,9 +2257,15 @@ export function handleServerEvent(host: SessionEventProcessorHost, rawEv: Server
       break
   }
 
-  // Emit any newly added chat entries (tagged with D2GS game-server origin so Battle.net lobby UI never ingests them)
-  if (host.world.chatLog.length > prevChatCount) {
-    for (let i = prevChatCount; i < host.world.chatLog.length; i++) {
+  // Emit any newly added chat entries (tagged with D2GS game-server origin so Battle.net lobby UI never ingests them).
+  // Compare monotonic entry IDs rather than `chatLog.length` so emission keeps working once the 128-entry cap is full.
+  const latestChatEntry = host.world.chatLog.at(-1)
+  if (latestChatEntry && (latestChatEntry.id ?? 0) > prevLastChatId) {
+    let firstNewIdx = host.world.chatLog.length - 1
+    while (firstNewIdx > 0 && (host.world.chatLog[firstNewIdx - 1]?.id ?? 0) > prevLastChatId) {
+      firstNewIdx -= 1
+    }
+    for (let i = firstNewIdx; i < host.world.chatLog.length; i++) {
       const chatEntry = host.world.chatLog[i]
       if (chatEntry) {
         const emittedEntry: ChatLogEntry = chatEntry.source

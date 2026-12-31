@@ -246,6 +246,9 @@ export class RoomControlController {
       }
 
       case 'reset_all': {
+        if (command.requireNonSandbox === true) {
+          this.assertNonSandboxForReset()
+        }
         if (command.confirmed !== true) {
           throw new RoomControlError(
             'CONFIRMATION_REQUIRED',
@@ -257,11 +260,20 @@ export class RoomControlController {
       }
 
       case 'cancel': {
-        return this.executeCancel(command.controlId, command.autoBroadcast !== false)
+        return this.executeCancel(
+          command.controlId,
+          command.autoBroadcast !== false,
+          command.requireNonSandbox === true,
+        )
       }
 
       case 'execute': {
-        if (command.controlId === 'ctrl_reset_all') {
+        const trimmedControlId =
+          typeof command.controlId === 'string' ? command.controlId.trim() : ''
+        if (trimmedControlId === 'ctrl_reset_all') {
+          if (command.requireNonSandbox === true) {
+            this.assertNonSandboxForReset()
+          }
           if (command.confirmed !== true) {
             throw new RoomControlError(
               'CONFIRMATION_REQUIRED',
@@ -363,6 +375,25 @@ export class RoomControlController {
     return created
   }
 
+  private hasActiveSandboxModifier(): boolean {
+    for (const [id, state] of this.activeModifiers) {
+      if (getRoomControlSpec(id)?.requiresSandbox === true) return true
+      if (getRoomControlSpec(state.controlId)?.requiresSandbox === true) return true
+    }
+    return false
+  }
+
+  private assertNonSandboxForReset(): void {
+    if (this.sandbox || this.hasActiveSandboxModifier()) {
+      throw new RoomControlError(
+        'INSUFFICIENT_PERMISSION',
+        'Sandbox control permission (rooms:control_sandbox) is required to reset a sandboxed room.',
+        403,
+        { requiredPermission: 'rooms:control_sandbox', controlId: 'ctrl_reset_all' },
+      )
+    }
+  }
+
   private executeControl(
     command: Extract<RoomControlCommand, { readonly action: 'execute' }>,
     nowEpochMs: number,
@@ -370,6 +401,18 @@ export class RoomControlController {
     const controlId = typeof command.controlId === 'string' ? command.controlId.trim() : ''
     if (controlId.length === 0) {
       throw new RoomControlError('BAD_REQUEST', 'controlId is required.', 400)
+    }
+
+    if (
+      command.requireNonSandbox === true &&
+      (command.enableSandbox === true || getRoomControlSpec(controlId)?.requiresSandbox === true)
+    ) {
+      throw new RoomControlError(
+        'INSUFFICIENT_PERMISSION',
+        `Sandbox control permission (rooms:control_sandbox) is required for '${controlId}'.`,
+        403,
+        { requiredPermission: 'rooms:control_sandbox', controlId },
+      )
     }
 
     const handler = this.getOrCreateHandler(controlId)
@@ -567,10 +610,22 @@ export class RoomControlController {
     }
   }
 
-  private executeCancel(controlIdRaw: string, autoBroadcast: boolean): RoomControlExecuteResult {
+  private executeCancel(
+    controlIdRaw: string,
+    autoBroadcast: boolean,
+    requireNonSandbox = false,
+  ): RoomControlExecuteResult {
     const controlId = typeof controlIdRaw === 'string' ? controlIdRaw.trim() : ''
     if (controlId.length === 0) {
       throw new RoomControlError('BAD_REQUEST', 'controlId is required.', 400)
+    }
+    if (requireNonSandbox && getRoomControlSpec(controlId)?.requiresSandbox === true) {
+      throw new RoomControlError(
+        'INSUFFICIENT_PERMISSION',
+        `Sandbox control permission (rooms:control_sandbox) is required to cancel '${controlId}'.`,
+        403,
+        { requiredPermission: 'rooms:control_sandbox', controlId },
+      )
     }
     if (!this.registry.has(controlId) && getRoomControlSpec(controlId) === undefined) {
       throw new RoomControlError('BAD_REQUEST', `Unknown room control: '${controlId}'.`, 400)
