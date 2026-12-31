@@ -20,6 +20,7 @@ import {
   D2gsC2sFramer,
   REALM_GAME_PROTOCOL_VERSION_113C,
   TypedEmitter,
+  defaultTextCodec,
   type ByteStream,
   type CloseReason,
 } from '../src/netproto/index.ts'
@@ -29,6 +30,7 @@ import {
   RoomControlError,
   canonicalRealmKey,
   createRoomControlKernelAdapter113c,
+  parseInGameWhisperInput,
   type D2gsRealmHost113c,
   type DrlgBundleData113c,
   type RealmFileTime113c,
@@ -65,6 +67,14 @@ const MAX_PRE_LOGON_FRAMER_INPUT_BYTES = 256
 const MAX_PRE_LOGON_FRAMER_TAIL_BYTES = 64
 const MAX_POST_LOGON_FRAMER_INPUT_BYTES = 65_536 + 4_096
 const MAX_POST_LOGON_FRAMER_TAIL_BYTES = 4_096
+const MAX_WHISPERS_PER_C2S_BATCH = 16
+
+function findZeroByte(buf: Uint8Array, start: number): number {
+  for (let i = start; i < buf.byteLength; i++) {
+    if (buf[i] === 0) return i
+  }
+  return -1
+}
 
 /** Fixed-bucket tick duration histogram + bounded rolling percentile tracker. */
 export class TickLatencyTracker {
@@ -1283,6 +1293,7 @@ export class RealmWorkerHost {
       return
     }
 
+    let emittedWhispersInBatch = 0
     for (const pkt of packets) {
       if (game.closed || client.disconnectNotified || client.stream.isClosed) break
       if (pkt.byteLength === 0) continue
@@ -1421,6 +1432,46 @@ export class RealmWorkerHost {
           `Unexpected C2S opcode 0x${opcode.toString(16)} before C2S 0x68 logon`,
         )
         return
+      }
+
+      if (opcode === 0x15) {
+        const s1End = findZeroByte(pkt, 3)
+        const s2End = s1End >= 3 ? findZeroByte(pkt, s1End + 1) : -1
+        if (pkt.byteLength < 6 || s1End < 3 || s2End < s1End + 1 || s2End + 1 >= pkt.byteLength) {
+          // Malformed or truncated C2S 0x15 (e.g. crafted negative trailing length byte): drop silently.
+          continue
+        }
+        const s1Bytes = pkt.subarray(3, s1End)
+        const s2Bytes = pkt.subarray(s1End + 1, s2End)
+        const s1Text = defaultTextCodec.decode(s1Bytes)
+        const s2Text = defaultTextCodec.decode(s2Bytes)
+        // Force structured-wire branch whenever raw s2Bytes is non-empty (even if TextDecoder strips a lone UTF-8 BOM).
+        const effectiveChatType = s2Bytes.byteLength > 0 ? 0x02 : pkt[1]!
+        const parsed = parseInGameWhisperInput(s1Text, s2Text, effectiveChatType)
+        if (parsed !== null) {
+          // Strict non-leakage invariant: NEVER forward any parsed whisper/reply/usage_error to pushInbound.
+          if (client.entered && emittedWhispersInBatch < MAX_WHISPERS_PER_C2S_BATCH) {
+            emittedWhispersInBatch++
+            this.emit({
+              type: 'ingame_whisper',
+              workerId: this.workerId,
+              gameId,
+              clientId: client.clientId,
+              charName: client.auth.charName,
+              accountName: client.auth.accountName,
+              isReply: parsed.kind === 'reply',
+              ...(parsed.kind === 'whisper'
+                ? {
+                    target: parsed.target,
+                    ...(parsed.targetTooLong === true ? { targetTooLong: true } : {}),
+                  }
+                : {}),
+              text: parsed.kind === 'usage_error' ? '' : parsed.text,
+              ...(parsed.kind === 'usage_error' ? { usageError: parsed.message } : {}),
+            })
+          }
+          continue
+        }
       }
 
       if (opcode === 0x69) {
@@ -1623,6 +1674,13 @@ export class RealmWorkerHost {
     if (game === undefined || game.closed) {
       this.emit({ type: 'rpc_ok', reqId: msg.reqId, value: 0 })
       return
+    }
+    if (typeof msg.clientId === 'number') {
+      const target = game.clients.get(msg.clientId)
+      if (target === undefined || target.disconnectNotified || !target.entered) {
+        this.emit({ type: 'rpc_ok', reqId: msg.reqId, value: 0 })
+        return
+      }
     }
     try {
       const sent = game.bridge.sendSystemChatMessage(msg.clientId, msg.message, {

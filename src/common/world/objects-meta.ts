@@ -5909,11 +5909,6 @@ export function isObjectSelectableInMode(classId: number, mode = 0): boolean {
   if (m === 1 && (meta.selectableMask & (1 << 2)) !== 0) {
     return true
   }
-  // Objects with FrameCnt0 = 0 (no NU frames, e.g. LastPortal 565, Zoo 566, Drehya 558)
-  // that spawn in mode 0 before server/client mode promotion remain selectable if OP/ON is selectable.
-  if (m === 0 && meta.frameCnt?.[0] === 0 && (meta.selectableMask & 0b110) !== 0) {
-    return true
-  }
   return false
 }
 
@@ -6122,10 +6117,12 @@ export function isObjectInInteractRange113c(
   objY: number,
   classId: number,
 ): boolean {
-  const ux = Math.round(unitX)
-  const uy = Math.round(unitY)
-  const ox = Math.round(objX)
-  const oy = Math.round(objY)
+  // 1.13c D2Common.#10594 (0x6fd81051 / 0x6fd8107a): reads the high 16-bit integer word of
+  // 16.16 fixed-point DynamicPath coordinates (truncation, not Math.round).
+  const ux = Math.trunc(unitX)
+  const uy = Math.trunc(unitY)
+  const ox = Math.trunc(objX)
+  const oy = Math.trunc(objY)
   if (ux === ox && uy === oy) {
     return true
   }

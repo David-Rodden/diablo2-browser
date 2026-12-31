@@ -16,6 +16,9 @@
  *   G  CLI boundaries (`--apply`, `--audit-file`, `--audit-root`)
  *   H  generalisations of the above classes (shadow modules, symlinks, bridges, global-object flows,
  *      builtin/prototype patching that would corrupt the trace state from outside, unparsable sources)
+ *   S  the `node:sqlite` builtin exemption (issue #2212): `node:`-only builtins other than `node:sqlite`,
+ *      `process.getBuiltinModule('node:sqlite')` outside `realm-server/storage/sqlite-storage.ts`, and
+ *      mutation / escape / keyed access of the returned namespace
  */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -575,6 +578,104 @@ const GENERALISATION_PROBES: readonly Probe[] = [
   },
 ]
 
+const SQLITE_STORAGE_REL = 'realm-server/storage/sqlite-storage.ts'
+const GET_SQLITE = "process.getBuiltinModule('node:sqlite')"
+
+/** Shapes the gate must keep accepting, so the S probes below cannot pass by blanket rejection. */
+const SQLITE_BUILTIN_ALLOWED: readonly { readonly id: string; readonly rel: string; readonly src: string }[] = [
+  {
+    id: 'S00a_getBuiltinModule_in_sqlite_storage',
+    rel: SQLITE_STORAGE_REL,
+    src: `const m = ${GET_SQLITE}\nexport const D = m.DatabaseSync\n`,
+  },
+  {
+    id: 'S00b_static_import_node_sqlite',
+    rel: 'realm-server/storage/other.ts',
+    src: "import { DatabaseSync } from 'node:sqlite'\nexport const D = DatabaseSync\n",
+  },
+]
+
+const SQLITE_BUILTIN_PROBES: readonly Probe[] = [
+  // `node:`-only builtins are not admitted wholesale: only `node:sqlite` is.
+  {
+    id: 'S01_import_node_test',
+    cat: 'FORBIDDEN_IMPORT',
+    modes: ['root', 'file'],
+    files: { 'realm-server/probe-test.ts': "import test from 'node:test'\nexport const x = test\n" },
+  },
+  {
+    id: 'S02_import_node_sea',
+    cat: 'FORBIDDEN_IMPORT',
+    modes: ['root', 'file'],
+    files: { 'realm-server/probe-sea.ts': "import sea from 'node:sea'\nexport const x = sea\n" },
+  },
+  {
+    id: 'S03_import_node_test_inside_sqlite_storage',
+    cat: 'FORBIDDEN_IMPORT',
+    files: { [SQLITE_STORAGE_REL]: "import { mock } from 'node:test'\nexport const x = mock\n" },
+  },
+  {
+    id: 'S04_getBuiltinModule_node_test_inside_sqlite_storage',
+    cat: 'DYNAMIC_IMPORT',
+    files: { [SQLITE_STORAGE_REL]: "export const m = process.getBuiltinModule('node:test')\n" },
+  },
+  // The `getBuiltinModule('node:sqlite')` exemption is bound to one file.
+  ...[
+    'realm-server/storage/other.ts',
+    'realm-server/import/probe.ts',
+    'realm-server/storage/sqlite-storage.ts.ts',
+    'tools/realm-server/storage/sqlite-storage.ts',
+    'src/server/probe-sqlite.ts',
+    'src/server-host/probe-sqlite.ts',
+    'src/client/probe-sqlite.ts',
+  ].map(
+    (rel, i): Probe => ({
+      id: `S05_${String(i + 1)}_getBuiltinModule_outside_sqlite_storage(${rel})`,
+      cat: 'DYNAMIC_IMPORT',
+      files: { [rel]: `export const m = ${GET_SQLITE}\n` },
+    }),
+  ),
+  // Non-literal specifiers never match the exemption.
+  {
+    id: 'S06_template_literal_specifier',
+    cat: 'DYNAMIC_IMPORT',
+    files: { [SQLITE_STORAGE_REL]: 'const m = process.getBuiltinModule(`node:sqlite`)\nexport const D = m.DatabaseSync\n' },
+  },
+  {
+    id: 'S07_concatenated_specifier',
+    cat: 'DYNAMIC_IMPORT',
+    files: { [SQLITE_STORAGE_REL]: "const m = process.getBuiltinModule('node:' + 'sqlite')\nexport const D = m.DatabaseSync\n" },
+  },
+  // The returned namespace is a builtin namespace: no mutation, escape, or runtime-keyed access.
+  {
+    id: 'S08_namespace_mutation',
+    cat: 'PROTOTYPE_TAMPER',
+    files: { [SQLITE_STORAGE_REL]: `const m: any = ${GET_SQLITE}\nm.DatabaseSync = class {}\nexport const x = 1\n` },
+  },
+  {
+    id: 'S09_namespace_defineProperty',
+    cat: 'PROTOTYPE_TAMPER',
+    files: {
+      [SQLITE_STORAGE_REL]: `const m = ${GET_SQLITE}\nObject.defineProperty(m, 'DatabaseSync', { value: null })\nexport const x = 1\n`,
+    },
+  },
+  {
+    id: 'S10_namespace_escape_as_argument',
+    cat: 'PROTOTYPE_TAMPER',
+    files: { [SQLITE_STORAGE_REL]: `export function f(sink: (x: unknown) => void): void { sink(${GET_SQLITE}) }\n` },
+  },
+  {
+    id: 'S11_namespace_escape_as_export',
+    cat: 'PROTOTYPE_TAMPER',
+    files: { [SQLITE_STORAGE_REL]: `export const m = ${GET_SQLITE}\n` },
+  },
+  {
+    id: 'S12_namespace_runtime_keyed_access',
+    cat: 'META_ACCESS',
+    files: { [SQLITE_STORAGE_REL]: `export function f(k: string): unknown { const mod: any = ${GET_SQLITE}; return mod[k] }\n` },
+  },
+]
+
 function runProbes(probes: readonly Probe[]): void {
   const escaped: string[] = []
   for (const probe of probes) {
@@ -628,6 +729,23 @@ describe('[K6] VA-trace AST gate red-team regression matrix', () => {
   it('rejects every malformed-argument probe (E01-E08)', () => runProbes(ARGUMENT_PROBES), 120_000)
   it('rejects every edit of the pinned trace module (F01-F12)', () => runProbes(buildTamperProbes()), 240_000)
   it('rejects every class generalisation probe (H01-H33)', () => runProbes(GENERALISATION_PROBES), 240_000)
+
+  it(
+    'admits node:sqlite only: literal getBuiltinModule in sqlite-storage.ts and static imports pass (S00), every other builtin, placement, and namespace use is rejected (S01-S12)',
+    () => {
+      for (const allowed of SQLITE_BUILTIN_ALLOWED) {
+        withFixture({ [allowed.rel]: allowed.src }, (fx) => {
+          for (const mode of ['root', 'file'] as const) {
+            const run = runGateOnFixture(fx, mode, { auditFile: allowed.rel })
+            expect(run.status, `${allowed.id}[${mode}]: ${run.stdout}${run.stderr}`).toBe(0)
+            expect(run.report?.violations).toEqual([])
+          }
+        })
+      }
+      runProbes(SQLITE_BUILTIN_PROBES)
+    },
+    240_000,
+  )
 
   it(
     'parses every src/ file even in a large tree (no text prefilter to evade)',

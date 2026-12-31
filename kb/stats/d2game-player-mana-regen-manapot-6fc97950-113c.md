@@ -32,7 +32,7 @@ Health potions (`STATE_HEALTHPOT = 0x64`) and mana potions (`STATE_MANAPOT = 0x6
 6fc979dd: call 0x6fc2a42a
 6fc979e2: add  eax, 0x64
 6fc979e5: mov  ecx, 0x64; mov edx, esi
-6fc979ec: call 0x6fc214d0                   ; esi = mulDiv(baseRate, 100 + manaBonusPct, 100)
+6fc979ec: call 0x6fc214d0                   ; esi = mulDiv113c(100 + manaBonusPct, baseRate, 100)
 6fc979f1: mov  esi, eax
 6fc979f3: push 0; push 0x1a; push edi       ; STAT_MANARECOVERY (26) — always added (even under Inferno)
 6fc979f8: call 0x6fc2a42a

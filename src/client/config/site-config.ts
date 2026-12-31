@@ -4,12 +4,12 @@
  * Resolves global deployment-level feature switches (such as `singlePlayerEnabled`)
  * strictly from server/deployment configuration — never from URL parameters or `localStorage`.
  *
- * Resolution order (fail-closed to `false`):
+ * Resolution order (single player is ON by default; an explicit `false` disables it):
  * 1. Fresh `GET ./site-config.json` (`cache: 'no-store'`): if HTTP 200 JSON carries a boolean
  *    `singlePlayerEnabled` (or `'true'`/`'1'`/`'false'`/`'0'`), that value wins immediately.
  * 2. Build/dev environment fallback (`import.meta.env.VITE_ENABLE_SINGLE_PLAYER`) when
  *    `site-config.json` is absent (`404`) or unreachable in static builds.
- * 3. Default: `{ singlePlayerEnabled: false }`.
+ * 3. Default: `{ singlePlayerEnabled: true }`.
  */
 
 export type SinglePlayerBackendConfig = 'd2kern-113c'
@@ -27,7 +27,7 @@ export interface LoadSiteConfigOptions {
 }
 
 export const DEFAULT_SITE_CONFIG: SiteConfig = Object.freeze({
-  singlePlayerEnabled: false,
+  singlePlayerEnabled: true,
 })
 
 /**
@@ -85,8 +85,8 @@ function readBuildEnvSinglePlayerBackend(): unknown {
 }
 
 /**
- * Loads the active deployment configuration, failing closed (`singlePlayerEnabled: false`)
- * whenever no explicit deployment switch is enabled.
+ * Loads the active deployment configuration; single player defaults to enabled
+ * (`singlePlayerEnabled: true`) unless an explicit deployment switch disables it.
  */
 export async function loadSiteConfig(options?: LoadSiteConfigOptions): Promise<SiteConfig> {
   const fallbackFlag =
@@ -94,7 +94,7 @@ export async function loadSiteConfig(options?: LoadSiteConfigOptions): Promise<S
       options && 'buildEnvSinglePlayer' in options
         ? options.buildEnvSinglePlayer
         : readBuildEnvSinglePlayerFlag(),
-    ) ?? false
+    ) ?? true
   const fallbackBackend = parseSinglePlayerBackend(
     options && 'buildEnvSinglePlayerBackend' in options
       ? options.buildEnvSinglePlayerBackend
@@ -123,7 +123,7 @@ export async function loadSiteConfig(options?: LoadSiteConfigOptions): Promise<S
       hasRemotePayload = true
     }
   } catch {
-    // Network / JSON errors fail closed to fallbackFlag (false by default)
+    // Network / JSON errors fall back to fallbackFlag (true by default)
   }
 
   if (hasRemotePayload && data && typeof data === 'object' && !Array.isArray(data)) {

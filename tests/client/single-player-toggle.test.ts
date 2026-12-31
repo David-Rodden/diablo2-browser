@@ -46,7 +46,7 @@ function invokeMiddleware(
   return { statusCode: res.statusCode, headers, body, passedThrough }
 }
 
-describe('Single Player Deployment Switch (default disabled & unavailable)', () => {
+describe('Single Player Deployment Switch (default enabled, explicit false disables)', () => {
   const manifestPath = join(process.cwd(), 'public', 'ui', 'frontend', 'manifest.json')
   const fullManifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as FrontendManifest
 
@@ -106,24 +106,24 @@ describe('Single Player Deployment Switch (default disabled & unavailable)', () 
     expect(state.stage).toBe('char_create')
   })
 
-  it('loadSiteConfig fails closed (singlePlayerEnabled: false) on 404, malformed JSON, network failure, or missing flag', async () => {
+  it('loadSiteConfig defaults to enabled (singlePlayerEnabled: true) on 404, malformed JSON, network failure, or missing flag', async () => {
     const notFound = await loadSiteConfig({
       buildEnvSinglePlayer: undefined,
       fetchFn: async () => new Response('Not Found', { status: 404 }),
     })
-    expect(notFound).toEqual({ singlePlayerEnabled: false })
+    expect(notFound).toEqual({ singlePlayerEnabled: true })
 
     const invalidJson = await loadSiteConfig({
       buildEnvSinglePlayer: undefined,
       fetchFn: async () => new Response('{bad-json', { status: 200 }),
     })
-    expect(invalidJson).toEqual({ singlePlayerEnabled: false })
+    expect(invalidJson).toEqual({ singlePlayerEnabled: true })
 
     const emptyObject = await loadSiteConfig({
       buildEnvSinglePlayer: undefined,
       fetchFn: async () => new Response('{}', { status: 200 }),
     })
-    expect(emptyObject).toEqual({ singlePlayerEnabled: false })
+    expect(emptyObject).toEqual({ singlePlayerEnabled: true })
 
     const networkErr = await loadSiteConfig({
       buildEnvSinglePlayer: undefined,
@@ -131,7 +131,7 @@ describe('Single Player Deployment Switch (default disabled & unavailable)', () 
         throw new Error('offline')
       },
     })
-    expect(networkErr).toEqual({ singlePlayerEnabled: false })
+    expect(networkErr).toEqual({ singlePlayerEnabled: true })
   })
 
   it('loadSiteConfig respects remote site-config.json over build env and falls back to VITE_ENABLE_SINGLE_PLAYER when 404', async () => {
@@ -172,7 +172,7 @@ describe('Single Player Deployment Switch (default disabled & unavailable)', () 
       expect(resDefault.passedThrough).toBe(false)
       expect(resDefault.statusCode).toBe(200)
       expect(resDefault.headers['cache-control']).toContain('no-store')
-      expect(JSON.parse(resDefault.body)).toEqual({ singlePlayerEnabled: false })
+      expect(JSON.parse(resDefault.body)).toEqual({ singlePlayerEnabled: true })
 
       writeFileSync(
         join(tmpPublic, 'site-config.json'),

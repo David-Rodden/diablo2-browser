@@ -21,6 +21,7 @@ const DEFAULT_MAX_CHANNEL_LEN = 31
 const DEFAULT_MAX_MESSAGE_LEN = 255
 const MAX_TARGET_TOKEN_LEN = 31
 const MAX_MOD_REASON_LEN = 120
+const MAX_EPHEMERAL_STATUS_ACCOUNTS = 10_000
 
 /** Canonical Battle.net `SID_CHATEVENT` numeric IDs matching `src/netproto/bncs/packets.ts`. */
 export const CHAT_EVENT_IDS = {
@@ -136,7 +137,90 @@ export interface ChatChannelInfo {
   readonly bannedAccounts: readonly string[]
 }
 
-export type ChatAsyncCommandCategory = 'stats' | 'social'
+export type ChatAsyncCommandCategory = 'stats' | 'social' | 'whisper'
+
+export interface ChatLastWhisperSender {
+  readonly accountName: string
+  readonly charName?: string | undefined
+}
+
+export type InGameWhisperParseResult =
+  | {
+      readonly kind: 'whisper'
+      readonly command: 'w' | 'm' | 'msg' | 'whisper' | 'wire'
+      readonly target: string
+      readonly targetTooLong?: boolean | undefined
+      readonly text: string
+    }
+  | {
+      readonly kind: 'reply'
+      readonly command: 'r' | 'reply'
+      readonly text: string
+    }
+  | {
+      readonly kind: 'usage_error'
+      readonly command: 'w' | 'm' | 'msg' | 'whisper' | 'r' | 'reply' | 'wire'
+      readonly message: string
+    }
+
+export interface InGameWhisperDeliveryInput {
+  readonly recipientAccount: string
+  readonly recipientCharName?: string | undefined
+  /** True for `*account` or account-level lookups (skip closing rooms, pick any healthy active char on account). */
+  readonly strictAccount?: boolean | undefined
+  readonly senderAccount: string
+  readonly senderDisplayName: string
+  readonly message: string
+}
+
+export type ChatInGameWhisperDeliver = (
+  input: InGameWhisperDeliveryInput,
+) => Promise<boolean>
+
+export interface InGameWhisperRouteRequest {
+  readonly senderAccount: string
+  readonly senderCharName: string
+  readonly target?: string | undefined
+  readonly targetTooLong?: boolean | undefined
+  readonly isReply?: boolean | undefined
+  readonly rawText: string
+}
+
+export interface InGameSenderFeedback {
+  readonly chatType: 0x04 | 0x06
+  readonly color: 0x01 | 0x02 | 0x04
+  readonly senderName: string
+  readonly message: string
+}
+
+export interface InGameWhisperRouteResult {
+  readonly outcome:
+    | 'delivered_ingame'
+    | 'delivered_lobby'
+    | 'squelched'
+    | 'dnd'
+    | 'offline'
+    | 'no_reply_target'
+    | 'usage_error'
+  readonly lobbyDispatches: readonly ChatDispatch[]
+  readonly senderFeedback: readonly InGameSenderFeedback[]
+}
+
+interface AccountEphemeralChatState {
+  awayMessage?: string | undefined
+  dndMessage?: string | undefined
+  lastWhisperSender?: ChatLastWhisperSender | undefined
+}
+
+interface ResolvedWhisperTarget {
+  readonly accountName: string
+  readonly accountKey: string
+  readonly charName?: string | undefined
+  readonly displayName: string
+  readonly delivery: 'ingame' | 'lobby'
+  readonly strictAccount: boolean
+  readonly lobbyUser?: InternalChatUser | undefined
+}
 
 interface InternalChatUser {
   readonly accountName: string
@@ -184,6 +268,8 @@ export interface ChatChannelServiceOptions {
   readonly social?: SocialService | undefined
   /** Max squelched entries when running standalone in-memory fallback without `social` (default `50`). */
   readonly maxSquelched?: number | undefined
+  /** Async in-game whisper delivery bridge (delivers `S2C 0x26 chatType=0x02` into target game room). */
+  readonly inGameWhisperDeliver?: ChatInGameWhisperDeliver | undefined
 }
 
 export interface ChatConnectOptions {
@@ -246,7 +332,14 @@ function makeEvent(
 }
 
 const HELP_TEXT =
-  'Commands: /w (/msg) <u> <m>, /join (/j) <ch>, /who [ch], /whoami, /whois (/where,/whereis) <u>, /stats [u], /time, /me <act>, /away [m], /dnd [m], /f (/friends) <a|r|l|m|p|d>, /squelch (/ignore) <u>, /unsquelch (/unignore) <u>, /designate <u>, /op <u>, /kick <u>, /ban <u>, /unban <u>, /help'
+  'Commands: /w (/msg) <u> <m>, /r <m>, /join (/j) <ch>, /who [ch], /whoami, /whois (/where,/whereis) <u>, /stats [u], /time, /me <act>, /away [m], /dnd [m], /f (/friends) <a|r|l|m|p|d>, /squelch (/ignore) <u>, /unsquelch (/unignore) <u>, /designate <u>, /op <u>, /kick <u>, /ban <u>, /unban <u>, /help'
+
+// Horizontal, line, and Unicode whitespace (1:1 with ECMAScript `\s`, incl. U+FEFF BOM)
+// normalized to ASCII space BEFORE control-char stripping during whisper parsing so
+// `/w\tBob hi`, `/w\nBob hi`, `/w\u3000Bob hi`, and `/w\ufeffBob hi` never fuse tokens.
+const WHISPER_WHITESPACE_RE =
+  /[\t\r\n\v\f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/g
+const ANY_WHITESPACE_RE = /\s/
 
 // Linear-time ECMA-48 ANSI escape, C0/DEL/C1 control, and Diablo II 1.13c 0xFF color-escape strippers.
 const ANSI_OSC_7BIT_RE = /\x1b\][^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)/g
@@ -324,7 +417,138 @@ function truncateWellFormedUtf16(wellFormed: string, maxLen: number): string {
   return wellFormed.slice(0, end)
 }
 
+function sanitizeNormalizedWhisperText(text: string): string {
+  if (text.length === 0) return ''
+  const wsNormalized = text.replace(WHISPER_WHITESPACE_RE, ' ')
+  return stripLoneSurrogates(stripUnsafeSequences(wsNormalized)).trim()
+}
+
+/**
+ * Pure parser for in-game `C2S 0x15` and lobby slash-command whisper inputs.
+ *
+ * Precedence & security invariants:
+ * - Structured wire whispers (`chatTypeByte === 0x02` OR raw `rawWhisperTo.length > 0`, evaluated
+ *   BEFORE sanitization) ALWAYS take the structured-wire branch and never re-parse `rawText` as a
+ *   slash command; invalid target or empty body returns `usage_error` (never `null`).
+ * - Slash-command whispers normalize tabs/newlines/Unicode whitespace to `' '` BEFORE stripping
+ *   control characters and split `<cmd> <target> <body>` BEFORE applying `maxMessageLength`.
+ * - Targets exceeding `MAX_TARGET_TOKEN_LEN` (31) set `targetTooLong: true` and carry only the
+ *   well-formed 31-char prefix for safe reflection; callers MUST resolve them offline rather than
+ *   prefix-matching shorter usernames.
+ */
+export function parseInGameWhisperInput(
+  rawText: string,
+  rawWhisperTo?: string,
+  chatTypeByte?: number,
+  maxMessageLength?: number,
+): InGameWhisperParseResult | null {
+  const effectiveMaxLen =
+    maxMessageLength !== undefined &&
+    Number.isFinite(maxMessageLength) &&
+    maxMessageLength >= 1
+      ? Math.trunc(maxMessageLength)
+      : DEFAULT_MAX_MESSAGE_LEN
+
+  // 1. Structured wire whisper branch (evaluated BEFORE sanitization).
+  const isStructured =
+    chatTypeByte === 0x02 || (rawWhisperTo !== undefined && rawWhisperTo.length > 0)
+  if (isStructured) {
+    const cleanTargetFull = sanitizeNormalizedWhisperText(rawWhisperTo ?? '')
+    const cleanBodyFull = sanitizeNormalizedWhisperText(rawText)
+    const text = truncateWellFormedUtf16(cleanBodyFull, effectiveMaxLen).trimEnd()
+    const isAccountStrict = cleanTargetFull.startsWith('*')
+    const stripped = isAccountStrict ? cleanTargetFull.slice(1) : cleanTargetFull
+    if (
+      cleanTargetFull.length === 0 ||
+      ANY_WHITESPACE_RE.test(cleanTargetFull) ||
+      canonicalRealmKey(stripped).length === 0 ||
+      text.length === 0
+    ) {
+      return {
+        kind: 'usage_error',
+        command: 'wire',
+        message: 'Usage: /w <user> <message>',
+      }
+    }
+    const targetTooLong = cleanTargetFull.length > MAX_TARGET_TOKEN_LEN
+    const target = targetTooLong
+      ? truncateWellFormedUtf16(cleanTargetFull, MAX_TARGET_TOKEN_LEN).trimEnd()
+      : cleanTargetFull
+    return {
+      kind: 'whisper',
+      command: 'wire',
+      target,
+      ...(targetTooLong ? { targetTooLong: true } : {}),
+      text,
+    }
+  }
+
+  // 2. Slash-command whisper branch (whitespace normalized BEFORE control-char stripping,
+  //    and split BEFORE maxMessageLength truncation).
+  const cleaned = sanitizeNormalizedWhisperText(rawText)
+  if (!cleaned.startsWith('/')) return null
+  const afterSlash = cleaned.slice(1).trim()
+  if (afterSlash.length === 0) return null
+  const cmdSpace = afterSlash.indexOf(' ')
+  const cmd = (cmdSpace >= 0 ? afterSlash.slice(0, cmdSpace) : afterSlash).toLowerCase()
+  const rest = cmdSpace >= 0 ? afterSlash.slice(cmdSpace + 1).trim() : ''
+
+  if (cmd === 'w' || cmd === 'm' || cmd === 'msg' || cmd === 'whisper') {
+    const sp = rest.indexOf(' ')
+    if (sp <= 0) {
+      return {
+        kind: 'usage_error',
+        command: cmd,
+        message: 'Usage: /w <user> <message>',
+      }
+    }
+    const rawTarget = rest.slice(0, sp)
+    const rawBody = rest.slice(sp + 1).trim()
+    const text = truncateWellFormedUtf16(rawBody, effectiveMaxLen).trimEnd()
+    const isAccountStrict = rawTarget.startsWith('*')
+    const stripped = isAccountStrict ? rawTarget.slice(1) : rawTarget
+    if (canonicalRealmKey(stripped).length === 0 || text.length === 0) {
+      return {
+        kind: 'usage_error',
+        command: cmd,
+        message: 'Usage: /w <user> <message>',
+      }
+    }
+    const targetTooLong = rawTarget.length > MAX_TARGET_TOKEN_LEN
+    const target = targetTooLong
+      ? truncateWellFormedUtf16(rawTarget, MAX_TARGET_TOKEN_LEN).trimEnd()
+      : rawTarget
+    return {
+      kind: 'whisper',
+      command: cmd,
+      target,
+      ...(targetTooLong ? { targetTooLong: true } : {}),
+      text,
+    }
+  }
+
+  if (cmd === 'r' || cmd === 'reply') {
+    const text = truncateWellFormedUtf16(rest, effectiveMaxLen).trimEnd()
+    if (text.length === 0) {
+      return {
+        kind: 'usage_error',
+        command: cmd,
+        message: 'Usage: /r <message>',
+      }
+    }
+    return {
+      kind: 'reply',
+      command: cmd,
+      text,
+    }
+  }
+
+  return null
+}
+
 export class ChatChannelService {
+  readonly hasAsyncWhisperRouting: boolean
+
   private readonly defaultChannel: string
   private readonly kickFallbackChannel: string
   private readonly maxChannelNameLength: number
@@ -336,9 +560,11 @@ export class ChatChannelService {
   private readonly statsLookup: ChatStatsLookup | undefined
   private readonly statsLookupAsync: ChatStatsAsyncLookup | undefined
   private readonly social: SocialService | undefined
+  private readonly inGameWhisperDeliver: ChatInGameWhisperDeliver | undefined
   private readonly protectedChannelKeys = new Set<string>()
   private readonly users = new Map<string, InternalChatUser>()
   private readonly channels = new Map<string, InternalChannel>()
+  private readonly ephemeralStatusByAccount = new Map<string, AccountEphemeralChatState>()
 
   constructor(options: ChatChannelServiceOptions = {}) {
     this.maxChannelNameLength =
@@ -374,6 +600,8 @@ export class ChatChannelService {
     this.statsLookup = options.statsLookup
     this.statsLookupAsync = options.statsLookupAsync
     this.social = options.social
+    this.inGameWhisperDeliver = options.inGameWhisperDeliver
+    this.hasAsyncWhisperRouting = options.inGameWhisperDeliver !== undefined
 
     const protectedList = options.protectedChannels ?? DEFAULT_PROTECTED_SYSTEM_CHANNELS
     for (const rawName of protectedList) {
@@ -699,10 +927,21 @@ export class ChatChannelService {
   }
 
   /**
-   * Classifies `rawText` (via shared `parseSlashCommand`) into its async command rate-limit &
-   * dispatch category (`'stats'`, `'social'`, or `null` when synchronous).
+   * Returns `true` iff `rawText` parses as a whisper or reply slash command (`/w`, `/m`, `/msg`,
+   * `/whisper`, `/r`, `/reply`), after whitespace normalization and unsafe-sequence stripping.
+   */
+  isWhisperCommand(rawText: string): boolean {
+    return parseInGameWhisperInput(rawText, undefined, undefined, this.maxMessageLength) !== null
+  }
+
+  /**
+   * Classifies `rawText` into its async command rate-limit & dispatch category (`'whisper'`,
+   * `'stats'`, `'social'`, or `null` when synchronous).
    */
   getAsyncCommandCategory(rawText: string): ChatAsyncCommandCategory | null {
+    if (this.hasAsyncWhisperRouting && this.isWhisperCommand(rawText)) {
+      return 'whisper'
+    }
     const parsed = this.parseSlashCommand(rawText)
     if (parsed === null) return null
     if (parsed.cmd === 'stats' && this.statsLookupAsync !== undefined) {
@@ -723,11 +962,115 @@ export class ChatChannelService {
   }
 
   /**
-   * Returns `true` iff `rawText` parses (via shared `parseSlashCommand`) as an async-backed
-   * slash command (`stats` or social commands when configured).
+   * Returns `true` iff `rawText` parses as an async-backed slash command (`whisper`, `stats`, or
+   * social commands when configured).
    */
   isAsyncCommand(rawText: string): boolean {
     return this.getAsyncCommandCategory(rawText) !== null
+  }
+
+  // ─── Ephemeral Per-Account Status Lifecycle (/dnd, /away, /r) ────────────
+
+  private isAccountOnline(accountName: string): boolean {
+    const key = canonicalRealmKey(accountName)
+    if (key.length === 0) return false
+    if (this.users.has(key)) return true
+    if (this.presenceLookup !== undefined) {
+      const presence = this.presenceLookup({
+        rawTarget: `*${accountName}`,
+        queryKey: key,
+        isAccountStrict: true,
+      })
+      if (presence !== null) return true
+    }
+    return false
+  }
+
+  private getOrCreateEphemeralState(accountKey: string): AccountEphemeralChatState {
+    let state = this.ephemeralStatusByAccount.get(accountKey)
+    if (state !== undefined) {
+      // Refresh Map insertion order so cap eviction is true LRU.
+      this.ephemeralStatusByAccount.delete(accountKey)
+      this.ephemeralStatusByAccount.set(accountKey, state)
+      return state
+    }
+    if (this.ephemeralStatusByAccount.size >= MAX_EPHEMERAL_STATUS_ACCOUNTS) {
+      const oldestKey = this.ephemeralStatusByAccount.keys().next().value
+      if (oldestKey !== undefined) {
+        this.ephemeralStatusByAccount.delete(oldestKey)
+      }
+    }
+    state = {}
+    this.ephemeralStatusByAccount.set(accountKey, state)
+    return state
+  }
+
+  private pruneEphemeralStateIfEmpty(accountKey: string): void {
+    const state = this.ephemeralStatusByAccount.get(accountKey)
+    if (
+      state !== undefined &&
+      state.awayMessage === undefined &&
+      state.dndMessage === undefined &&
+      state.lastWhisperSender === undefined
+    ) {
+      this.ephemeralStatusByAccount.delete(accountKey)
+    }
+  }
+
+  private touchEphemeralState(accountName: string): AccountEphemeralChatState | undefined {
+    const key = canonicalRealmKey(accountName)
+    if (key.length === 0) return undefined
+    if (!this.isAccountOnline(accountName)) {
+      this.ephemeralStatusByAccount.delete(key)
+      return undefined
+    }
+    const state = this.ephemeralStatusByAccount.get(key)
+    if (state !== undefined) {
+      this.ephemeralStatusByAccount.delete(key)
+      this.ephemeralStatusByAccount.set(key, state)
+    }
+    return state
+  }
+
+  private recordLastWhisperSender(
+    recipientAccount: string,
+    senderAccount: string,
+    senderCharName: string | undefined,
+  ): void {
+    const recipientKey = canonicalRealmKey(recipientAccount)
+    if (recipientKey.length === 0) return
+    const state = this.getOrCreateEphemeralState(recipientKey)
+    const cleanChar =
+      senderCharName !== undefined ? this.sanitizeText(senderCharName, MAX_TARGET_TOKEN_LEN) : ''
+    state.lastWhisperSender = {
+      accountName: senderAccount,
+      ...(cleanChar.length > 0 ? { charName: cleanChar } : {}),
+    }
+  }
+
+  /**
+   * Returns the structured last whisper sender for `accountName` (online-gated; lazily purges
+   * stale offline entries and returns `undefined` if offline or unset).
+   */
+  getLastWhisperSender(accountName: string): ChatLastWhisperSender | undefined {
+    const sender = this.touchEphemeralState(accountName)?.lastWhisperSender
+    if (sender === undefined) return undefined
+    return {
+      accountName: sender.accountName,
+      ...(sender.charName !== undefined ? { charName: sender.charName } : {}),
+    }
+  }
+
+  /**
+   * Deletes preserved ephemeral `/dnd`, `/away`, and `/r` state for `accountName` iff the account
+   * is currently offline (neither connected to `/ws/chat` nor active in any game).
+   */
+  clearOfflineEphemeralState(accountName: string): void {
+    const key = canonicalRealmKey(accountName)
+    if (key.length === 0) return
+    if (!this.isAccountOnline(accountName)) {
+      this.ephemeralStatusByAccount.delete(key)
+    }
   }
 
   /** Connects a user and places them into their initial channel (defaults to `Diablo II`). */
@@ -737,7 +1080,23 @@ export class ChatChannelService {
     const existing = this.users.get(userKey)
     if (existing !== undefined) {
       dispatches.push(...this.removeFromCurrentChannel(userKey, existing))
+      this.users.delete(userKey)
     }
+
+    // Check online presence BEFORE inserting into `this.users`: hydrate preserved ephemeral
+    // `/away` & `/dnd` only if the account was already online in-game; otherwise purge stale state.
+    let preservedAway: string | undefined
+    let preservedDnd: string | undefined
+    if (this.isAccountOnline(accountName)) {
+      const ephem = this.ephemeralStatusByAccount.get(userKey)
+      if (ephem !== undefined) {
+        preservedAway = ephem.awayMessage
+        preservedDnd = ephem.dndMessage
+      }
+    } else {
+      this.ephemeralStatusByAccount.delete(userKey)
+    }
+
     const desired =
       options.channel !== undefined
         ? this.sanitizeText(options.channel, this.maxChannelNameLength) || this.defaultChannel
@@ -760,6 +1119,8 @@ export class ChatChannelService {
       channelKey: '',
       baseFlags,
       ping: options.ping ?? 0,
+      ...(preservedAway !== undefined ? { awayMessage: preservedAway } : {}),
+      ...(preservedDnd !== undefined ? { dndMessage: preservedDnd } : {}),
       squelchedKeys,
     }
     this.users.set(userKey, user)
@@ -785,6 +1146,10 @@ export class ChatChannelService {
     if (user === undefined) return []
     const dispatches = this.removeFromCurrentChannel(userKey, user)
     this.users.delete(userKey)
+    // Preserve ephemeral /dnd, /away, /r ONLY if the account remains active in-game.
+    if (!this.isAccountOnline(accountName)) {
+      this.ephemeralStatusByAccount.delete(userKey)
+    }
     return dispatches
   }
 
@@ -977,14 +1342,32 @@ export class ChatChannelService {
     return owner.squelchedKeys.has(canonicalRealmKey(senderAccount))
   }
 
-  /** Returns the connected user's active `/dnd` message, or `undefined` if offline/not DND. */
+  /**
+   * Returns the account's active `/dnd` message (including preserved state while in-game without
+   * `/ws/chat`), or `undefined` if offline/not DND (lazily clears offline entries).
+   */
   getUserDndMessage(accountName: string): string | undefined {
-    return this.users.get(canonicalRealmKey(accountName))?.dndMessage
+    const key = canonicalRealmKey(accountName)
+    if (key.length === 0) return undefined
+    const user = this.users.get(key)
+    if (user !== undefined) {
+      return user.dndMessage
+    }
+    return this.touchEphemeralState(accountName)?.dndMessage
   }
 
-  /** Returns the connected user's active `/away` message, or `undefined` if offline/not away. */
+  /**
+   * Returns the account's active `/away` message (including preserved state while in-game without
+   * `/ws/chat`), or `undefined` if offline/not away (lazily clears offline entries).
+   */
   getUserAwayMessage(accountName: string): string | undefined {
-    return this.users.get(canonicalRealmKey(accountName))?.awayMessage
+    const key = canonicalRealmKey(accountName)
+    if (key.length === 0) return undefined
+    const user = this.users.get(key)
+    if (user !== undefined) {
+      return user.awayMessage
+    }
+    return this.touchEphemeralState(accountName)?.awayMessage
   }
 
   /**
@@ -1047,6 +1430,9 @@ export class ChatChannelService {
 
   /** Sends a normal message to the user's current channel (routes `/...` to `handleCommand`). */
   say(accountName: string, rawText: string): readonly ChatDispatch[] {
+    if (this.isWhisperCommand(rawText)) {
+      return this.handleCommand(accountName, rawText)
+    }
     const text = this.sanitizeText(rawText, this.maxMessageLength)
     if (text.length === 0) return []
     if (text.startsWith('/')) {
@@ -1075,6 +1461,9 @@ export class ChatChannelService {
 
   /** Async variant of `say`: routes leading `/` to `handleCommandAsync`, otherwise delegates to `say`. */
   async sayAsync(accountName: string, rawText: string): Promise<readonly ChatDispatch[]> {
+    if (this.isWhisperCommand(rawText)) {
+      return this.handleCommandAsync(accountName, rawText)
+    }
     const text = this.sanitizeText(rawText, this.maxMessageLength)
     if (text.length === 0) return []
     if (text.startsWith('/')) {
@@ -1107,37 +1496,325 @@ export class ChatChannelService {
     return dispatches
   }
 
-  /** Sends a private whisper between connected users (supports `*account` and charName). */
-  whisper(fromAccount: string, toTarget: string, rawText: string): readonly ChatDispatch[] {
-    const senderKey = canonicalRealmKey(fromAccount)
-    const sender = this.users.get(senderKey)
-    if (sender === undefined) return []
-    const text = this.sanitizeText(rawText, this.maxMessageLength)
-    if (toTarget.trim().length === 0 || text.length === 0) {
-      return [
-        {
-          targetAccount: sender.accountName,
-          event: makeEvent('error', '', 'Usage: /w <user> <message>'),
-        },
-      ]
+  // ─── Whisper Resolution & Bidirectional Delivery Helpers ──────────────────
+
+  private findLobbyWhisperTarget(cleanTarget: string): InternalChatUser | undefined {
+    const isAccountStrict = cleanTarget.startsWith('*')
+    const stripped = isAccountStrict ? cleanTarget.slice(1) : cleanTarget
+    const key = canonicalRealmKey(stripped)
+    if (key.length === 0) return undefined
+    if (isAccountStrict) {
+      return this.users.get(key)
     }
-    const recipient = this.findUser(toTarget)
-    if (recipient === undefined) {
-      const safeTarget = this.sanitizeText(toTarget, MAX_TARGET_TOKEN_LEN)
-      return [
-        {
-          targetAccount: sender.accountName,
-          event: makeEvent('error', '', `That user (${safeTarget}) is not logged on.`),
-        },
-      ]
+    for (const user of this.users.values()) {
+      if (user.charName !== undefined && canonicalRealmKey(user.charName) === key) {
+        return user
+      }
     }
+    return this.users.get(key)
+  }
+
+  private makeInGameTarget(
+    presence: ChatGamePresence,
+    strictAccount: boolean,
+  ): ResolvedWhisperTarget {
+    const accountName = presence.accountName
+    const accountKey = canonicalRealmKey(accountName)
+    const lobbyUser = this.users.get(accountKey)
+    const cleanChar =
+      presence.charName !== undefined
+        ? this.sanitizeText(presence.charName, MAX_TARGET_TOKEN_LEN)
+        : ''
+    const cleanAcct = this.sanitizeText(accountName, MAX_TARGET_TOKEN_LEN) || accountName
+    const displayName = cleanChar.length > 0 ? cleanChar : cleanAcct
+    return {
+      accountName,
+      accountKey,
+      ...(cleanChar.length > 0 ? { charName: cleanChar } : {}),
+      displayName,
+      delivery: 'ingame',
+      strictAccount,
+      ...(lobbyUser !== undefined ? { lobbyUser } : {}),
+    }
+  }
+
+  private makeLobbyTarget(
+    user: InternalChatUser,
+    strictAccount: boolean,
+  ): ResolvedWhisperTarget {
+    return {
+      accountName: user.accountName,
+      accountKey: canonicalRealmKey(user.accountName),
+      ...(user.charName !== undefined ? { charName: user.charName } : {}),
+      displayName: this.getDisplayName(user),
+      delivery: 'lobby',
+      strictAccount,
+      lobbyUser: user,
+    }
+  }
+
+  /**
+   * Resolves a validated, bounded whisper target (`<= MAX_TARGET_TOKEN_LEN`) across both in-game
+   * presence and lobby users. Unprefixed queries strictly prioritize `charName` over `accountName`;
+   * `*accountName` matches accounts only (in-game before lobby).
+   */
+  private resolveWhisperTarget(cleanTarget: string): ResolvedWhisperTarget | null {
+    const isAccountStrict = cleanTarget.startsWith('*')
+    const stripped = isAccountStrict ? cleanTarget.slice(1) : cleanTarget
+    const queryKey = canonicalRealmKey(stripped)
+    if (queryKey.length === 0) return null
+
+    if (isAccountStrict) {
+      if (this.presenceLookup !== undefined) {
+        const presence = this.presenceLookup({
+          rawTarget: cleanTarget,
+          queryKey,
+          isAccountStrict: true,
+        })
+        if (presence !== null) {
+          return this.makeInGameTarget(presence, true)
+        }
+      }
+      const lobbyUser = this.users.get(queryKey)
+      return lobbyUser !== undefined ? this.makeLobbyTarget(lobbyUser, true) : null
+    }
+
+    // Step 1: In-game exact charName match.
+    if (this.presenceLookup !== undefined) {
+      const presence = this.presenceLookup({
+        rawTarget: cleanTarget,
+        queryKey,
+        isAccountStrict: false,
+      })
+      if (
+        presence !== null &&
+        presence.charName !== undefined &&
+        canonicalRealmKey(presence.charName) === queryKey
+      ) {
+        return this.makeInGameTarget(presence, false)
+      }
+    }
+
+    // Step 2: Lobby exact charName match (upgraded to in-game if that account is currently in a game).
+    for (const u of this.users.values()) {
+      if (u.charName !== undefined && canonicalRealmKey(u.charName) === queryKey) {
+        if (this.presenceLookup !== undefined) {
+          const inGame = this.presenceLookup({
+            rawTarget: `*${u.accountName}`,
+            queryKey: canonicalRealmKey(u.accountName),
+            isAccountStrict: true,
+          })
+          if (inGame !== null) {
+            return this.makeInGameTarget(inGame, true)
+          }
+        }
+        return this.makeLobbyTarget(u, false)
+      }
+    }
+
+    // Step 3: In-game exact accountName match.
+    if (this.presenceLookup !== undefined) {
+      const acctPresence = this.presenceLookup({
+        rawTarget: `*${cleanTarget}`,
+        queryKey,
+        isAccountStrict: true,
+      })
+      if (acctPresence !== null) {
+        return this.makeInGameTarget(acctPresence, true)
+      }
+    }
+
+    // Step 4: Lobby exact accountName match.
+    const lobbyUser = this.users.get(queryKey)
+    return lobbyUser !== undefined ? this.makeLobbyTarget(lobbyUser, true) : null
+  }
+
+  /**
+   * Resolves a `/r` target safely across multi-character accounts and cross-account collisions:
+   * prefers `last.charName` ONLY when it resolves to an active in-game character belonging to
+   * `last.accountName`, else falls back to strict `*last.accountName`.
+   */
+  private resolveReplyTarget(last: ChatLastWhisperSender): ResolvedWhisperTarget | null {
+    const accountKey = canonicalRealmKey(last.accountName)
+    if (accountKey.length === 0) return null
+
+    if (last.charName !== undefined && last.charName.length > 0 && this.presenceLookup !== undefined) {
+      const charKey = canonicalRealmKey(last.charName)
+      if (charKey.length > 0) {
+        const presence = this.presenceLookup({
+          rawTarget: last.charName,
+          queryKey: charKey,
+          isAccountStrict: false,
+        })
+        if (
+          presence !== null &&
+          canonicalRealmKey(presence.accountName) === accountKey &&
+          presence.charName !== undefined &&
+          canonicalRealmKey(presence.charName) === charKey
+        ) {
+          return this.makeInGameTarget(presence, false)
+        }
+      }
+    }
+
+    if (this.presenceLookup !== undefined) {
+      const acctPresence = this.presenceLookup({
+        rawTarget: `*${last.accountName}`,
+        queryKey: accountKey,
+        isAccountStrict: true,
+      })
+      if (acctPresence !== null) {
+        return this.makeInGameTarget(acctPresence, true)
+      }
+    }
+
+    const lobbyUser = this.users.get(accountKey)
+    return lobbyUser !== undefined ? this.makeLobbyTarget(lobbyUser, true) : null
+  }
+
+  private resolveLobbySenderIdentity(
+    senderKey: string,
+    sender: InternalChatUser,
+  ): { readonly displayName: string; readonly charName?: string | undefined } {
+    if (this.presenceLookup !== undefined) {
+      const livePresence = this.presenceLookup({
+        rawTarget: `*${sender.accountName}`,
+        queryKey: senderKey,
+        isAccountStrict: true,
+      })
+      if (livePresence?.charName !== undefined) {
+        const cleanLiveChar = this.sanitizeText(livePresence.charName, MAX_TARGET_TOKEN_LEN)
+        if (cleanLiveChar.length > 0) {
+          return { displayName: cleanLiveChar, charName: cleanLiveChar }
+        }
+      }
+    }
+    const cleanChar =
+      sender.charName !== undefined ? this.sanitizeText(sender.charName, MAX_TARGET_TOKEN_LEN) : ''
+    if (cleanChar.length > 0) {
+      return { displayName: cleanChar, charName: cleanChar }
+    }
+    return { displayName: sender.accountName }
+  }
+
+  private async checkSquelchedAsync(
+    recipientAccount: string,
+    recipientKey: string,
+    senderAccount: string,
+    senderKey: string,
+  ): Promise<boolean> {
+    const liveRecipient = this.users.get(recipientKey)
+    if (liveRecipient !== undefined) {
+      return liveRecipient.squelchedKeys.has(senderKey)
+    }
+    if (this.social !== undefined) {
+      try {
+        return await this.social.isSquelched(recipientAccount, senderAccount)
+      } catch {
+        // Fault-isolate storage errors so healthy callers are not blocked.
+        return false
+      }
+    }
+    return false
+  }
+
+  private recheckLiveInGamePresence(
+    resolved: ResolvedWhisperTarget,
+  ): {
+    readonly inGame: boolean
+    readonly charName?: string | undefined
+    readonly displayName: string
+  } {
+    if (this.presenceLookup === undefined) {
+      return {
+        inGame: false,
+        ...(resolved.charName !== undefined ? { charName: resolved.charName } : {}),
+        displayName: resolved.displayName,
+      }
+    }
+    if (!resolved.strictAccount && resolved.charName !== undefined) {
+      const charKey = canonicalRealmKey(resolved.charName)
+      const p = this.presenceLookup({
+        rawTarget: resolved.charName,
+        queryKey: charKey,
+        isAccountStrict: false,
+      })
+      if (
+        p !== null &&
+        canonicalRealmKey(p.accountName) === resolved.accountKey &&
+        p.charName !== undefined &&
+        canonicalRealmKey(p.charName) === charKey
+      ) {
+        const cleanChar = this.sanitizeText(p.charName, MAX_TARGET_TOKEN_LEN)
+        return {
+          inGame: true,
+          ...(cleanChar.length > 0 ? { charName: cleanChar } : {}),
+          displayName: cleanChar.length > 0 ? cleanChar : resolved.displayName,
+        }
+      }
+      return {
+        inGame: false,
+        ...(resolved.charName !== undefined ? { charName: resolved.charName } : {}),
+        displayName: resolved.displayName,
+      }
+    }
+    const p = this.presenceLookup({
+      rawTarget: `*${resolved.accountName}`,
+      queryKey: resolved.accountKey,
+      isAccountStrict: true,
+    })
+    if (p !== null) {
+      const cleanChar =
+        p.charName !== undefined ? this.sanitizeText(p.charName, MAX_TARGET_TOKEN_LEN) : ''
+      const cleanAcct = this.sanitizeText(p.accountName, MAX_TARGET_TOKEN_LEN) || p.accountName
+      return {
+        inGame: true,
+        ...(cleanChar.length > 0 ? { charName: cleanChar } : {}),
+        displayName: cleanChar.length > 0 ? cleanChar : cleanAcct,
+      }
+    }
+    return {
+      inGame: false,
+      ...(resolved.charName !== undefined ? { charName: resolved.charName } : {}),
+      displayName: resolved.displayName,
+    }
+  }
+
+  private makeLobbyEchoDispatch(
+    sender: InternalChatUser,
+    recipientKey: string,
+    recipientDisplay: string,
+    text: string,
+  ): ChatDispatch {
+    const liveRecip = this.users.get(recipientKey)
+    const flags =
+      liveRecip !== undefined
+        ? this.getEffectiveUserFlagsForViewer(recipientKey, liveRecip, sender)
+        : 0
+    const ping = liveRecip?.ping ?? 0
+    return {
+      targetAccount: sender.accountName,
+      event: makeEvent('whisperSent', recipientDisplay, text, flags, ping),
+    }
+  }
+
+  private deliverLobbyToLobby(
+    senderKey: string,
+    sender: InternalChatUser,
+    recipientKey: string,
+    recipient: InternalChatUser,
+    text: string,
+    senderIdentity?: { readonly displayName: string; readonly charName?: string | undefined },
+  ): readonly ChatDispatch[] {
     const recipientDisplay = this.getDisplayName(recipient)
-    const senderDisplay = this.getDisplayName(sender)
+    const senderDisplay = senderIdentity?.displayName ?? this.getDisplayName(sender)
+    const senderCharForReply =
+      senderIdentity !== undefined ? senderIdentity.charName : sender.charName
     const senderFlags = this.getEffectiveUserFlags(senderKey, sender)
-    const recipientKey = canonicalRealmKey(recipient.accountName)
     const recipientFlags = this.getEffectiveUserFlagsForViewer(recipientKey, recipient, sender)
+
     // Silent squelch suppression MUST run before DND/away checks so the sender learns neither
-    // squelch state nor the recipient's DND/away message.
+    // squelch state nor the recipient's DND/away message, and never mutates `/r`.
     if (recipient.squelchedKeys.has(senderKey)) {
       return [
         {
@@ -1146,13 +1823,21 @@ export class ChatChannelService {
         },
       ]
     }
-    if (recipient.dndMessage !== undefined) {
+    const dndMessage = this.getUserDndMessage(recipient.accountName)
+    if (dndMessage !== undefined) {
       return [
         {
           targetAccount: sender.accountName,
-          event: makeEvent('info', recipientDisplay, `${recipientDisplay} is unavailable (${recipient.dndMessage}).`),
+          event: makeEvent(
+            'info',
+            recipientDisplay,
+            `${recipientDisplay} is unavailable (${dndMessage}).`,
+          ),
         },
       ]
+    }
+    if (recipientKey !== senderKey) {
+      this.recordLastWhisperSender(recipient.accountName, sender.accountName, senderCharForReply)
     }
     const dispatches: ChatDispatch[] = [
       {
@@ -1164,13 +1849,772 @@ export class ChatChannelService {
         event: makeEvent('whisperSent', recipientDisplay, text, recipientFlags, recipient.ping),
       },
     ]
-    if (recipient.awayMessage !== undefined) {
+    const awayMessage = this.getUserAwayMessage(recipient.accountName)
+    if (awayMessage !== undefined) {
       dispatches.push({
         targetAccount: sender.accountName,
-        event: makeEvent('info', recipientDisplay, `${recipientDisplay} is away (${recipient.awayMessage}).`),
+        event: makeEvent('info', recipientDisplay, `${recipientDisplay} is away (${awayMessage}).`),
       })
     }
     return dispatches
+  }
+
+  private deliverInGameToLobby(
+    senderAccount: string,
+    senderKey: string,
+    senderDisplayName: string,
+    senderCharForReply: string | undefined,
+    recipientKey: string,
+    lobbyRecipient: InternalChatUser,
+    text: string,
+  ): InGameWhisperRouteResult {
+    const senderChatUser = this.users.get(senderKey)
+    const senderFlags =
+      senderChatUser !== undefined ? this.getEffectiveUserFlags(senderKey, senderChatUser) : 0
+    const senderPing = senderChatUser?.ping ?? 0
+    const recipientDisplay = this.getDisplayName(lobbyRecipient)
+
+    if (recipientKey !== senderKey) {
+      this.recordLastWhisperSender(lobbyRecipient.accountName, senderAccount, senderCharForReply)
+    }
+
+    const lobbyDispatches: ChatDispatch[] = [
+      {
+        targetAccount: lobbyRecipient.accountName,
+        event: makeEvent('whisper', senderDisplayName, text, senderFlags, senderPing),
+      },
+    ]
+    const senderFeedback: InGameSenderFeedback[] = [
+      {
+        chatType: 0x06,
+        color: 0x02,
+        senderName: recipientDisplay,
+        message: text,
+      },
+    ]
+    const awayMessage = this.getUserAwayMessage(lobbyRecipient.accountName)
+    if (awayMessage !== undefined) {
+      senderFeedback.push({
+        chatType: 0x04,
+        color: 0x04,
+        senderName: '',
+        message: `${recipientDisplay} is away (${awayMessage}).`,
+      })
+    }
+    return {
+      outcome: 'delivered_lobby',
+      lobbyDispatches,
+      senderFeedback,
+    }
+  }
+
+  private whisperSyncInternal(
+    senderKey: string,
+    sender: InternalChatUser,
+    toTarget: string,
+    rawText: string,
+    targetTooLong: boolean,
+  ): readonly ChatDispatch[] {
+    const cleanTargetFull = sanitizeNormalizedWhisperText(toTarget)
+    const cleanBodyFull = sanitizeNormalizedWhisperText(rawText)
+    const text = truncateWellFormedUtf16(cleanBodyFull, this.maxMessageLength).trimEnd()
+    const isAccountStrict = cleanTargetFull.startsWith('*')
+    const stripped = isAccountStrict ? cleanTargetFull.slice(1) : cleanTargetFull
+    if (
+      cleanTargetFull.length === 0 ||
+      ANY_WHITESPACE_RE.test(cleanTargetFull) ||
+      canonicalRealmKey(stripped).length === 0 ||
+      text.length === 0
+    ) {
+      return [
+        {
+          targetAccount: sender.accountName,
+          event: makeEvent('error', '', 'Usage: /w <user> <message>'),
+        },
+      ]
+    }
+    const safeTarget = truncateWellFormedUtf16(cleanTargetFull, MAX_TARGET_TOKEN_LEN).trimEnd()
+    if (targetTooLong || cleanTargetFull.length > MAX_TARGET_TOKEN_LEN) {
+      return [
+        {
+          targetAccount: sender.accountName,
+          event: makeEvent('error', '', `That user (${safeTarget}) is not logged on.`),
+        },
+      ]
+    }
+    const recipient = this.findLobbyWhisperTarget(cleanTargetFull)
+    if (recipient === undefined) {
+      return [
+        {
+          targetAccount: sender.accountName,
+          event: makeEvent('error', '', `That user (${safeTarget}) is not logged on.`),
+        },
+      ]
+    }
+    const recipientKey = canonicalRealmKey(recipient.accountName)
+    return this.deliverLobbyToLobby(senderKey, sender, recipientKey, recipient, text)
+  }
+
+  private handleWhisperParsedSync(
+    senderKey: string,
+    sender: InternalChatUser,
+    parsed: InGameWhisperParseResult,
+  ): readonly ChatDispatch[] {
+    if (parsed.kind === 'usage_error') {
+      return [
+        {
+          targetAccount: sender.accountName,
+          event: makeEvent('error', '', parsed.message),
+        },
+      ]
+    }
+    if (parsed.kind === 'reply') {
+      return this.reply(sender.accountName, parsed.text)
+    }
+    return this.whisperSyncInternal(
+      senderKey,
+      sender,
+      parsed.target,
+      parsed.text,
+      parsed.targetTooLong === true,
+    )
+  }
+
+  /** Sends a private whisper between connected lobby users (supports `*account` and charName). */
+  whisper(fromAccount: string, toTarget: string, rawText: string): readonly ChatDispatch[] {
+    const senderKey = canonicalRealmKey(fromAccount)
+    const sender = this.users.get(senderKey)
+    if (sender === undefined) return []
+    return this.whisperSyncInternal(senderKey, sender, toTarget, rawText, false)
+  }
+
+  /** Synchronously replies (`/r` / `/reply`) to the last user who whispered `fromAccount`. */
+  reply(fromAccount: string, rawText: string): readonly ChatDispatch[] {
+    const senderKey = canonicalRealmKey(fromAccount)
+    const sender = this.users.get(senderKey)
+    if (sender === undefined) return []
+    const cleanBodyFull = sanitizeNormalizedWhisperText(rawText)
+    const text = truncateWellFormedUtf16(cleanBodyFull, this.maxMessageLength).trimEnd()
+    if (text.length === 0) {
+      return [
+        {
+          targetAccount: sender.accountName,
+          event: makeEvent('error', '', 'Usage: /r <message>'),
+        },
+      ]
+    }
+    const last = this.getLastWhisperSender(sender.accountName)
+    if (last === undefined) {
+      return [
+        {
+          targetAccount: sender.accountName,
+          event: makeEvent('error', '', 'No one has whispered you yet.'),
+        },
+      ]
+    }
+    const safeAcct =
+      this.sanitizeText(last.accountName, MAX_TARGET_TOKEN_LEN) || last.accountName
+    const recipient = this.users.get(canonicalRealmKey(last.accountName))
+    if (recipient === undefined) {
+      return [
+        {
+          targetAccount: sender.accountName,
+          event: makeEvent('error', '', `That user (*${safeAcct}) is not logged on.`),
+        },
+      ]
+    }
+    const recipientKey = canonicalRealmKey(recipient.accountName)
+    return this.deliverLobbyToLobby(senderKey, sender, recipientKey, recipient, text)
+  }
+
+  private async executeLobbyWhisperAsync(
+    senderKey: string,
+    sender: InternalChatUser,
+    resolved: ResolvedWhisperTarget | null,
+    offlineDisplayTarget: string,
+    text: string,
+  ): Promise<readonly ChatDispatch[]> {
+    if (resolved === null) {
+      return [
+        {
+          targetAccount: sender.accountName,
+          event: makeEvent('error', '', `That user (${offlineDisplayTarget}) is not logged on.`),
+        },
+      ]
+    }
+
+    // 1. Squelch check (BEFORE DND & away — zero oracle).
+    const squelched = await this.checkSquelchedAsync(
+      resolved.accountName,
+      resolved.accountKey,
+      sender.accountName,
+      senderKey,
+    )
+    // Unconditional post-await stale sender session guard (`await` always yields a microtask).
+    if (this.users.get(senderKey) !== sender) {
+      return []
+    }
+    if (squelched) {
+      return [this.makeLobbyEchoDispatch(sender, resolved.accountKey, resolved.displayName, text)]
+    }
+
+    // Unconditional post-await live squelch re-check (e.g. target connected or squelched mid-await).
+    const liveRecipAfterSq = this.users.get(resolved.accountKey)
+    if (liveRecipAfterSq !== undefined && liveRecipAfterSq.squelchedKeys.has(senderKey)) {
+      return [
+        this.makeLobbyEchoDispatch(
+          sender,
+          resolved.accountKey,
+          this.getDisplayName(liveRecipAfterSq),
+          text,
+        ),
+      ]
+    }
+
+    // 2. Live DND check (preserved across /ws/chat disconnect while in-game).
+    const dndMessage = this.getUserDndMessage(resolved.accountName)
+    if (dndMessage !== undefined) {
+      return [
+        {
+          targetAccount: sender.accountName,
+          event: makeEvent(
+            'info',
+            resolved.displayName,
+            `${resolved.displayName} is unavailable (${dndMessage}).`,
+          ),
+        },
+      ]
+    }
+
+    // 3. Deliver to in-game OR lobby.
+    if (resolved.delivery === 'ingame') {
+      const livePresence = this.recheckLiveInGamePresence(resolved)
+      const stillInGame = livePresence.inGame
+      const effectiveRecipientCharName = livePresence.charName
+      const effectiveRecipientDisplay = livePresence.displayName
+
+      if (stillInGame && this.inGameWhisperDeliver !== undefined) {
+        const senderId = this.resolveLobbySenderIdentity(senderKey, sender)
+        let delivered = false
+        try {
+          delivered = await this.inGameWhisperDeliver({
+            recipientAccount: resolved.accountName,
+            ...(effectiveRecipientCharName !== undefined
+              ? { recipientCharName: effectiveRecipientCharName }
+              : {}),
+            strictAccount: resolved.strictAccount,
+            senderAccount: sender.accountName,
+            senderDisplayName: senderId.displayName,
+            message: text,
+          })
+        } catch {
+          delivered = false
+        }
+
+        // Post-await stale sender session guard.
+        if (this.users.get(senderKey) !== sender) {
+          if (delivered && resolved.accountKey !== senderKey) {
+            this.recordLastWhisperSender(
+              resolved.accountName,
+              sender.accountName,
+              senderId.charName,
+            )
+          }
+          return []
+        }
+
+        if (delivered) {
+          if (resolved.accountKey !== senderKey) {
+            this.recordLastWhisperSender(
+              resolved.accountName,
+              sender.accountName,
+              senderId.charName,
+            )
+          }
+          const dispatches: ChatDispatch[] = [
+            this.makeLobbyEchoDispatch(
+              sender,
+              resolved.accountKey,
+              effectiveRecipientDisplay,
+              text,
+            ),
+          ]
+          const awayMessage = this.getUserAwayMessage(resolved.accountName)
+          if (awayMessage !== undefined) {
+            dispatches.push({
+              targetAccount: sender.accountName,
+              event: makeEvent(
+                'info',
+                effectiveRecipientDisplay,
+                `${effectiveRecipientDisplay} is away (${awayMessage}).`,
+              ),
+            })
+          }
+          return dispatches
+        }
+      }
+
+      // All 4 explicit mid-flight fallback sub-outcomes when in-game delivery did not succeed.
+      const lobbyRecipient = this.users.get(resolved.accountKey)
+      if (lobbyRecipient === undefined) {
+        // Sub-outcome 4: target truly offline.
+        return [
+          {
+            targetAccount: sender.accountName,
+            event: makeEvent('error', '', `That user (${offlineDisplayTarget}) is not logged on.`),
+          },
+        ]
+      }
+      const fallbackDisplay = this.getDisplayName(lobbyRecipient)
+      // Sub-outcome 1: squelched in lobby.
+      if (lobbyRecipient.squelchedKeys.has(senderKey)) {
+        return [this.makeLobbyEchoDispatch(sender, resolved.accountKey, fallbackDisplay, text)]
+      }
+      // Sub-outcome 2: DND in lobby.
+      const fallbackDnd = this.getUserDndMessage(lobbyRecipient.accountName)
+      if (fallbackDnd !== undefined) {
+        return [
+          {
+            targetAccount: sender.accountName,
+            event: makeEvent(
+              'info',
+              fallbackDisplay,
+              `${fallbackDisplay} is unavailable (${fallbackDnd}).`,
+            ),
+          },
+        ]
+      }
+      // Sub-outcome 3: deliverable in lobby.
+      const senderId = this.resolveLobbySenderIdentity(senderKey, sender)
+      return this.deliverLobbyToLobby(
+        senderKey,
+        sender,
+        resolved.accountKey,
+        lobbyRecipient,
+        text,
+        senderId,
+      )
+    }
+
+    // Lobby delivery branch.
+    const lobbyRecipient = this.users.get(resolved.accountKey)
+    if (lobbyRecipient === undefined) {
+      return [
+        {
+          targetAccount: sender.accountName,
+          event: makeEvent('error', '', `That user (${offlineDisplayTarget}) is not logged on.`),
+        },
+      ]
+    }
+    const senderId = this.resolveLobbySenderIdentity(senderKey, sender)
+    return this.deliverLobbyToLobby(
+      senderKey,
+      sender,
+      resolved.accountKey,
+      lobbyRecipient,
+      text,
+      senderId,
+    )
+  }
+
+  private async whisperAsyncInternal(
+    senderKey: string,
+    sender: InternalChatUser,
+    toTarget: string,
+    rawText: string,
+    targetTooLong: boolean,
+  ): Promise<readonly ChatDispatch[]> {
+    const cleanTargetFull = sanitizeNormalizedWhisperText(toTarget)
+    const cleanBodyFull = sanitizeNormalizedWhisperText(rawText)
+    const text = truncateWellFormedUtf16(cleanBodyFull, this.maxMessageLength).trimEnd()
+    const isAccountStrict = cleanTargetFull.startsWith('*')
+    const stripped = isAccountStrict ? cleanTargetFull.slice(1) : cleanTargetFull
+    if (
+      cleanTargetFull.length === 0 ||
+      ANY_WHITESPACE_RE.test(cleanTargetFull) ||
+      canonicalRealmKey(stripped).length === 0 ||
+      text.length === 0
+    ) {
+      return [
+        {
+          targetAccount: sender.accountName,
+          event: makeEvent('error', '', 'Usage: /w <user> <message>'),
+        },
+      ]
+    }
+    const safeTarget = truncateWellFormedUtf16(cleanTargetFull, MAX_TARGET_TOKEN_LEN).trimEnd()
+    if (targetTooLong || cleanTargetFull.length > MAX_TARGET_TOKEN_LEN) {
+      return [
+        {
+          targetAccount: sender.accountName,
+          event: makeEvent('error', '', `That user (${safeTarget}) is not logged on.`),
+        },
+      ]
+    }
+    const resolved = this.resolveWhisperTarget(cleanTargetFull)
+    return this.executeLobbyWhisperAsync(senderKey, sender, resolved, safeTarget, text)
+  }
+
+  /**
+   * Asynchronously routes a lobby-originated whisper to either an active in-game target (via
+   * `inGameWhisperDeliver`) or a lobby target, with zero-duplicate delivery, persistent squelch,
+   * live post-await TOCTOU guards, and 4-branch mid-flight fallback.
+   */
+  async whisperAsync(
+    fromAccount: string,
+    toTarget: string,
+    rawText: string,
+  ): Promise<readonly ChatDispatch[]> {
+    const senderKey = canonicalRealmKey(fromAccount)
+    const sender = this.users.get(senderKey)
+    if (sender === undefined) return []
+    return this.whisperAsyncInternal(senderKey, sender, toTarget, rawText, false)
+  }
+
+  /**
+   * Asynchronously replies (`/r` / `/reply`) from a lobby sender to their last whisper sender
+   * (supporting in-game and lobby targets, multi-character accounts, and all mid-flight fallbacks).
+   */
+  async replyAsync(fromAccount: string, rawText: string): Promise<readonly ChatDispatch[]> {
+    const senderKey = canonicalRealmKey(fromAccount)
+    const sender = this.users.get(senderKey)
+    if (sender === undefined) return []
+    const cleanBodyFull = sanitizeNormalizedWhisperText(rawText)
+    const text = truncateWellFormedUtf16(cleanBodyFull, this.maxMessageLength).trimEnd()
+    if (text.length === 0) {
+      return [
+        {
+          targetAccount: sender.accountName,
+          event: makeEvent('error', '', 'Usage: /r <message>'),
+        },
+      ]
+    }
+    const last = this.getLastWhisperSender(sender.accountName)
+    if (last === undefined) {
+      return [
+        {
+          targetAccount: sender.accountName,
+          event: makeEvent('error', '', 'No one has whispered you yet.'),
+        },
+      ]
+    }
+    const safeAcct =
+      this.sanitizeText(last.accountName, MAX_TARGET_TOKEN_LEN) || last.accountName
+    const resolved = this.resolveReplyTarget(last)
+    return this.executeLobbyWhisperAsync(senderKey, sender, resolved, `*${safeAcct}`, text)
+  }
+
+  /**
+   * Asynchronously routes an in-game `C2S 0x15` whisper or `/r` reply across rooms and lobby,
+   * enforcing bidirectional zero-oracle squelch, `/dnd`, `/away`, `/r` continuity, post-await
+   * live re-checks, and 4-branch mid-flight fallback.
+   */
+  async routeInGameWhisperAsync(
+    req: InGameWhisperRouteRequest,
+  ): Promise<InGameWhisperRouteResult> {
+    const senderKey = canonicalRealmKey(req.senderAccount)
+    const cleanSenderChar = this.sanitizeText(req.senderCharName, MAX_TARGET_TOKEN_LEN)
+    const cleanSenderAcct =
+      this.sanitizeText(req.senderAccount, MAX_TARGET_TOKEN_LEN) || req.senderAccount
+    const senderDisplayName = cleanSenderChar.length > 0 ? cleanSenderChar : cleanSenderAcct
+    const senderCharForReply = cleanSenderChar.length > 0 ? cleanSenderChar : undefined
+
+    const cleanBodyFull = sanitizeNormalizedWhisperText(req.rawText)
+    const text = truncateWellFormedUtf16(cleanBodyFull, this.maxMessageLength).trimEnd()
+
+    let resolved: ResolvedWhisperTarget | null
+    let offlineDisplayTarget: string
+
+    if (req.isReply === true) {
+      if (text.length === 0) {
+        return {
+          outcome: 'usage_error',
+          lobbyDispatches: [],
+          senderFeedback: [
+            {
+              chatType: 0x04,
+              color: 0x01,
+              senderName: '',
+              message: 'Usage: /r <message>',
+            },
+          ],
+        }
+      }
+      const last = this.getLastWhisperSender(req.senderAccount)
+      if (last === undefined) {
+        return {
+          outcome: 'no_reply_target',
+          lobbyDispatches: [],
+          senderFeedback: [
+            {
+              chatType: 0x04,
+              color: 0x01,
+              senderName: '',
+              message: 'No one has whispered you yet.',
+            },
+          ],
+        }
+      }
+      const safeLastAcct =
+        this.sanitizeText(last.accountName, MAX_TARGET_TOKEN_LEN) || last.accountName
+      offlineDisplayTarget = `*${safeLastAcct}`
+      resolved = this.resolveReplyTarget(last)
+    } else {
+      const cleanTargetFull = sanitizeNormalizedWhisperText(req.target ?? '')
+      const isAccountStrict = cleanTargetFull.startsWith('*')
+      const stripped = isAccountStrict ? cleanTargetFull.slice(1) : cleanTargetFull
+      if (
+        cleanTargetFull.length === 0 ||
+        ANY_WHITESPACE_RE.test(cleanTargetFull) ||
+        canonicalRealmKey(stripped).length === 0 ||
+        text.length === 0
+      ) {
+        return {
+          outcome: 'usage_error',
+          lobbyDispatches: [],
+          senderFeedback: [
+            {
+              chatType: 0x04,
+              color: 0x01,
+              senderName: '',
+              message: 'Usage: /w <user> <message>',
+            },
+          ],
+        }
+      }
+      const safeTarget = truncateWellFormedUtf16(cleanTargetFull, MAX_TARGET_TOKEN_LEN).trimEnd()
+      if (req.targetTooLong === true || cleanTargetFull.length > MAX_TARGET_TOKEN_LEN) {
+        return {
+          outcome: 'offline',
+          lobbyDispatches: [],
+          senderFeedback: [
+            {
+              chatType: 0x04,
+              color: 0x01,
+              senderName: '',
+              message: `That user (${safeTarget}) is not logged on.`,
+            },
+          ],
+        }
+      }
+      offlineDisplayTarget = safeTarget
+      resolved = this.resolveWhisperTarget(cleanTargetFull)
+    }
+
+    if (resolved === null) {
+      return {
+        outcome: 'offline',
+        lobbyDispatches: [],
+        senderFeedback: [
+          {
+            chatType: 0x04,
+            color: 0x01,
+            senderName: '',
+            message: `That user (${offlineDisplayTarget}) is not logged on.`,
+          },
+        ],
+      }
+    }
+
+    // 1. Squelch check (BEFORE DND & away — zero oracle).
+    const squelched = await this.checkSquelchedAsync(
+      resolved.accountName,
+      resolved.accountKey,
+      req.senderAccount,
+      senderKey,
+    )
+    if (squelched) {
+      return {
+        outcome: 'squelched',
+        lobbyDispatches: [],
+        senderFeedback: [
+          {
+            chatType: 0x06,
+            color: 0x02,
+            senderName: resolved.displayName,
+            message: text,
+          },
+        ],
+      }
+    }
+
+    // Unconditional post-await live squelch re-check (`await` always yields a microtask).
+    const liveRecipAfterSq = this.users.get(resolved.accountKey)
+    if (liveRecipAfterSq !== undefined && liveRecipAfterSq.squelchedKeys.has(senderKey)) {
+      return {
+        outcome: 'squelched',
+        lobbyDispatches: [],
+        senderFeedback: [
+          {
+            chatType: 0x06,
+            color: 0x02,
+            senderName: this.getDisplayName(liveRecipAfterSq),
+            message: text,
+          },
+        ],
+      }
+    }
+
+    // 2. Live DND check.
+    const dndMessage = this.getUserDndMessage(resolved.accountName)
+    if (dndMessage !== undefined) {
+      return {
+        outcome: 'dnd',
+        lobbyDispatches: [],
+        senderFeedback: [
+          {
+            chatType: 0x04,
+            color: 0x04,
+            senderName: '',
+            message: `${resolved.displayName} is unavailable (${dndMessage}).`,
+          },
+        ],
+      }
+    }
+
+    // 3. Deliver to in-game OR lobby.
+    if (resolved.delivery === 'ingame') {
+      const livePresence = this.recheckLiveInGamePresence(resolved)
+      const stillInGame = livePresence.inGame
+      const effectiveRecipientCharName = livePresence.charName
+      const effectiveRecipientDisplay = livePresence.displayName
+
+      if (stillInGame && this.inGameWhisperDeliver !== undefined) {
+        let delivered = false
+        try {
+          delivered = await this.inGameWhisperDeliver({
+            recipientAccount: resolved.accountName,
+            ...(effectiveRecipientCharName !== undefined
+              ? { recipientCharName: effectiveRecipientCharName }
+              : {}),
+            strictAccount: resolved.strictAccount,
+            senderAccount: req.senderAccount,
+            senderDisplayName,
+            message: text,
+          })
+        } catch {
+          delivered = false
+        }
+
+        if (delivered) {
+          if (resolved.accountKey !== senderKey) {
+            this.recordLastWhisperSender(
+              resolved.accountName,
+              req.senderAccount,
+              senderCharForReply,
+            )
+          }
+          const senderFeedback: InGameSenderFeedback[] = [
+            {
+              chatType: 0x06,
+              color: 0x02,
+              senderName: effectiveRecipientDisplay,
+              message: text,
+            },
+          ]
+          const awayMessage = this.getUserAwayMessage(resolved.accountName)
+          if (awayMessage !== undefined) {
+            senderFeedback.push({
+              chatType: 0x04,
+              color: 0x04,
+              senderName: '',
+              message: `${effectiveRecipientDisplay} is away (${awayMessage}).`,
+            })
+          }
+          return {
+            outcome: 'delivered_ingame',
+            lobbyDispatches: [],
+            senderFeedback,
+          }
+        }
+      }
+
+      // All 4 explicit mid-flight fallback sub-outcomes when in-game delivery did not succeed.
+      const lobbyRecipient = this.users.get(resolved.accountKey)
+      if (lobbyRecipient === undefined) {
+        // Sub-outcome 4: target truly offline.
+        return {
+          outcome: 'offline',
+          lobbyDispatches: [],
+          senderFeedback: [
+            {
+              chatType: 0x04,
+              color: 0x01,
+              senderName: '',
+              message: `That user (${offlineDisplayTarget}) is not logged on.`,
+            },
+          ],
+        }
+      }
+      const fallbackDisplay = this.getDisplayName(lobbyRecipient)
+      // Sub-outcome 1: squelched in lobby.
+      if (lobbyRecipient.squelchedKeys.has(senderKey)) {
+        return {
+          outcome: 'squelched',
+          lobbyDispatches: [],
+          senderFeedback: [
+            {
+              chatType: 0x06,
+              color: 0x02,
+              senderName: fallbackDisplay,
+              message: text,
+            },
+          ],
+        }
+      }
+      // Sub-outcome 2: DND in lobby.
+      const fallbackDnd = this.getUserDndMessage(lobbyRecipient.accountName)
+      if (fallbackDnd !== undefined) {
+        return {
+          outcome: 'dnd',
+          lobbyDispatches: [],
+          senderFeedback: [
+            {
+              chatType: 0x04,
+              color: 0x04,
+              senderName: '',
+              message: `${fallbackDisplay} is unavailable (${fallbackDnd}).`,
+            },
+          ],
+        }
+      }
+      // Sub-outcome 3: deliverable in lobby.
+      return this.deliverInGameToLobby(
+        req.senderAccount,
+        senderKey,
+        senderDisplayName,
+        senderCharForReply,
+        resolved.accountKey,
+        lobbyRecipient,
+        text,
+      )
+    }
+
+    // Lobby delivery branch.
+    const lobbyRecipient = this.users.get(resolved.accountKey)
+    if (lobbyRecipient === undefined) {
+      return {
+        outcome: 'offline',
+        lobbyDispatches: [],
+        senderFeedback: [
+          {
+            chatType: 0x04,
+            color: 0x01,
+            senderName: '',
+            message: `That user (${offlineDisplayTarget}) is not logged on.`,
+          },
+        ],
+      }
+    }
+    return this.deliverInGameToLobby(
+      req.senderAccount,
+      senderKey,
+      senderDisplayName,
+      senderCharForReply,
+      resolved.accountKey,
+      lobbyRecipient,
+      text,
+    )
   }
 
   /** Broadcasts a server announcement to all connected users across all channels. */
@@ -1278,11 +2722,13 @@ export class ChatChannelService {
       activeCharName.length > 0 ? `${activeCharName} (*${accountDisplay})` : accountDisplay
 
     const tags: string[] = []
-    if (chatUser?.dndMessage !== undefined) {
-      tags.push(`DND: ${chatUser.dndMessage}`)
+    const dndMessage = this.getUserDndMessage(rawAccount)
+    if (dndMessage !== undefined) {
+      tags.push(`DND: ${dndMessage}`)
     }
-    if (chatUser?.awayMessage !== undefined) {
-      tags.push(`away: ${chatUser.awayMessage}`)
+    const awayMessage = this.getUserAwayMessage(rawAccount)
+    if (awayMessage !== undefined) {
+      tags.push(`away: ${awayMessage}`)
     }
     const statusSuffix = tags.length > 0 ? ` (${tags.join('; ')})` : ''
 
@@ -2730,14 +4176,24 @@ export class ChatChannelService {
 
   /**
    * Parses and executes Battle.net-style slash commands synchronously
-   * (`/w`, `/msg`, `/join`, `/j`, `/who`, `/users`, `/whoami`, `/whois`, `/where`, `/whereis`,
-   * `/stats`, `/time`, `/me`, `/away`, `/dnd`, `/f`, `/friends`, `/squelch`, `/ignore`,
-   * `/unsquelch`, `/unignore`, `/designate`, `/op`, `/kick`, `/ban`, `/unban`, `/help`).
+   * (`/w`, `/msg`, `/r`, `/reply`, `/join`, `/j`, `/who`, `/users`, `/whoami`, `/whois`,
+   * `/where`, `/whereis`, `/stats`, `/time`, `/me`, `/away`, `/dnd`, `/f`, `/friends`,
+   * `/squelch`, `/ignore`, `/unsquelch`, `/unignore`, `/designate`, `/op`, `/kick`, `/ban`,
+   * `/unban`, `/help`).
    */
   handleCommand(accountName: string, rawText: string): readonly ChatDispatch[] {
     const userKey = canonicalRealmKey(accountName)
     const user = this.users.get(userKey)
     if (user === undefined) return []
+    const whisperParsed = parseInGameWhisperInput(
+      rawText,
+      undefined,
+      undefined,
+      this.maxMessageLength,
+    )
+    if (whisperParsed !== null) {
+      return this.handleWhisperParsedSync(userKey, user, whisperParsed)
+    }
     const parsed = this.parseSlashCommand(rawText)
     if (parsed === null) {
       return this.say(accountName, rawText)
@@ -2748,21 +4204,6 @@ export class ChatChannelService {
     }
 
     switch (cmd) {
-      case 'w':
-      case 'msg':
-      case 'whisper':
-      case 'm': {
-        const sp = rest.indexOf(' ')
-        if (sp <= 0) {
-          return [
-            {
-              targetAccount: user.accountName,
-              event: makeEvent('error', '', 'Usage: /w <user> <message>'),
-            },
-          ]
-        }
-        return this.whisper(user.accountName, rest.slice(0, sp), rest.slice(sp + 1))
-      }
       case 'join':
       case 'j':
       case 'channel': {
@@ -2829,6 +4270,11 @@ export class ChatChannelService {
       case 'away': {
         if (rest.length === 0 && user.awayMessage !== undefined) {
           delete user.awayMessage
+          const ephem = this.ephemeralStatusByAccount.get(userKey)
+          if (ephem !== undefined) {
+            delete ephem.awayMessage
+            this.pruneEphemeralStateIfEmpty(userKey)
+          }
           return [
             {
               targetAccount: user.accountName,
@@ -2837,6 +4283,7 @@ export class ChatChannelService {
           ]
         }
         user.awayMessage = rest.length > 0 ? rest : 'Not available'
+        this.getOrCreateEphemeralState(userKey).awayMessage = user.awayMessage
         return [
           {
             targetAccount: user.accountName,
@@ -2847,6 +4294,11 @@ export class ChatChannelService {
       case 'dnd': {
         if (rest.length === 0 && user.dndMessage !== undefined) {
           delete user.dndMessage
+          const ephem = this.ephemeralStatusByAccount.get(userKey)
+          if (ephem !== undefined) {
+            delete ephem.dndMessage
+            this.pruneEphemeralStateIfEmpty(userKey)
+          }
           return [
             {
               targetAccount: user.accountName,
@@ -2855,6 +4307,7 @@ export class ChatChannelService {
           ]
         }
         user.dndMessage = rest.length > 0 ? rest : 'Not available'
+        this.getOrCreateEphemeralState(userKey).dndMessage = user.dndMessage
         return [
           {
             targetAccount: user.accountName,
@@ -2910,14 +4363,45 @@ export class ChatChannelService {
   }
 
   /**
-   * Async slash-command dispatcher: executes `/stats` via `statsLookupAsync` and social commands
-   * (`/f`, `/friends`, `/squelch`, `/ignore`, `/unsquelch`, `/unignore`) via `SocialService` with
-   * post-await session-identity verification; delegates all other commands synchronously to `handleCommand`.
+   * Async slash-command dispatcher: executes whispers (`/w`, `/m`, `/msg`, `/whisper`, `/r`,
+   * `/reply`) via `whisperAsync`/`replyAsync` when `hasAsyncWhisperRouting` is enabled, `/stats`
+   * via `statsLookupAsync`, and social commands (`/f`, `/friends`, `/squelch`, `/ignore`,
+   * `/unsquelch`, `/unignore`) via `SocialService` with post-await session-identity verification;
+   * delegates all other commands synchronously to `handleCommand`.
    */
   async handleCommandAsync(accountName: string, rawText: string): Promise<readonly ChatDispatch[]> {
     const userKey = canonicalRealmKey(accountName)
     const user = this.users.get(userKey)
     if (user === undefined) return []
+    const whisperParsed = parseInGameWhisperInput(
+      rawText,
+      undefined,
+      undefined,
+      this.maxMessageLength,
+    )
+    if (whisperParsed !== null) {
+      if (this.hasAsyncWhisperRouting) {
+        if (whisperParsed.kind === 'usage_error') {
+          return [
+            {
+              targetAccount: user.accountName,
+              event: makeEvent('error', '', whisperParsed.message),
+            },
+          ]
+        }
+        if (whisperParsed.kind === 'reply') {
+          return this.replyAsync(user.accountName, whisperParsed.text)
+        }
+        return this.whisperAsyncInternal(
+          userKey,
+          user,
+          whisperParsed.target,
+          whisperParsed.text,
+          whisperParsed.targetTooLong === true,
+        )
+      }
+      return this.handleWhisperParsedSync(userKey, user, whisperParsed)
+    }
     const parsed = this.parseSlashCommand(rawText)
     if (parsed === null) {
       return this.say(accountName, rawText)

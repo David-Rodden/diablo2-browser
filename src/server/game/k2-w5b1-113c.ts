@@ -3336,7 +3336,7 @@ export function SKILLS_SrvDo036_MeleeHitWithPhysScaleAndLeech_6FC65000_113c(
           lvl,
         ) | 0
       const basePhys = i32(m, (pDmg + 0x08) >>> 0)
-      const bonusPhys = mulDiv113c(basePhys, pctAdd, 100) | 0
+      const bonusPhys = mulDiv113c(pctAdd, basePhys, 100) | 0
       m.setU32((pDmg + 0x08) >>> 0, ((basePhys + bonusPhys) | 0) >>> 0)
 
       const lifeLeechAdd =

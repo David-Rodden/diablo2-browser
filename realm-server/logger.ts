@@ -39,13 +39,14 @@ const REDACTED = '[REDACTED]'
 const SENSITIVE_STEM_RE =
   /(?:password|passhash|passwd|token|secret|authorization|cookie|credential|privatekey|apikey|tlskey|hashhex|salthex)/i
 const SENSITIVE_KEY_SUFFIX_RE = /(?:^|[_-])(?:key|pwd)$|[a-z]Key$/
-const BEARER_VALUE_RE = /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi
+const BEARER_VALUE_RE = /\bBearer\s+\S+/gi
 const QUERY_TOKEN_RE =
   /([?&](?:token|sessiontoken|access_token|auth|authorization|bearer|apikey|password|passwd|secret|key)=)[^&\s#]+/gi
 const MAX_SANITIZE_DEPTH = 4
 
 function isSensitiveKey(key: string): boolean {
-  return SENSITIVE_STEM_RE.test(key) || SENSITIVE_KEY_SUFFIX_RE.test(key)
+  const normalized = key.replace(/[_-]/g, '')
+  return SENSITIVE_STEM_RE.test(normalized) || SENSITIVE_KEY_SUFFIX_RE.test(key)
 }
 
 function sanitizeString(value: string): string {

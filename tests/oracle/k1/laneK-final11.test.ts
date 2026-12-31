@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { SparseMemory113c } from '../../../src/server/mem/sparse-memory.ts'
+import { D2DynamicPathStrc_SIZE } from '../../../src/server/mem/layout.generated.ts'
+import { D2CommonAssertError } from '../../../src/server/common/inline-helpers.ts'
 import { initD2GameGlobalsInMem113c } from '../../../src/server/game/regpop-spawn-113c.ts'
+import { SUNIT_InsertServerUnit113c } from '../../../src/server/game/game-strc.ts'
+import { MISSILE_InitDataAndPersistentEvent113c } from '../../../src/server/game/k2-gap-melee-dot-113c.ts'
+import {
+  EVENT_FLAG_DEFERRED_FREE,
+  EVENT_FLAG_FIRING,
+  EVENT_InitTimerQueue113c,
+} from '../../../src/server/game/timer-wheel.ts'
+import { beginVaTrace113c, endVaTrace113c } from '../../../src/server/va-trace-113c.ts'
 import {
   CLIENTS_GetPlayerUnit113c,
   CLIENTS_UpdatePlayerRoom113c,
@@ -224,5 +234,170 @@ describe('K1R14-LaneK: Final 11 D2Game.dll Functions (2,308 B)', () => {
     m.setU32(pItemUnit, 4)
     m.setU32(pItemUnit + 0x0c, 100)
     ROOM_DeactivateAnyUnitInRoom113c(m, pItemUnit, pGame)
+  })
+
+  function createMissileTeardownFixture() {
+    const m = createTestMem()
+    const pGame = m.alloc(0x2000)
+    const pTimer = EVENT_InitTimerQueue113c(m, pGame)
+    expect(m.u32(pGame + 0xb8)).toBe(pTimer)
+
+    // Sentinel: dwUnitType-aliased pGame+0x00 = 3 and pGame+0x14 != 0 catch swapped
+    // MISSILE_FreeMissileData113c(m, pGame); Act 2 inactive-room list head at pGame+0xDC
+    // (pMonRegRoomNodes[1]) catches swapped EVENT_RemoveUnitEvents113c(m, pUnit, pGame).
+    const pInactiveRoomNode = m.alloc(0x40)
+    m.setU32(pInactiveRoomNode + 0x00, 500) // roomX (byte +0x02 bit 0x01 cleared)
+    m.setU32(pInactiveRoomNode + 0x04, 600) // roomY
+    m.setU32(pInactiveRoomNode + 0x08, 0xdeadbeef)
+    expect(m.u8(pInactiveRoomNode + 0x02) & EVENT_FLAG_FIRING).toBe(0)
+
+    m.setU32(pGame + 0x00, 3)
+    m.setU32(pGame + 0x14, 0x12345678)
+    m.setU32(pGame + 0xdc, pInactiveRoomNode)
+    return { m, pGame, pTimer, pInactiveRoomNode }
+  }
+
+  function spawnActiveMissile(m: SparseMemory113c, pGame: number, unitId: number) {
+    const pPool = m.alloc(0x40)
+    const pMissile = m.alloc(0x100)
+    const pPath = m.alloc(D2DynamicPathStrc_SIZE)
+    m.setU32(pMissile + 0x00, 3)
+    m.setU32(pMissile + 0x08, pPool)
+    m.setU32(pMissile + 0x2c, pPath)
+    MISSILE_InitDataAndPersistentEvent113c(m, pMissile, pGame, unitId)
+    SUNIT_InsertServerUnit113c(m, pGame, pMissile)
+    return { pMissile, pEvNode: m.u32(pMissile + 0xdc) }
+  }
+
+  function expectGameAndInactiveRoomIntact(
+    m: SparseMemory113c,
+    pGame: number,
+    pInactiveRoomNode: number,
+  ) {
+    expect(m.u32(pGame + 0x00)).toBe(3)
+    expect(m.u32(pGame + 0x14)).toBe(0x12345678)
+    expect(m.u32(pGame + 0xdc)).toBe(pInactiveRoomNode)
+    expect(m.u32(pInactiveRoomNode + 0x00)).toBe(500)
+    expect(m.u32(pInactiveRoomNode + 0x04)).toBe(600)
+    expect(m.u32(pInactiveRoomNode + 0x08)).toBe(0xdeadbeef)
+  }
+
+  it('SUNIT_FreeUnit113c frees UNIT_MISSILE data/events without corrupting pGame+0xDC (issue #2220)', () => {
+    const { m, pGame, pTimer, pInactiveRoomNode } = createMissileTeardownFixture()
+    const { pMissile, pEvNode } = spawnActiveMissile(m, pGame, 77)
+
+    expect(m.u32(pMissile + 0x14)).not.toBe(0)
+    expect(pEvNode).not.toBe(0)
+    expect(m.u32(pTimer + 0xa04 + 2 * 4)).toBe(pEvNode)
+    expect(m.u32(pGame + 0x1920 + (77 & 0x7f) * 4)).toBe(pMissile)
+
+    let trace: Set<string>
+    beginVaTrace113c()
+    try {
+      SUNIT_FreeUnit113c(m, pGame, pMissile)
+    } finally {
+      trace = endVaTrace113c()
+    }
+
+    expect(m.u32(pMissile + 0x14)).toBe(0)
+    expect(m.u32(pMissile + 0x2c)).toBe(0)
+    expect(m.u32(pMissile + 0xdc)).toBe(0)
+    expect(m.u32(pEvNode + 0x08)).toBe(0)
+    expect(m.u32(pTimer + 0xa04 + 2 * 4)).toBe(0)
+    expect(m.u32(pGame + 0x1920 + (77 & 0x7f) * 4)).toBe(0)
+    expect(m.u32(pMissile + 0x00)).toBe(6)
+    expect(m.u32(pMissile + 0x0c)).toBe(0xffffffff)
+    expectGameAndInactiveRoomIntact(m, pGame, pInactiveRoomNode)
+
+    expect(trace.has('D2Game:0x6FD020A0')).toBe(true)
+    expect(trace.has('D2Game:0x6FC8F880')).toBe(true)
+    expect(trace.has('D2Common:0x6FDBA350')).toBe(true)
+    expect(trace.has('D2Game:0x6FCAE880')).toBe(true)
+  })
+
+  it('ROOM_DeactivateAnyUnitInRoom113c tears down active UNIT_MISSILE with non-zero pGame+0xDC (issue #2220)', () => {
+    const { m, pGame, pTimer, pInactiveRoomNode } = createMissileTeardownFixture()
+    const { pMissile, pEvNode } = spawnActiveMissile(m, pGame, 78)
+    const removed: Array<[number, number, number]> = []
+
+    ROOM_DeactivateAnyUnitInRoom113c(m, pMissile, pGame, (u, t, id) => {
+      removed.push([u, t, id])
+    })
+
+    expect(removed).toEqual([[pMissile, 3, 78]])
+    expect(m.u32(pMissile + 0x14)).toBe(0)
+    expect(m.u32(pMissile + 0x2c)).toBe(0)
+    expect(m.u32(pMissile + 0xdc)).toBe(0)
+    expect(m.u32(pEvNode + 0x08)).toBe(0)
+    expect(m.u32(pTimer + 0xa04 + 2 * 4)).toBe(0)
+    expect(m.u32(pGame + 0x1920 + (78 & 0x7f) * 4)).toBe(0)
+    expect(m.u32(pMissile + 0x00)).toBe(6)
+    expect(m.u32(pMissile + 0x0c)).toBe(0xffffffff)
+    expectGameAndInactiveRoomIntact(m, pGame, pInactiveRoomNode)
+  })
+
+  it('SUNIT_FreeUnit113c defers freeing a firing UNIT_MISSILE event node (EVENT_FLAG_FIRING, issue #2220)', () => {
+    const { m, pGame, pTimer, pInactiveRoomNode } = createMissileTeardownFixture()
+    const { pMissile, pEvNode } = spawnActiveMissile(m, pGame, 79)
+    m.setU8(pEvNode + 0x02, m.u8(pEvNode + 0x02) | EVENT_FLAG_FIRING)
+
+    SUNIT_FreeUnit113c(m, pGame, pMissile)
+
+    expect(m.u8(pEvNode + 0x02) & EVENT_FLAG_DEFERRED_FREE).not.toBe(0)
+    expect(m.u32(pEvNode + 0x08)).toBe(0)
+    expect(m.u32(pTimer + 0xa04 + 2 * 4)).toBe(pEvNode)
+    expect(m.u32(pMissile + 0xdc)).toBe(0)
+    expect(m.u32(pMissile + 0x14)).toBe(0)
+    expect(m.u32(pMissile + 0x2c)).toBe(0)
+    expect(m.u32(pMissile + 0x00)).toBe(6)
+    expect(m.u32(pMissile + 0x0c)).toBe(0xffffffff)
+    expectGameAndInactiveRoomIntact(m, pGame, pInactiveRoomNode)
+  })
+
+  it('SUNIT_FreeUnit113c tears down an empty UNIT_MISSILE with non-zero pGame+0xDC (issue #2220)', () => {
+    const { m, pGame, pInactiveRoomNode } = createMissileTeardownFixture()
+    const pMissileEmpty = m.alloc(0x100)
+    m.setU32(pMissileEmpty + 0x00, 3)
+    m.setU32(pMissileEmpty + 0x0c, 80)
+
+    expect(m.u32(pMissileEmpty + 0x14)).toBe(0)
+    expect(m.u32(pMissileEmpty + 0x2c)).toBe(0)
+    expect(m.u32(pMissileEmpty + 0xdc)).toBe(0)
+
+    SUNIT_FreeUnit113c(m, pGame, pMissileEmpty)
+
+    expect(m.u32(pMissileEmpty + 0x14)).toBe(0)
+    expect(m.u32(pMissileEmpty + 0x2c)).toBe(0)
+    expect(m.u32(pMissileEmpty + 0xdc)).toBe(0)
+    expect(m.u32(pMissileEmpty + 0x00)).toBe(6)
+    expect(m.u32(pMissileEmpty + 0x0c)).toBe(0xffffffff)
+    expectGameAndInactiveRoomIntact(m, pGame, pInactiveRoomNode)
+  })
+
+  it.each([
+    { label: 'pGame == 0', pGameZero: true, pUnitZero: false, unitType: 3, line: 0x5a },
+    { label: 'pUnit == 0', pGameZero: false, pUnitZero: true, unitType: 3, line: 0x5d },
+    { label: 'dwUnitType == 6', pGameZero: false, pUnitZero: false, unitType: 6, line: 0x62 },
+  ])('SUNIT_FreeUnit113c asserts on $label (SUnit.cpp:$line, issue #2220)', ({
+    pGameZero,
+    pUnitZero,
+    unitType,
+    line,
+  }) => {
+    const m = createTestMem()
+    const pGame = pGameZero ? 0 : m.alloc(0x2000)
+    const pUnit = pUnitZero ? 0 : m.alloc(0x100)
+    if (pUnit !== 0) {
+      m.setU32(pUnit + 0x00, unitType)
+    }
+    let caught: unknown
+    try {
+      SUNIT_FreeUnit113c(m, pGame, pUnit)
+    } catch (err) {
+      caught = err
+    }
+    expect(caught).toBeInstanceOf(D2CommonAssertError)
+    expect((caught as D2CommonAssertError).file).toBe('SUnit.cpp')
+    expect((caught as D2CommonAssertError).line).toBe(line)
   })
 })

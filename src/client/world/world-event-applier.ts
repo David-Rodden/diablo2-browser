@@ -193,10 +193,14 @@ import {
 import { DEFAULT_SKILLS_113C } from '../../common/units/default-skills-113c.ts'
 import type { CharacterClassCode } from '../../common/units/classes.ts'
 import {
+  clearUnitSkSrvDoFuncFlag0x40_113c,
   cltStSucceeds113c,
   forceStopLeap0x6FB77290,
+  hasUnitSkSrvDoFuncFlag0x40_113c,
   refreshChannelCltSt15Or8_113c,
   runCltDo45Whirlwind0x6FB764B0,
+  setUnitSkSrvDoFuncFlag0x40_113c,
+  updateUnitDwFlags113c,
 } from './world-skill-missiles.ts'
 import { resolveExplicitTargetUnit0x6FB55F70 } from './skill-targeting-113c.ts'
 import {
@@ -219,8 +223,6 @@ import {
 
 /** `D2Unit.dwFlags` (`+0xC4`) bit 1 set by S2C 0x62 unitType 1 (D2Client.dll 0x6faf93a6). */
 const UNITFLAG_SELECTABLE = 0x00000002
-/** `D2Unit.dwFlags` (`+0xC4`) bit 6 saved/restored across `0x6fb79030` (`0x6fb790bc` / `0x6fb791f7`). */
-const UNITFLAG_SKSRVDOFUNC = 0x00000040
 /** `D2Unit.dwFlags` (`+0xC4`) bit 9 set on hirelings (`0x6fafef6d: |= 0x202`) and skipped by S2C `0xAB` (`0x6fb5d0db`). */
 const UNITFLAG_HIRELING_0x200 = 0x00000200
 /**
@@ -288,7 +290,7 @@ function executeTriggeredSkill0x6FB79030(
   const savedTargetUnit = caster.targetUnit
   const savedTargetX = caster.targetX
   const savedTargetY = caster.targetY
-  const savedFlag0x40 = (caster.flags & UNITFLAG_SKSRVDOFUNC) !== 0
+  const savedFlag0x40 = hasUnitSkSrvDoFuncFlag0x40_113c(world, caster)
   const isSelf = caster.unitType === 'player' && (caster.id === world.selfId || world.selfId === 0)
   const wireLevel = Math.max(0, level)
   const wireParam = param & 0xffff
@@ -428,9 +430,11 @@ function executeTriggeredSkill0x6FB79030(
     caster.targetUnit = savedTargetUnit
     caster.targetX = savedTargetX
     caster.targetY = savedTargetY
-    caster.flags = savedFlag0x40
-      ? ((caster.flags | UNITFLAG_SKSRVDOFUNC) >>> 0)
-      : ((caster.flags & ~UNITFLAG_SKSRVDOFUNC) >>> 0)
+    if (savedFlag0x40) {
+      setUnitSkSrvDoFuncFlag0x40_113c(world, caster)
+    } else {
+      clearUnitSkSrvDoFuncFlag0x40_113c(world, caster)
+    }
   }
 }
 /** `pItemData+0x18` bitmask flags not re-exported by `netproto/index.ts` (matching `D2Common.dll 0x6fd7c4c3`). */
@@ -3271,7 +3275,7 @@ export function noteOutgoingCommandImpl(
         if (unit) {
           unit.wantsInteract = false
           // D2Client.dll 0x6FAF7BAD (`or ecx, 2`), 0x6FAF7C2B (`and ebx, ~0x40`), 0x6FAF7C35..0x6FAF7C57 (MONMODE_NEUTRAL = 1).
-          unit.flags = ((unit.flags | UNITFLAG_SELECTABLE) & ~0x40) >>> 0
+          updateUnitDwFlags113c(this, unit, 0x40, UNITFLAG_SELECTABLE)
           if (!unit.dead && unit.mode !== 0 && unit.mode !== 12) {
             unit.mode = 1
           }
@@ -3689,7 +3693,7 @@ export function noteOutgoingCommandImpl(
     }
     case 'Chat': {
       if (cmd.whisperTo && cmd.whisperTo.trim()) {
-        this._lastWhisperTarget = cmd.whisperTo.trim()
+        this.recordOutgoingWhisperTarget(cmd.whisperTo)
       }
       break
     }
@@ -3713,9 +3717,9 @@ function syncMonsterNpcMotionState113c(world: ClientWorldInternal, unit: ClientU
   for (const st of unit.states.values()) {
     npcUnit.states.add(st)
   }
-  const base67 = unit.stats.has(67) ? unit.stats.getBase(67) : (unit.velocityPercent ?? 75)
-  const base68 = unit.stats.has(68) ? unit.stats.getBase(68) : 100
-  const base69 = unit.stats.has(69) ? unit.stats.getBase(69) : 100
+  const base67 = unit.stats.has(67) ? unit.stats.getBase(67) : (unit.velocityPercent ?? 75 + npcUnit.assignDelta67)
+  const base68 = unit.stats.has(68) ? unit.stats.getBase(68) : 100 + npcUnit.assignDelta68
+  const base69 = unit.stats.has(69) ? unit.stats.getBase(69) : 100 + npcUnit.assignDelta69
   let delta67 = unit.stats.get(67) - unit.stats.getBase(67)
   let delta68 = unit.stats.get(68) - unit.stats.getBase(68)
   let delta69 = unit.stats.get(69) - unit.stats.getBase(69)
@@ -3737,11 +3741,11 @@ function syncMonsterNpcMotionState113c(world: ClientWorldInternal, unit: ClientU
   npcUnit.stat67 = base67 + delta67
   npcUnit.stat68 = base68 + delta68
   npcUnit.stat69 = base69 + delta69
-  npcUnit.stat93 = unit.stats.get(93)
-  npcUnit.stat96 = unit.stats.get(96)
-  npcUnit.stat99 = unit.stats.get(99)
-  npcUnit.stat102 = unit.stats.get(102)
-  npcUnit.stat105 = unit.stats.get(105)
+  npcUnit.stat93 = unit.stats.get(93) + npcUnit.assignDelta93
+  npcUnit.stat96 = unit.stats.get(96) + npcUnit.assignDelta96
+  npcUnit.stat99 = unit.stats.get(99) + npcUnit.assignDelta99
+  npcUnit.stat102 = unit.stats.get(102) + npcUnit.assignDelta102
+  npcUnit.stat105 = unit.stats.get(105) + npcUnit.assignDelta105
   world.npcMotion.updateAnimRateAndVelocity10819(npcUnit)
   if (npcUnit.wAnimSpeed > 0) {
     unit.animStepSpeed256 = npcUnit.wAnimSpeed
@@ -7374,7 +7378,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
             applyRevive: (u) => {
               // D2Client.dll 0x6FB23560: clear 0x40, unconditionally force mode 1 (Neutral),
               // set 0x80000000 (UNITFLAG_ISREVIVE), and refresh dynamic path collision (#10704).
-              u.flags = ((u.flags & ~0x40) | 0x80000000) >>> 0
+              updateUnitDwFlags113c(this, u, 0x40, 0x80000000)
               if (u.unitType !== 'monster') {
                 u.mode = 1
                 return
@@ -9228,7 +9232,7 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
           owner.moving = false
           owner.targetX = owner.x
           owner.targetY = owner.y
-          owner.flags = ((owner.flags & ~0x40) | 0x10000) >>> 0
+          updateUnitDwFlags113c(this, owner, 0x40, 0x10000)
           if (isLocalOwner) {
             this._isSelfDead = true
             this._self.isDead = true
@@ -10587,7 +10591,11 @@ export function applyWorldEventImpl(this: ClientWorldInternal, rawEv: ServerEven
         // D2Client.dll 0x6FB2F8EA (type 6) and 0x6FB2F991 / 0x6FB2F9C9 (type 2): push 2, pkt[8] unused.
         effectiveColor = 2
         if (sender) {
-          this._lastWhisperTarget = sender
+          if (chatType === 0x02) {
+            this.recordIncomingWhisperTarget(sender)
+          } else {
+            this.recordOutgoingWhisperTarget(sender)
+          }
         }
       } else if (effectiveKind === 'say') {
         const sender = senderName ?? ''
@@ -12234,7 +12242,7 @@ export function applyUnitModeImmediateImpl(
       this.clearUnitCastState(unit)
       // D2Client.dll 0x6FADA6C0: clear UNITFLAG_SKSRVDOFUNC (0x40) on player anim mode change.
       if (unit.unitType === 'player') {
-        unit.flags = (unit.flags & ~UNITFLAG_SKSRVDOFUNC) >>> 0
+        clearUnitSkSrvDoFuncFlag0x40_113c(this, unit)
       }
       unit.mode = resolvedMode
       // D2Client.dll 0x6FADA6C0 -> 0x6FADA590: elemental hit-class overlays on player DT(0)/GH(4)/KB(19).

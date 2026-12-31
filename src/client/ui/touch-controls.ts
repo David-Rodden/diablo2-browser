@@ -24,6 +24,14 @@ import {
   type HotkeySkillEntry,
   type WeaponEquipCheckState,
 } from './hotkeys.ts'
+import {
+  drawMobileNineSlice,
+  drawMobileOrb,
+  drawMobileSprite,
+  drawMobileSpriteFit,
+  isMobileHudAtlasReady,
+  type MobileHudSpriteKey,
+} from './mobile-hud-sprites.ts'
 
 /** Pointer id reserved for the desktop mouse-emulated joystick; touch ids are offset above it. */
 export const MOUSE_JOYSTICK_POINTER_ID = 1
@@ -171,6 +179,10 @@ export interface CompactHudLayoutOptions {
   readonly leftPanel?: string | undefined
   readonly rightPanel?: string | undefined
   readonly utilityMenuExpanded?: boolean | undefined
+  readonly portraitRight?: number | undefined
+  readonly utilityBarCollapsed?: boolean | undefined
+  readonly utilitySlide?: number | undefined
+  readonly utilityMoving?: boolean | undefined
   readonly beltMaxRows?: number | undefined
   readonly marginRightPx?: number | undefined
   readonly wheelPickerSlotIndex?: number | null | undefined
@@ -261,6 +273,13 @@ export interface CompactD2rHudMetrics {
     readonly width: number
     readonly height: number
   }
+  readonly utilityGrip: {
+    readonly x: number
+    readonly y: number
+    readonly width: number
+    readonly height: number
+  }
+  readonly utilityTravel: number
   readonly extendedUtilityDrawer: {
     readonly x: number
     readonly y: number
@@ -307,6 +326,7 @@ export type CompactHudHitResult =
   | { readonly kind: 'contextLootInteract' }
   | { readonly kind: 'weaponSwap' }
   | { readonly kind: 'utilityAction'; readonly action: CompactUtilityAction }
+  | { readonly kind: 'utilityBarToggle' }
   | { readonly kind: 'moreUtilityToggle' }
   | { readonly kind: 'extendedUtilityAction'; readonly action: CompactExtendedUtilityAction }
   | {
@@ -798,10 +818,11 @@ export function computeCompactD2rHudMetrics(
   const runBtn = { x: utilColX, y: barY + 64, width: 56, height: 32 }
 
   const rightInset = Math.max(0, Math.min(48, Math.round(options?.marginRightPx ?? 0)))
+  const is640 = logicalWidth <= 640
   const wheelCx = isNarrow4x3
     ? logicalWidth - 114 - rightInset
     : logicalWidth - 134 - rightInset
-  const wheelCy = logicalHeight - 122
+  const wheelCy = logicalHeight - (is640 ? 146 : 122)
   const effectiveArcRadius = isNarrow4x3 ? 114 : SKILL_WHEEL_ARC_RADIUS
   const arcSlots = ([0, 1, 2, 3, 4] as const).map((arcIndex) => {
     const rad = (SKILL_WHEEL_ARC_ANGLES_DEG[arcIndex] * Math.PI) / 180
@@ -823,18 +844,20 @@ export function computeCompactD2rHudMetrics(
   }
   const topArcY = Math.min(...arcSlots.map((s) => s.cy - s.r))
   const l2PreviewBar = {
-    x: Math.max(12, wheelCx - 118),
+    x: logicalWidth <= 640 ? Math.max(12, Math.round((logicalWidth - 224) / 2)) : Math.max(12, wheelCx - 118),
     y: Math.max(62, topArcY - 38),
     width: 224,
     height: 32,
     l2Btn: l2BtnRect,
   }
 
-  // Zero-overlap placement on narrow 800x600 vs widescreen 1068x600 / 1280x720
-  const lootBtn = isNarrow4x3
-    ? { cx: wheelCx - 86, cy: wheelCy + 60, r: 30 }
-    : { cx: wheelCx - 92, cy: wheelCy + 58, r: 30 }
+  // Zero-overlap placement on 640x480, narrow 800x600, and widescreen 1068x600 / 1280x720
   const weaponSwapBtn = { x: wheelCx + 44, y: wheelCy + 36, width: 66, height: 40 }
+  const lootBtn = is640
+    ? { cx: weaponSwapBtn.x + weaponSwapBtn.width / 2, cy: logicalHeight - 34, r: 30 }
+    : isNarrow4x3
+      ? { cx: wheelCx - 86, cy: wheelCy + 60, r: 30 }
+      : { cx: wheelCx - 92, cy: wheelCy + 58, r: 30 }
 
   const utilDefinitions: readonly {
     action: CompactUtilityAction
@@ -853,15 +876,31 @@ export function computeCompactD2rHudMetrics(
   const utilBtnGap = 6
   const utilTotalW = utilDefinitions.length * utilBtnW + (utilDefinitions.length - 1) * utilBtnGap
   const utilBarX = logicalWidth - utilTotalW - 20 - rightInset
-  const utilBarY = 10
+  const portraitRight = options?.portraitRight ?? 0
+  const utilBarY = utilBarX - 58 < portraitRight ? 72 : 10
+  const baseMoreX = Math.max(8, utilBarX - 8 - 46)
+  const dockBelow = utilBarY === 10 && baseMoreX - 50 < portraitRight
+  const gripW = 44
+  const gripH = 44
+  const startX = dockBelow ? baseMoreX : Math.max(4, baseMoreX - gripW - 6)
+  const endX = logicalWidth - gripW - 6 - rightInset
+  const slide = Math.max(0, Math.min(1, options?.utilitySlide ?? (options?.utilityBarCollapsed ? 1 : 0)))
+  const utilityTravel = Math.max(1, endX - startX)
+  const utilityOffset = Math.round((utilityTravel + (dockBelow ? 50 : 0)) * slide)
+  const utilityGrip = {
+    x: startX + Math.round(utilityTravel * slide),
+    y: dockBelow ? Math.round((utilBarY + utilBtnH + 6) * (1 - slide) + 10 * slide) : utilBarY,
+    width: gripW,
+    height: gripH,
+  }
   const topUtilityBar = {
-    x: utilBarX - 8,
+    x: utilBarX - 8 + utilityOffset,
     y: utilBarY - 4,
     width: utilTotalW + 16,
     height: utilBtnH + 10,
     buttons: utilDefinitions.map((def, idx) => ({
       ...def,
-      x: utilBarX + idx * (utilBtnW + utilBtnGap),
+      x: utilBarX + idx * (utilBtnW + utilBtnGap) + utilityOffset,
       y: utilBarY,
       width: utilBtnW,
       height: utilBtnH,
@@ -869,7 +908,7 @@ export function computeCompactD2rHudMetrics(
   }
 
   const moreUtilityBtn = {
-    x: Math.max(8, topUtilityBar.x - 46),
+    x: baseMoreX + utilityOffset,
     y: utilBarY,
     width: 42,
     height: utilBtnH,
@@ -1050,6 +1089,8 @@ export function computeCompactD2rHudMetrics(
     weaponSwapBtn,
     topUtilityBar,
     moreUtilityBtn,
+    utilityGrip,
+    utilityTravel,
     extendedUtilityDrawer,
     panelContextStrip,
     wheelSkillPicker,
@@ -1140,22 +1181,34 @@ export function hitTestCompactD2rHud(
 
   const bankOffset = activeBank === 1 ? 6 : 0
 
-  // 1. Top-Right 6-in-1 Utility Bar + More Toggle + Extended Drawer
-  for (const btn of m.topUtilityBar.buttons) {
-    if (pointInRect(x, y, btn)) {
-      return { kind: 'utilityAction', action: btn.action }
+  // 1. Top-Right 6-in-1 Utility Bar + Collapse/Expand Grip + More Toggle + Extended Drawer
+  if (options?.utilityMoving) {
+    if (
+      pointInRect(x, y, m.utilityGrip) ||
+      pointInRect(x, y, m.topUtilityBar) ||
+      pointInRect(x, y, m.moreUtilityBtn)
+    ) {
+      return { kind: 'compactBarChrome' }
     }
-  }
-  if (pointInRect(x, y, m.moreUtilityBtn)) {
-    return { kind: 'moreUtilityToggle' }
-  }
-  if (options?.utilityMenuExpanded && pointInRect(x, y, m.extendedUtilityDrawer)) {
-    for (const btn of m.extendedUtilityDrawer.buttons) {
+  } else if (pointInRect(x, y, m.utilityGrip)) {
+    return { kind: 'utilityBarToggle' }
+  } else if (!options?.utilityBarCollapsed) {
+    for (const btn of m.topUtilityBar.buttons) {
       if (pointInRect(x, y, btn)) {
-        return { kind: 'extendedUtilityAction', action: btn.action }
+        return { kind: 'utilityAction', action: btn.action }
       }
     }
-    return { kind: 'compactBarChrome' }
+    if (pointInRect(x, y, m.moreUtilityBtn)) {
+      return { kind: 'moreUtilityToggle' }
+    }
+    if (options?.utilityMenuExpanded && pointInRect(x, y, m.extendedUtilityDrawer)) {
+      for (const btn of m.extendedUtilityDrawer.buttons) {
+        if (pointInRect(x, y, btn)) {
+          return { kind: 'extendedUtilityAction', action: btn.action }
+        }
+      }
+      return { kind: 'compactBarChrome' }
+    }
   }
 
   // 2. Popbelt Expanded Drawer (rows 1..maxRows-1)
@@ -1627,6 +1680,58 @@ export class TouchControlsHud {
   selectedPanelItem: TouchSelectedPanelItem | null = null
   /** Whether the secondary utility drawer (`[任务][佣兵][队伍][日志][聊天]`) is expanded. */
   utilityMenuExpanded = false
+  /** Whether the top-right utility bar is collapsed to the single pull-out grip tab. */
+  utilityBarCollapsed = false
+  private utilityDrag: number | null = null
+  private utilityAnim: { readonly from: number; readonly to: number; readonly startMs: number } | null = null
+
+  get utilitySlide(): number {
+    if (this.utilityDrag !== null) return this.utilityDrag
+    const target = Number(this.utilityBarCollapsed)
+    if (!this.utilityAnim) return target
+    const elapsed = performance.now() - this.utilityAnim.startMs
+    if (elapsed >= 160) {
+      this.utilityAnim = null
+      return target
+    }
+    const t = Math.max(0, Math.min(1, elapsed / 160))
+    const eased = 1 - Math.pow(1 - t, 3)
+    return this.utilityAnim.from + (this.utilityAnim.to - this.utilityAnim.from) * eased
+  }
+
+  get utilityMoving(): boolean {
+    if (this.utilityDrag !== null) return true
+    if (!this.utilityAnim) return false
+    if (performance.now() - this.utilityAnim.startMs >= 160) {
+      this.utilityAnim = null
+      return false
+    }
+    return true
+  }
+
+  dragUtilityBar(delta: number): void {
+    this.utilityAnim = null
+    this.utilityDrag = Math.max(0, Math.min(1, Number(this.utilityBarCollapsed) + delta))
+  }
+
+  settleUtilityBar(collapsed: boolean): void {
+    const from = this.utilitySlide
+    this.utilityDrag = null
+    this.utilityBarCollapsed = collapsed
+    if (collapsed) {
+      this.utilityMenuExpanded = false
+    }
+    const to = Number(collapsed)
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (reducedMotion || Math.abs(to - from) < 0.01) {
+      this.utilityAnim = null
+    } else {
+      this.utilityAnim = { from, to, startMs: performance.now() }
+    }
+  }
   /** Currently opened satellite slot index (`0..4` on Page 1 or `6..10` on Page 2) in the Wheel Skill Picker Popup. */
   wheelPickerSlotIndex: number | null = null
   /** Latest non-overlapping spring-repulsion ground label boxes rendered this frame. */
@@ -2224,6 +2329,7 @@ export class TouchControlsHud {
     logicalWidth: number = this._lastViewportWidth,
     logicalHeight: number = this._lastViewportHeight,
     nowMs: number = performance.now(),
+    mobileHudAtlas?: HTMLImageElement | undefined,
   ): void {
     if (!this.enabled) return
     const { active, originX, originY, knobX, knobY, angleRad, locomotionMode } = this.joystick
@@ -2232,61 +2338,82 @@ export class TouchControlsHud {
     const knobR = JOYSTICK_KNOB_RADIUS
     const isZh = lang !== 'ENG'
     const isFixed = this._joystickMode === 'fixed'
+    const hasMobileAtlas = isMobileHudAtlasReady(mobileHudAtlas)
 
     ctx.save()
     if (!active) {
-      ctx.globalAlpha = isFixed ? 0.48 : 0.28
+      ctx.globalAlpha = hasMobileAtlas ? (isFixed ? 0.86 : 0.78) : isFixed ? 0.48 : 0.28
     }
 
-    // Fixed-mode outer anchor flange + 4 cardinal rivet brackets
-    if (isFixed) {
-      ctx.beginPath()
-      ctx.arc(originX, originY, outerR + 4, 0, Math.PI * 2)
-      ctx.strokeStyle = active ? 'rgba(255, 213, 79, 0.72)' : 'rgba(216, 178, 92, 0.62)'
-      ctx.lineWidth = 1.5
-      ctx.stroke()
-
-      for (let i = 0; i < 4; i += 1) {
-        const a = (i * Math.PI) / 2
-        const cos = Math.cos(a)
-        const sin = Math.sin(a)
+    if (hasMobileAtlas) {
+      const ringDiam = outerR * 2 + 22
+      drawMobileSpriteFit(
+        ctx,
+        mobileHudAtlas,
+        'compass',
+        originX - ringDiam / 2,
+        originY - ringDiam / 2,
+        ringDiam,
+        ringDiam,
+      )
+      if (isFixed) {
         ctx.beginPath()
-        ctx.moveTo(originX + cos * (outerR - 3), originY + sin * (outerR - 3))
-        ctx.lineTo(originX + cos * (outerR + 8), originY + sin * (outerR + 8))
-        ctx.strokeStyle = '#ffd54f'
-        ctx.lineWidth = 2.2
+        ctx.arc(originX, originY, outerR + 1, 0, Math.PI * 2)
+        ctx.strokeStyle = active ? 'rgba(232, 206, 156, 0.72)' : 'rgba(214, 188, 138, 0.46)'
+        ctx.lineWidth = 1.4
+        ctx.stroke()
+      }
+    } else {
+      // Fixed-mode outer anchor flange + 4 cardinal rivet brackets
+      if (isFixed) {
+        ctx.beginPath()
+        ctx.arc(originX, originY, outerR + 4, 0, Math.PI * 2)
+        ctx.strokeStyle = active ? 'rgba(255, 213, 79, 0.72)' : 'rgba(216, 178, 92, 0.62)'
+        ctx.lineWidth = 1.5
         ctx.stroke()
 
-        ctx.beginPath()
-        ctx.arc(originX + cos * (outerR + 4), originY + sin * (outerR + 4), 2.6, 0, Math.PI * 2)
-        ctx.fillStyle = '#ffe082'
-        ctx.fill()
+        for (let i = 0; i < 4; i += 1) {
+          const a = (i * Math.PI) / 2
+          const cos = Math.cos(a)
+          const sin = Math.sin(a)
+          ctx.beginPath()
+          ctx.moveTo(originX + cos * (outerR - 3), originY + sin * (outerR - 3))
+          ctx.lineTo(originX + cos * (outerR + 8), originY + sin * (outerR + 8))
+          ctx.strokeStyle = '#ffd54f'
+          ctx.lineWidth = 2.2
+          ctx.stroke()
+
+          ctx.beginPath()
+          ctx.arc(originX + cos * (outerR + 4), originY + sin * (outerR + 4), 2.6, 0, Math.PI * 2)
+          ctx.fillStyle = '#ffe082'
+          ctx.fill()
+        }
       }
-    }
 
-    ctx.beginPath()
-    ctx.arc(originX, originY, outerR, 0, Math.PI * 2)
-    ctx.fillStyle = isFixed ? 'rgba(14, 11, 7, 0.56)' : 'rgba(10, 8, 6, 0.45)'
-    ctx.fill()
-    ctx.strokeStyle =
-      locomotionMode === 'run'
-        ? 'rgba(255, 213, 79, 0.88)'
-        : isFixed
-          ? 'rgba(232, 196, 108, 0.86)'
-          : 'rgba(199, 161, 88, 0.58)'
-    ctx.lineWidth = isFixed ? 2.2 : 2
-    ctx.stroke()
+      ctx.beginPath()
+      ctx.arc(originX, originY, outerR, 0, Math.PI * 2)
+      ctx.fillStyle = isFixed ? 'rgba(14, 11, 7, 0.56)' : 'rgba(10, 8, 6, 0.45)'
+      ctx.fill()
+      ctx.strokeStyle =
+        locomotionMode === 'run'
+          ? 'rgba(255, 213, 79, 0.88)'
+          : isFixed
+            ? 'rgba(232, 196, 108, 0.86)'
+            : 'rgba(199, 161, 88, 0.58)'
+      ctx.lineWidth = isFixed ? 2.2 : 2
+      ctx.stroke()
 
-    ctx.beginPath()
-    ctx.arc(originX, originY, walkR, 0, Math.PI * 2)
-    if (typeof ctx.setLineDash === 'function') {
-      ctx.setLineDash([4, 4])
-    }
-    ctx.strokeStyle = isFixed ? 'rgba(224, 186, 102, 0.44)' : 'rgba(199, 161, 88, 0.32)'
-    ctx.lineWidth = 1
-    ctx.stroke()
-    if (typeof ctx.setLineDash === 'function') {
-      ctx.setLineDash([])
+      ctx.beginPath()
+      ctx.arc(originX, originY, walkR, 0, Math.PI * 2)
+      if (typeof ctx.setLineDash === 'function') {
+        ctx.setLineDash([4, 4])
+      }
+      ctx.strokeStyle = isFixed ? 'rgba(224, 186, 102, 0.44)' : 'rgba(199, 161, 88, 0.32)'
+      ctx.lineWidth = 1
+      ctx.stroke()
+      if (typeof ctx.setLineDash === 'function') {
+        ctx.setLineDash([])
+      }
     }
 
     // Fixed-mode center anchor pin crosshair (stays visible while knob is deflected)
@@ -2304,7 +2431,7 @@ export class TouchControlsHud {
     if (active && locomotionMode === 'run') {
       ctx.beginPath()
       ctx.arc(originX, originY, outerR + 3, angleRad - 0.5, angleRad + 0.5)
-      ctx.strokeStyle = '#ffd54f'
+      ctx.strokeStyle = hasMobileAtlas ? '#dabc84' : '#ffd54f'
       ctx.lineWidth = 3
       ctx.stroke()
     }
@@ -2318,13 +2445,26 @@ export class TouchControlsHud {
       ctx.stroke()
     }
 
-    ctx.beginPath()
-    ctx.arc(knobX, knobY, knobR, 0, Math.PI * 2)
-    ctx.fillStyle = 'rgba(184, 146, 70, 0.92)'
-    ctx.fill()
-    ctx.strokeStyle = '#ffe082'
-    ctx.lineWidth = 1.8
-    ctx.stroke()
+    if (hasMobileAtlas) {
+      const knobDiam = (knobR + 2) * 2
+      drawMobileSpriteFit(
+        ctx,
+        mobileHudAtlas,
+        'knob',
+        knobX - knobDiam / 2,
+        knobY - knobDiam / 2,
+        knobDiam,
+        knobDiam,
+      )
+    } else {
+      ctx.beginPath()
+      ctx.arc(knobX, knobY, knobR, 0, Math.PI * 2)
+      ctx.fillStyle = 'rgba(184, 146, 70, 0.92)'
+      ctx.fill()
+      ctx.strokeStyle = '#ffe082'
+      ctx.lineWidth = 1.8
+      ctx.stroke()
+    }
 
     if (active && locomotionMode === 'run') {
       font.drawText(
@@ -2335,6 +2475,8 @@ export class TouchControlsHud {
         {
           font: 'font6',
           color: 'gold',
+          hexColor: hasMobileAtlas ? '#e4ca98' : undefined,
+          weight: hasMobileAtlas ? 'normal' : undefined,
           align: 'center',
         },
       )
@@ -2347,6 +2489,8 @@ export class TouchControlsHud {
         {
           font: 'font6',
           color: 'gold',
+          hexColor: hasMobileAtlas ? '#e4ca98' : undefined,
+          weight: hasMobileAtlas ? 'normal' : undefined,
           align: 'center',
         },
       )
@@ -2361,7 +2505,7 @@ export class TouchControlsHud {
       ctx.globalAlpha = (1 - t) * 0.85
       ctx.beginPath()
       ctx.arc(originX, originY, pulseR, 0, Math.PI * 2)
-      ctx.strokeStyle = '#ffd54f'
+      ctx.strokeStyle = hasMobileAtlas ? '#dabc84' : '#ffd54f'
       ctx.lineWidth = 2.4
       ctx.stroke()
       ctx.restore()
@@ -2370,15 +2514,36 @@ export class TouchControlsHud {
     // On-canvas interactive padlock medallion button
     const lockBtn = computeJoystickLockButtonMetrics(originX, originY, logicalWidth, logicalHeight)
     ctx.save()
-    ctx.globalAlpha = active ? 0.3 : isFixed ? 0.94 : 0.62
-    ctx.beginPath()
-    ctx.arc(lockBtn.cx, lockBtn.cy, lockBtn.r, 0, Math.PI * 2)
-    ctx.fillStyle = isFixed ? 'rgba(42, 30, 12, 0.92)' : 'rgba(14, 12, 10, 0.72)'
-    ctx.fill()
-    ctx.strokeStyle = isFixed ? '#ffd54f' : 'rgba(176, 148, 96, 0.58)'
-    ctx.lineWidth = isFixed ? 1.8 : 1.2
-    ctx.stroke()
-    drawJoystickPadlockIcon(ctx, lockBtn.cx, lockBtn.cy + 1, isFixed)
+    ctx.globalAlpha = active ? 0.35 : hasMobileAtlas ? (isFixed ? 0.98 : 0.92) : isFixed ? 0.94 : 0.62
+    if (hasMobileAtlas) {
+      ctx.beginPath()
+      ctx.arc(lockBtn.cx, lockBtn.cy, lockBtn.r - 1, 0, Math.PI * 2)
+      ctx.fillStyle = isFixed ? 'rgba(28, 22, 14, 0.76)' : 'rgba(10, 9, 8, 0.48)'
+      ctx.fill()
+      if (isFixed) {
+        ctx.strokeStyle = 'rgba(218, 188, 132, 0.78)'
+        ctx.lineWidth = 1.2
+        ctx.stroke()
+      }
+      drawMobileSprite(
+        ctx,
+        mobileHudAtlas,
+        isFixed ? 'lock' : 'unlock',
+        lockBtn.cx,
+        lockBtn.cy,
+        20,
+        23,
+      )
+    } else {
+      ctx.beginPath()
+      ctx.arc(lockBtn.cx, lockBtn.cy, lockBtn.r, 0, Math.PI * 2)
+      ctx.fillStyle = isFixed ? 'rgba(42, 30, 12, 0.92)' : 'rgba(14, 12, 10, 0.72)'
+      ctx.fill()
+      ctx.strokeStyle = isFixed ? '#ffd54f' : 'rgba(176, 148, 96, 0.58)'
+      ctx.lineWidth = isFixed ? 1.8 : 1.2
+      ctx.stroke()
+      drawJoystickPadlockIcon(ctx, lockBtn.cx, lockBtn.cy + 1, isFixed)
+    }
     ctx.restore()
 
     // Transient mode-switch toast pill above the joystick ring
@@ -2393,7 +2558,7 @@ export class TouchControlsHud {
           ? '浮动摇杆'
           : 'FLOATING STICK'
       const pillW = isZh ? 84 : 114
-      const pillH = 20
+      const pillH = hasMobileAtlas ? 22 : 20
       const pillX = Math.max(
         6,
         Math.min(Math.max(6, logicalWidth - pillW - 6), Math.round(originX - pillW / 2)),
@@ -2406,15 +2571,28 @@ export class TouchControlsHud {
         ),
       )
       ctx.save()
-      ctx.globalAlpha = toastAlpha * 0.94
-      ctx.fillStyle = isFixed ? 'rgba(28, 20, 8, 0.9)' : 'rgba(14, 12, 10, 0.86)'
-      ctx.fillRect(pillX, pillY, pillW, pillH)
-      ctx.strokeStyle = isFixed ? '#ffd54f' : 'rgba(196, 174, 128, 0.72)'
-      ctx.lineWidth = 1.2
-      ctx.strokeRect(pillX + 0.5, pillY + 0.5, pillW - 1, pillH - 1)
-      font.drawText(ctx, toastText, Math.round(pillX + pillW / 2), Math.round(pillY + 13), {
+      ctx.globalAlpha = toastAlpha * 0.96
+      if (hasMobileAtlas) {
+        drawMobileNineSlice(
+          ctx,
+          mobileHudAtlas,
+          isFixed ? 'pressed' : 'key',
+          { x: pillX, y: pillY, width: pillW, height: pillH },
+          1,
+          0.38,
+        )
+      } else {
+        ctx.fillStyle = isFixed ? 'rgba(28, 20, 8, 0.9)' : 'rgba(14, 12, 10, 0.86)'
+        ctx.fillRect(pillX, pillY, pillW, pillH)
+        ctx.strokeStyle = isFixed ? '#ffd54f' : 'rgba(196, 174, 128, 0.72)'
+        ctx.lineWidth = 1.2
+        ctx.strokeRect(pillX + 0.5, pillY + 0.5, pillW - 1, pillH - 1)
+      }
+      font.drawText(ctx, toastText, Math.round(pillX + pillW / 2), Math.round(pillY + (hasMobileAtlas ? 14 : 13)), {
         font: 'font6',
         color: isFixed ? 'gold' : 'white',
+        hexColor: hasMobileAtlas ? (isFixed ? '#e4ca98' : '#ebe1cc') : undefined,
+        weight: hasMobileAtlas ? 'normal' : undefined,
         align: 'center',
       })
       ctx.restore()
@@ -2453,6 +2631,7 @@ export class TouchControlsHud {
       readonly context?: TouchHudContext | undefined
       readonly panelOffsetY?: number | undefined
       readonly marginRightPx?: number | undefined
+      readonly portraitRight?: number | undefined
       readonly lang?: string | undefined
       readonly nowMs?: number | undefined
       readonly poisoned?: boolean | undefined
@@ -2512,12 +2691,104 @@ export class TouchControlsHud {
       leftPanel: state.leftPanel,
       rightPanel: state.rightPanel,
       utilityMenuExpanded: this.utilityMenuExpanded,
+      portraitRight: state.portraitRight,
+      utilityBarCollapsed: this.utilityBarCollapsed,
+      utilitySlide: this.utilitySlide,
+      utilityMoving: this.utilityMoving,
       beltMaxRows,
       marginRightPx: state.marginRightPx,
       wheelPickerSlotIndex: this.wheelPickerSlotIndex,
       availableSkills: (state.hotkeys?.availableSkills ?? []) as readonly HotkeySkillEntry[],
       weaponEquipState: state.hotkeys?.weaponEquipState,
     })
+
+    const mobileAtlas = state.images.get('mobileHudAtlas')
+    const hasMobileAtlas = isMobileHudAtlasReady(mobileAtlas)
+
+    const resolveMobileHex = (color: 'white' | 'gold' | 'gray' | 'blue' | 'red'): string | undefined => {
+      if (!hasMobileAtlas) return undefined
+      switch (color) {
+        case 'white':
+          return '#ebe1cc'
+        case 'gold':
+          return '#e6ce9c'
+        case 'gray':
+          return '#b5ada0'
+        case 'blue':
+          return '#b9d7f2'
+        case 'red':
+          return '#f07171'
+      }
+    }
+
+    const drawMobileLabel = (
+      text: string,
+      x: number,
+      y: number,
+      color: 'white' | 'gold' | 'gray' | 'blue' | 'red',
+      align: 'left' | 'center' | 'right' = 'center',
+    ): void => {
+      font.drawText(ctx, text, Math.round(x), Math.round(y), {
+        font: 'font6',
+        color,
+        hexColor: resolveMobileHex(color),
+        weight: hasMobileAtlas ? 'normal' : undefined,
+        align,
+      })
+    }
+
+    const caption = (
+      rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number },
+      text: string,
+      color: 'white' | 'gold' | 'gray' | 'blue' | 'red',
+      yOffset: number,
+    ): void => {
+      const avail = Math.max(8, rect.width - 4)
+      const measured =
+        typeof font.renderedWidth === 'function'
+          ? font.renderedWidth(ctx, text, 'font6', hasMobileAtlas ? 'normal' : undefined)
+          : typeof font.measureText === 'function'
+            ? font.measureText(text, 'font6')
+            : text.length * 8
+      const cx = rect.x + rect.width / 2
+      const by = rect.y + yOffset
+      if (measured > avail && measured > 0) {
+        const s = Math.max(0.68, avail / measured)
+        ctx.save()
+        ctx.translate(Math.round(cx), Math.round(by))
+        ctx.scale(s, s)
+        drawMobileLabel(text, 0, 0, color)
+        ctx.restore()
+      } else {
+        drawMobileLabel(text, cx, by, color)
+      }
+    }
+
+    const utilitySpriteMap: Readonly<Record<string, MobileHudSpriteKey>> = {
+      more: 'more',
+      char: 'char',
+      inv: 'inv',
+      skill: 'skillbook',
+      automap: 'automap',
+      altLabels: 'altLabels',
+      chat: 'chat',
+      menu: 'menu',
+      quest: 'quest',
+      merc: 'merc',
+      party: 'party',
+      msg: 'msg',
+    }
+
+    const drawIronKeyFallback = (
+      rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number },
+      active: boolean,
+    ): void => {
+      ctx.fillStyle = active ? 'rgba(54, 42, 24, 0.94)' : 'rgba(18, 16, 15, 0.92)'
+      ctx.fillRect(rect.x, rect.y, rect.width, rect.height)
+      ctx.strokeStyle = active ? '#cfaf70' : '#6c6358'
+      ctx.lineWidth = 1.2
+      ctx.strokeRect(rect.x + 0.5, rect.y + 0.5, rect.width - 1, rect.height - 1)
+    }
 
     const ctrlPnl = state.images.get('ctrlPnl')
     const miniPanelImg = state.images.get('miniPanel')
@@ -2545,7 +2816,14 @@ export class TouchControlsHud {
       isActive: boolean,
       cx: number,
       topY: number,
+      maxW = 24,
+      maxH = 22,
     ): boolean => {
+      const spriteKey = utilitySpriteMap[action]
+      if (hasMobileAtlas && spriteKey) {
+        drawMobileSprite(ctx, mobileAtlas, spriteKey, cx, topY + maxH / 2, maxW, maxH, isActive ? 1 : 0.92)
+        return true
+      }
       const iconGroupMap: Record<string, number> = {
         char: 0,
         inv: 1,
@@ -2620,18 +2898,22 @@ export class TouchControlsHud {
     // Panel Context Mode: zero occlusion over [0..400, panelOffsetY..panelOffsetY+553] & [W-400..W, panelOffsetY..panelOffsetY+553]
     if (hudContext === 'panel') {
       ctx.save()
-      drawD2StonePanelBox(
-        ctx,
-        ctrlPnl,
-        miniPanelImg,
-        m.panelContextStrip.x,
-        m.panelContextStrip.y,
-        m.panelContextStrip.width,
-        m.panelContextStrip.height,
-        '#9c7e47',
-        'rgba(10, 8, 6, 0.94)',
-        1.6,
-      )
+      if (hasMobileAtlas) {
+        drawMobileNineSlice(ctx, mobileAtlas, 'panel', m.panelContextStrip, 1, 0.4)
+      } else {
+        drawD2StonePanelBox(
+          ctx,
+          ctrlPnl,
+          miniPanelImg,
+          m.panelContextStrip.x,
+          m.panelContextStrip.y,
+          m.panelContextStrip.width,
+          m.panelContextStrip.height,
+          '#9c7e47',
+          'rgba(10, 8, 6, 0.94)',
+          1.6,
+        )
+      }
       for (const btn of m.panelContextStrip.buttons) {
         const isActive =
           (btn.action === 'char' && state.leftPanel === 'char') ||
@@ -2641,38 +2923,37 @@ export class TouchControlsHud {
           (btn.action === 'merc' && state.leftPanel === 'merc') ||
           (btn.action === 'party' && state.leftPanel === 'party')
         const isResume = btn.action === 'closePanels'
-        drawD2StoneButton(
-          ctx,
-          btnMediumImg,
-          levelSocketImg,
-          btn.x,
-          btn.y,
-          btn.width,
-          btn.height,
-          isActive || isResume,
-          isResume ? '#ef9a9a' : isActive ? '#ffd54f' : '#7e653a',
-          isResume
-            ? 'rgba(58, 24, 18, 0.96)'
-            : isActive
-              ? 'rgba(64, 48, 22, 0.96)'
-              : 'rgba(22, 18, 14, 0.94)',
-          1.2,
-        )
-        let hasIcon = drawMiniPanelIcon(btn.action, isActive, btn.x + 14, btn.y + 8)
-        if (!hasIcon && isResume && isD2ImgReady(buySellBtnImg)) {
+        if (hasMobileAtlas) {
+          drawMobileNineSlice(ctx, mobileAtlas, isActive || isResume ? 'pressed' : 'key', btn, 1, 0.4)
+        } else {
+          drawD2StoneButton(
+            ctx,
+            btnMediumImg,
+            levelSocketImg,
+            btn.x,
+            btn.y,
+            btn.width,
+            btn.height,
+            isActive || isResume,
+            isResume ? '#ef9a9a' : isActive ? '#ffd54f' : '#7e653a',
+            isResume
+              ? 'rgba(58, 24, 18, 0.96)'
+              : isActive
+                ? 'rgba(64, 48, 22, 0.96)'
+                : 'rgba(22, 18, 14, 0.94)',
+            1.2,
+          )
+        }
+        let hasIcon = drawMiniPanelIcon(btn.action, isActive, btn.x + 15, btn.y + 8, 18, 18)
+        if (!hasIcon && isResume && !hasMobileAtlas && isD2ImgReady(buySellBtnImg)) {
           ctx.drawImage(buySellBtnImg, 10 * 32, 0, 32, 32, btn.x + 4, btn.y + 8, 20, 20)
           hasIcon = true
         }
-        font.drawText(
-          ctx,
+        drawMobileLabel(
           isZh ? btn.labelZh : btn.labelEn,
-          hasIcon ? Math.round(btn.x + 49) : Math.round(btn.x + btn.width / 2),
-          Math.round(btn.y + 22),
-          {
-            font: 'font6',
-            color: isResume || isActive ? 'gold' : 'white',
-            align: 'center',
-          },
+          hasIcon ? btn.x + 49 : btn.x + btn.width / 2,
+          btn.y + 22,
+          isResume || isActive ? 'gold' : 'white',
         )
       }
       ctx.restore()
@@ -2730,239 +3011,251 @@ export class TouchControlsHud {
     }
 
     ctx.save()
-    // 1. Top-Right 6-in-1 Utility Bar + Secondary Utility Toggle ("⋯")
-    drawD2StonePanelBox(
-      ctx,
-      ctrlPnl,
-      miniPanelImg,
-      m.topUtilityBar.x,
-      m.topUtilityBar.y,
-      m.topUtilityBar.width,
-      m.topUtilityBar.height,
-      '#7e653a',
-      'rgba(12, 10, 8, 0.88)',
-      1.4,
-    )
-
-    for (const btn of m.topUtilityBar.buttons) {
-      const isActive =
-        (btn.action === 'char' && state.leftPanel === 'char') ||
-        (btn.action === 'inv' && state.rightPanel === 'inv') ||
-        (btn.action === 'skill' && state.rightPanel === 'skill') ||
-        (btn.action === 'altLabels' && state.showGroundLabels)
-      drawD2StoneButton(
+    // 1. Top-Right Collapsible Utility Bar + Grip Handle + Secondary Utility Toggle ("⋯")
+    const grip = m.utilityGrip
+    if (hasMobileAtlas) {
+      drawMobileNineSlice(ctx, mobileAtlas, this.utilityMoving ? 'pressed' : 'grip', grip, 1, 0.42)
+      drawMobileSprite(
         ctx,
-        btnMediumImg,
-        levelSocketImg,
-        btn.x,
-        btn.y,
-        btn.width,
-        btn.height,
-        isActive,
-        isActive ? '#ffd54f' : '#8d703b',
-        isActive ? 'rgba(62, 46, 22, 0.95)' : 'rgba(22, 18, 14, 0.92)',
-        1.2,
-      )
-      const drewIcon = drawMiniPanelIcon(btn.action, isActive, btn.x + btn.width / 2, btn.y + 4)
-      if (!drewIcon && btn.action === 'altLabels') {
-        if (isD2ImgReady(gemSocketImg)) {
-          ctx.drawImage(
-            gemSocketImg,
-            0,
-            0,
-            28,
-            28,
-            Math.round(btn.x + btn.width / 2 - 10),
-            btn.y + 4,
-            20,
-            20,
-          )
-        }
-        font.drawText(ctx, 'ALT', Math.round(btn.x + btn.width / 2), Math.round(btn.y + 18), {
-          font: 'font6',
-          color: isActive ? 'gold' : 'gray',
-          align: 'center',
-        })
-      }
-      font.drawText(
-        ctx,
-        isZh ? btn.labelZh : btn.labelEn,
-        Math.round(btn.x + btn.width / 2),
-        Math.round(btn.y + 38),
-        {
-          font: 'font6',
-          color: isActive ? 'gold' : 'white',
-          align: 'center',
-        },
-      )
-      const badgeCount =
-        btn.action === 'char'
-          ? state.unspentStatPoints
-          : btn.action === 'skill'
-            ? state.unspentSkillPoints
-            : 0
-      if (badgeCount > 0) {
-        ctx.beginPath()
-        ctx.arc(btn.x + btn.width - 4, btn.y + 4, 8, 0, Math.PI * 2)
-        ctx.fillStyle = '#c62828'
-        ctx.fill()
-        font.drawText(ctx, `+${badgeCount}`, Math.round(btn.x + btn.width - 4), Math.round(btn.y + 7), {
-          font: 'font6',
-          color: 'white',
-          align: 'center',
-        })
-      }
-    }
-
-    // Secondary Utility Toggle Button ("⋯") with authentic menubutton.dc6 sprite
-    drawD2StoneButton(
-      ctx,
-      btnMediumImg,
-      levelSocketImg,
-      m.moreUtilityBtn.x,
-      m.moreUtilityBtn.y,
-      m.moreUtilityBtn.width,
-      m.moreUtilityBtn.height,
-      this.utilityMenuExpanded,
-      this.utilityMenuExpanded ? '#ffd54f' : '#7e653a',
-      this.utilityMenuExpanded ? 'rgba(62, 46, 22, 0.95)' : 'rgba(18, 15, 11, 0.9)',
-      1.2,
-    )
-    if (isD2ImgReady(menuBtnImg)) {
-      const menuFrame = this.utilityMenuExpanded ? 2 : 0
-      ctx.drawImage(
-        menuBtnImg,
-        menuFrame * 15,
-        0,
+        mobileAtlas,
+        this.utilityBarCollapsed ? 'expand' : 'collapse',
+        grip.x + grip.width / 2,
+        grip.y + 14,
+        16,
         15,
-        24,
-        Math.round(m.moreUtilityBtn.x + m.moreUtilityBtn.width / 2 - 7),
-        m.moreUtilityBtn.y + 3,
-        15,
-        22,
+        this.utilityMoving ? 1 : 0.92,
       )
     } else {
+      drawIronKeyFallback(grip, this.utilityMoving)
       font.drawText(
         ctx,
-        '...',
-        Math.round(m.moreUtilityBtn.x + m.moreUtilityBtn.width / 2),
-        Math.round(m.moreUtilityBtn.y + 18),
+        this.utilityBarCollapsed ? '<<' : '>>',
+        Math.round(grip.x + grip.width / 2),
+        Math.round(grip.y + 18),
         { font: 'font6', color: 'gold', align: 'center' },
       )
     }
-    font.drawText(
-      ctx,
-      isZh ? '更多' : 'More',
-      Math.round(m.moreUtilityBtn.x + m.moreUtilityBtn.width / 2),
-      Math.round(m.moreUtilityBtn.y + 38),
-      { font: 'font6', color: 'white', align: 'center' },
+    caption(
+      grip,
+      this.utilityBarCollapsed ? (isZh ? '拉出' : 'Show') : isZh ? '收起' : 'Hide',
+      this.utilityMoving ? 'gold' : 'white',
+      38,
     )
 
-    if (this.utilityMenuExpanded) {
-      drawD2StonePanelBox(
-        ctx,
-        ctrlPnl,
-        miniPanelImg,
-        m.extendedUtilityDrawer.x,
-        m.extendedUtilityDrawer.y,
-        m.extendedUtilityDrawer.width,
-        m.extendedUtilityDrawer.height,
-        '#9c7e47',
-        'rgba(12, 10, 8, 0.94)',
-        1.4,
-      )
-      for (const btn of m.extendedUtilityDrawer.buttons) {
-        drawD2StoneButton(
-          ctx,
-          btnMediumImg,
-          levelSocketImg,
-          btn.x,
-          btn.y,
-          btn.width,
-          btn.height,
-          false,
-          '#8d703b',
-          'rgba(24, 20, 15, 0.94)',
-          1.2,
-        )
-        drawMiniPanelIcon(btn.action, false, btn.x + btn.width / 2, btn.y + 4)
-        font.drawText(
-          ctx,
-          isZh ? btn.labelZh : btn.labelEn,
-          Math.round(btn.x + btn.width / 2),
-          Math.round(btn.y + 35),
-          { font: 'font6', color: 'gold', align: 'center' },
-        )
+    if (!this.utilityBarCollapsed || this.utilityMoving) {
+      ctx.save()
+      const clipLeft = Math.max(0, Math.min(m.moreUtilityBtn.x - 4, grip.x + grip.width + 1))
+      if (this.utilityMoving && typeof ctx.clip === 'function') {
+        ctx.beginPath()
+        ctx.rect(clipLeft, 0, Math.max(0, state.logicalWidth - clipLeft), state.logicalHeight)
+        ctx.clip()
       }
+      const railRect = {
+        x: m.moreUtilityBtn.x - 4,
+        y: m.topUtilityBar.y,
+        width: m.topUtilityBar.x + m.topUtilityBar.width - (m.moreUtilityBtn.x - 4),
+        height: m.topUtilityBar.height,
+      }
+      if (hasMobileAtlas) {
+        drawMobileNineSlice(ctx, mobileAtlas, 'panel', railRect, 1, 0.42)
+      } else {
+        drawIronKeyFallback(railRect, false)
+      }
+
+      const drawRailCell = (
+        rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number },
+        active: boolean,
+        withLeftDivider = true,
+      ): void => {
+        if (withLeftDivider) {
+          ctx.fillStyle = 'rgba(138, 128, 114, 0.24)'
+          ctx.fillRect(Math.round(rect.x - 3), Math.round(rect.y + 4), 1, Math.round(rect.height - 8))
+        }
+        if (active) {
+          if (hasMobileAtlas) {
+            drawMobileNineSlice(ctx, mobileAtlas, 'pressed', rect, 0.92, 0.36)
+          } else {
+            drawIronKeyFallback(rect, true)
+          }
+        }
+      }
+
+      for (const btn of m.topUtilityBar.buttons) {
+        const isActive =
+          (btn.action === 'char' && state.leftPanel === 'char') ||
+          (btn.action === 'inv' && state.rightPanel === 'inv') ||
+          (btn.action === 'skill' && state.rightPanel === 'skill') ||
+          (btn.action === 'altLabels' && state.showGroundLabels)
+        drawRailCell(btn, isActive)
+        const drewIcon = drawMiniPanelIcon(btn.action, isActive, btn.x + btn.width / 2, btn.y + 3, 24, 21)
+        if (!drewIcon && btn.action === 'altLabels') {
+          if (isD2ImgReady(gemSocketImg)) {
+            ctx.drawImage(
+              gemSocketImg,
+              0,
+              0,
+              28,
+              28,
+              Math.round(btn.x + btn.width / 2 - 10),
+              btn.y + 4,
+              20,
+              20,
+            )
+          }
+          drawMobileLabel('ALT', btn.x + btn.width / 2, btn.y + 18, isActive ? 'gold' : 'gray')
+        }
+        caption(btn, isZh ? btn.labelZh : btn.labelEn, isActive ? 'gold' : 'white', 38)
+        const badgeCount =
+          btn.action === 'char'
+            ? state.unspentStatPoints
+            : btn.action === 'skill'
+              ? state.unspentSkillPoints
+              : 0
+        if (badgeCount > 0) {
+          const text = `+${badgeCount}`
+          const badgeWidth = Math.min(btn.width, font.measureText(text, 'font6') + 8)
+          const bx = btn.x + btn.width - badgeWidth
+          if (hasMobileAtlas) {
+            drawMobileNineSlice(
+              ctx,
+              mobileAtlas,
+              'key',
+              { x: bx, y: btn.y - 9, width: badgeWidth, height: 15 },
+              1,
+              0.32,
+            )
+          } else {
+            ctx.fillStyle = '#241b17'
+            ctx.fillRect(bx, btn.y - 9, badgeWidth, 14)
+            ctx.strokeStyle = '#90785b'
+            ctx.lineWidth = 1
+            ctx.strokeRect(bx + 0.5, btn.y - 8.5, badgeWidth - 1, 13)
+          }
+          drawMobileLabel(text, bx + badgeWidth / 2, btn.y + 2, 'white')
+        }
+      }
+
+      const more = m.moreUtilityBtn
+      drawRailCell(more, this.utilityMenuExpanded, false)
+      if (hasMobileAtlas) {
+        drawMobileSprite(
+          ctx,
+          mobileAtlas,
+          'more',
+          more.x + more.width / 2,
+          more.y + 14,
+          24,
+          10,
+          this.utilityMenuExpanded ? 1 : 0.92,
+        )
+      } else {
+        ctx.fillStyle = this.utilityMenuExpanded ? '#e2c08a' : '#c6bfb0'
+        for (const offset of [-9, 0, 9]) {
+          ctx.beginPath()
+          ctx.arc(more.x + more.width / 2 + offset, more.y + 14, 2.5, 0, Math.PI * 2)
+          ctx.fill()
+        }
+      }
+      caption(more, isZh ? '更多' : 'More', this.utilityMenuExpanded ? 'gold' : 'white', 38)
+
+      if (this.utilityMenuExpanded && !this.utilityMoving) {
+        if (hasMobileAtlas) {
+          drawMobileNineSlice(ctx, mobileAtlas, 'panel', m.extendedUtilityDrawer, 1, 0.4)
+        } else {
+          drawIronKeyFallback(m.extendedUtilityDrawer, false)
+        }
+        for (let idx = 0; idx < m.extendedUtilityDrawer.buttons.length; idx++) {
+          const btn = m.extendedUtilityDrawer.buttons[idx]!
+          drawRailCell(btn, false, idx > 0)
+          drawMiniPanelIcon(btn.action, false, btn.x + btn.width / 2, btn.y + 3, 22, 20)
+          caption(btn, isZh ? btn.labelZh : btn.labelEn, 'white', 35)
+        }
+      }
+      ctx.restore()
     }
 
     // 2. Central 524px D2R Demon/Angel Compact Bar
-    ctx.fillStyle = 'rgba(14, 11, 8, 0.96)'
-    ctx.fillRect(m.consoleBox.x, m.consoleBox.y, m.consoleBox.width, m.consoleBox.height)
-    if (isD2ImgReady(ctrlPnl)) {
-      ctx.drawImage(
-        ctrlPnl,
-        248,
-        48,
-        304,
-        56,
-        m.consoleBox.x + 2,
-        m.consoleBox.y + 2,
-        m.consoleBox.width - 4,
-        m.consoleBox.height - 4,
+    if (hasMobileAtlas) {
+      drawMobileNineSlice(
+        ctx,
+        mobileAtlas,
+        'panel',
+        {
+          x: m.consoleBox.x - 10,
+          y: m.consoleBox.y - 2,
+          width: m.consoleBox.width + 20,
+          height: m.consoleBox.height + 4,
+        },
+        1,
+        0.52,
       )
+    } else {
+      drawIronKeyFallback(m.consoleBox, false)
     }
-    ctx.strokeStyle = '#9c7e47'
-    ctx.lineWidth = 2
-    ctx.strokeRect(m.consoleBox.x, m.consoleBox.y, m.consoleBox.width, m.consoleBox.height)
 
-    // Enlarged 4x1 Belt Slots using authentic levbox.dc6 stone socket + itemsAtlas + itemRects[pot.invFile]
+    // Enlarged 4x1 Belt Slots
     for (const slot of m.beltSlots) {
-      ctx.fillStyle = 'rgba(8, 6, 5, 0.92)'
-      ctx.fillRect(slot.x, slot.y, slot.size, slot.size)
-      if (isD2ImgReady(levelSocketImg)) {
-        ctx.drawImage(levelSocketImg, 0, 0, 35, 36, slot.x, slot.y, slot.size, slot.size)
+      if (hasMobileAtlas) {
+        drawMobileSpriteFit(ctx, mobileAtlas, 'socket', slot.x, slot.y, slot.size, slot.size)
+      } else {
+        ctx.fillStyle = '#0b0a0c'
+        ctx.fillRect(slot.x, slot.y, slot.size, slot.size)
+        ctx.strokeStyle = '#797166'
+        ctx.lineWidth = 1
+        ctx.strokeRect(slot.x + 0.5, slot.y + 0.5, slot.size - 1, slot.size - 1)
       }
-      ctx.strokeStyle = '#8d703b'
-      ctx.lineWidth = 1.4
-      ctx.strokeRect(slot.x, slot.y, slot.size, slot.size)
       const pot = state.belt?.getSlot(slot.col, 0)
       drawBeltPotionSprite(slot.x, slot.y, slot.size, pot)
-      font.drawText(ctx, String(slot.col + 1), slot.x + 5, slot.y + slot.size - 4, {
-        font: 'font6',
-        color: 'gold',
-        align: 'left',
-      })
+      if (hasMobileAtlas) {
+        drawMobileLabel(String(slot.col + 1), slot.x + slot.size - 5, slot.y + slot.size - 5, 'white', 'right')
+      } else {
+        font.drawText(ctx, String(slot.col + 1), slot.x + 5, slot.y + slot.size - 4, {
+          font: 'font6',
+          color: 'gold',
+          align: 'left',
+        })
+      }
     }
 
-    // Expanded Popbelt Drawer respecting beltMaxRows (1..4) with authentic ctrlpnl_popbelt.dc6 & levbox.dc6
+    // Expanded Popbelt Drawer respecting beltMaxRows (1..4)
     if (state.beltExpanded && beltMaxRows > 1) {
       const extraRows = beltMaxRows - 1
       const drawerY = m.beltSlots[0]!.y - extraRows * (COMPACT_BELT_SLOT_SIZE + 4) - 22
       const drawerH = extraRows * (COMPACT_BELT_SLOT_SIZE + 4) + 20
-      drawD2StonePanelBox(
-        ctx,
-        ctrlPnl,
-        miniPanelImg,
-        m.popbeltDrawer.x,
-        drawerY,
-        m.popbeltDrawer.width,
-        drawerH,
-        '#c7a158',
-        'rgba(12, 9, 6, 0.95)',
-        1.6,
-      )
-      if (isD2ImgReady(popbeltImg)) {
-        ctx.save()
-        ctx.globalAlpha = 0.45
-        ctx.drawImage(
-          popbeltImg,
-          m.popbeltDrawer.x + 2,
-          drawerY + 2,
-          m.popbeltDrawer.width - 4,
-          drawerH - 4,
+      if (hasMobileAtlas) {
+        drawMobileNineSlice(
+          ctx,
+          mobileAtlas,
+          'panel',
+          { x: m.popbeltDrawer.x, y: drawerY, width: m.popbeltDrawer.width, height: drawerH },
+          1,
+          0.45,
         )
-        ctx.restore()
+      } else {
+        drawD2StonePanelBox(
+          ctx,
+          ctrlPnl,
+          miniPanelImg,
+          m.popbeltDrawer.x,
+          drawerY,
+          m.popbeltDrawer.width,
+          drawerH,
+          '#c7a158',
+          'rgba(12, 9, 6, 0.95)',
+          1.6,
+        )
+        if (isD2ImgReady(popbeltImg)) {
+          ctx.save()
+          ctx.globalAlpha = 0.45
+          ctx.drawImage(
+            popbeltImg,
+            m.popbeltDrawer.x + 2,
+            drawerY + 2,
+            m.popbeltDrawer.width - 4,
+            drawerH - 4,
+          )
+          ctx.restore()
+        }
       }
       const beltStartX = m.beltSlots[0]!.x
       const beltRow0Y = m.beltSlots[0]!.y
@@ -2971,108 +3264,137 @@ export class TouchControlsHud {
         const cellY = beltRow0Y - r * (COMPACT_BELT_SLOT_SIZE + 4)
         for (const c of [0, 1, 2, 3] as const) {
           const cellX = beltStartX + c * (COMPACT_BELT_SLOT_SIZE + COMPACT_BELT_SLOT_GAP)
-          ctx.fillStyle = 'rgba(8, 6, 5, 0.92)'
-          ctx.fillRect(cellX, cellY, COMPACT_BELT_SLOT_SIZE, COMPACT_BELT_SLOT_SIZE)
-          if (isD2ImgReady(levelSocketImg)) {
-            ctx.drawImage(
-              levelSocketImg,
-              0,
-              0,
-              35,
-              36,
-              cellX,
-              cellY,
-              COMPACT_BELT_SLOT_SIZE,
-              COMPACT_BELT_SLOT_SIZE,
-            )
+          if (hasMobileAtlas) {
+            drawMobileSpriteFit(ctx, mobileAtlas, 'socket', cellX, cellY, COMPACT_BELT_SLOT_SIZE, COMPACT_BELT_SLOT_SIZE)
+          } else {
+            ctx.fillStyle = 'rgba(8, 6, 5, 0.92)'
+            ctx.fillRect(cellX, cellY, COMPACT_BELT_SLOT_SIZE, COMPACT_BELT_SLOT_SIZE)
+            if (isD2ImgReady(levelSocketImg)) {
+              ctx.drawImage(
+                levelSocketImg,
+                0,
+                0,
+                35,
+                36,
+                cellX,
+                cellY,
+                COMPACT_BELT_SLOT_SIZE,
+                COMPACT_BELT_SLOT_SIZE,
+              )
+            }
+            ctx.strokeStyle = '#6c5834'
+            ctx.lineWidth = 1
+            ctx.strokeRect(cellX, cellY, COMPACT_BELT_SLOT_SIZE, COMPACT_BELT_SLOT_SIZE)
           }
-          ctx.strokeStyle = '#6c5834'
-          ctx.lineWidth = 1
-          ctx.strokeRect(cellX, cellY, COMPACT_BELT_SLOT_SIZE, COMPACT_BELT_SLOT_SIZE)
           const pot = state.belt?.getSlot(c, r)
           drawBeltPotionSprite(cellX, cellY, COMPACT_BELT_SLOT_SIZE, pot)
         }
       }
-      font.drawText(
-        ctx,
+      drawMobileLabel(
         `▲ 4×${beltMaxRows} ${isZh ? '腰带' : 'Belt'}`,
-        Math.round(m.popbeltDrawer.x + m.popbeltDrawer.width / 2),
-        Math.round(drawerY + 13),
-        {
-          font: 'font6',
-          color: 'gold',
-          align: 'center',
-        },
+        m.popbeltDrawer.x + m.popbeltDrawer.width / 2,
+        drawerY + 13,
+        'gold',
       )
     }
 
-    // Refill & Run Buttons (56×32 with authentic MediumButtonBlank.dc6 + menubutton.dc6 / runbutton.dc6)
-    drawD2StoneButton(
-      ctx,
-      btnMediumImg,
-      levelSocketImg,
-      m.refillBtn.x,
-      m.refillBtn.y,
-      m.refillBtn.width,
-      m.refillBtn.height,
-      false,
-      '#8d703b',
-      'rgba(28, 22, 16, 0.94)',
-      1.2,
-    )
-    if (isD2ImgReady(menuBtnImg)) {
-      ctx.drawImage(menuBtnImg, 0, 0, 15, 24, m.refillBtn.x + 3, m.refillBtn.y + 4, 13, 22)
-      font.drawText(
-        ctx,
+    // Refill & Run Buttons (56x32 forged-iron keys when atlas loaded; classic fallback otherwise)
+    if (hasMobileAtlas) {
+      drawMobileNineSlice(ctx, mobileAtlas, state.beltExpanded ? 'pressed' : 'key', m.refillBtn, 1, 0.4)
+      drawMobileSprite(ctx, mobileAtlas, 'refill', m.refillBtn.x + 13, m.refillBtn.y + 16, 15, 18)
+      caption(
+        { x: m.refillBtn.x + 21, y: m.refillBtn.y, width: m.refillBtn.width - 22, height: m.refillBtn.height },
         isZh ? '补药' : 'Fill',
-        Math.round(m.refillBtn.x + 36),
-        Math.round(m.refillBtn.y + 20),
-        { font: 'font6', color: 'gold', align: 'center' },
+        state.beltExpanded ? 'gold' : 'white',
+        20,
       )
     } else {
-      font.drawText(
+      drawD2StoneButton(
         ctx,
-        isZh ? '补腰带' : 'Refill',
-        Math.round(m.refillBtn.x + m.refillBtn.width / 2),
-        Math.round(m.refillBtn.y + 20),
-        { font: 'font6', color: 'gold', align: 'center' },
+        btnMediumImg,
+        levelSocketImg,
+        m.refillBtn.x,
+        m.refillBtn.y,
+        m.refillBtn.width,
+        m.refillBtn.height,
+        false,
+        '#8d703b',
+        'rgba(28, 22, 16, 0.94)',
+        1.2,
       )
+      if (isD2ImgReady(menuBtnImg)) {
+        ctx.drawImage(menuBtnImg, 0, 0, 15, 24, m.refillBtn.x + 3, m.refillBtn.y + 4, 13, 22)
+        font.drawText(
+          ctx,
+          isZh ? '补药' : 'Fill',
+          Math.round(m.refillBtn.x + 36),
+          Math.round(m.refillBtn.y + 20),
+          { font: 'font6', color: 'gold', align: 'center' },
+        )
+      } else {
+        font.drawText(
+          ctx,
+          isZh ? '补腰带' : 'Refill',
+          Math.round(m.refillBtn.x + m.refillBtn.width / 2),
+          Math.round(m.refillBtn.y + 20),
+          { font: 'font6', color: 'gold', align: 'center' },
+        )
+      }
     }
 
-    drawD2StoneButton(
-      ctx,
-      btnMediumImg,
-      levelSocketImg,
-      m.runBtn.x,
-      m.runBtn.y,
-      m.runBtn.width,
-      m.runBtn.height,
-      state.isRunning,
-      state.isRunning ? '#ffd54f' : '#6c5834',
-      state.isRunning ? 'rgba(64, 48, 20, 0.95)' : 'rgba(20, 16, 12, 0.95)',
-      1.2,
-    )
-    if (isD2ImgReady(runBtnImg)) {
-      const runFrame = state.isRunning ? 2 : 0
-      ctx.drawImage(runBtnImg, runFrame * 16, 0, 16, 20, m.runBtn.x + 4, m.runBtn.y + 6, 16, 20)
-      font.drawText(
+    if (hasMobileAtlas) {
+      drawMobileNineSlice(ctx, mobileAtlas, state.isRunning ? 'pressed' : 'key', m.runBtn, 1, 0.4)
+      drawMobileSprite(
         ctx,
+        mobileAtlas,
+        state.isRunning ? 'run' : 'walk',
+        m.runBtn.x + 13,
+        m.runBtn.y + 16,
+        16,
+        17,
+      )
+      caption(
+        { x: m.runBtn.x + 21, y: m.runBtn.y, width: m.runBtn.width - 22, height: m.runBtn.height },
         isZh ? (state.isRunning ? '奔跑' : '行走') : state.isRunning ? 'Run' : 'Walk',
-        Math.round(m.runBtn.x + 38),
-        Math.round(m.runBtn.y + 20),
-        { font: 'font6', color: state.isRunning ? 'gold' : 'white', align: 'center' },
+        state.isRunning ? 'gold' : 'white',
+        20,
       )
     } else {
-      font.drawText(
+      drawD2StoneButton(
         ctx,
-        isZh ? (state.isRunning ? '奔跑' : '行走') : state.isRunning ? 'Run' : 'Walk',
-        Math.round(m.runBtn.x + m.runBtn.width / 2),
-        Math.round(m.runBtn.y + 20),
-        { font: 'font6', color: state.isRunning ? 'gold' : 'white', align: 'center' },
+        btnMediumImg,
+        levelSocketImg,
+        m.runBtn.x,
+        m.runBtn.y,
+        m.runBtn.width,
+        m.runBtn.height,
+        state.isRunning,
+        state.isRunning ? '#ffd54f' : '#6c5834',
+        state.isRunning ? 'rgba(64, 48, 20, 0.95)' : 'rgba(20, 16, 12, 0.95)',
+        1.2,
       )
+      if (isD2ImgReady(runBtnImg)) {
+        const runFrame = state.isRunning ? 2 : 0
+        ctx.drawImage(runBtnImg, runFrame * 16, 0, 16, 20, m.runBtn.x + 4, m.runBtn.y + 6, 16, 20)
+        font.drawText(
+          ctx,
+          isZh ? (state.isRunning ? '奔跑' : '行走') : state.isRunning ? 'Run' : 'Walk',
+          Math.round(m.runBtn.x + 38),
+          Math.round(m.runBtn.y + 20),
+          { font: 'font6', color: state.isRunning ? 'gold' : 'white', align: 'center' },
+        )
+      } else {
+        font.drawText(
+          ctx,
+          isZh ? (state.isRunning ? '奔跑' : '行走') : state.isRunning ? 'Run' : 'Walk',
+          Math.round(m.runBtn.x + m.runBtn.width / 2),
+          Math.round(m.runBtn.y + 20),
+          { font: 'font6', color: state.isRunning ? 'gold' : 'white', align: 'center' },
+        )
+      }
     }
 
-    // EXP & Stamina Bars (aligned under the 4x1 belt slots so they never collide with refillBtn / runBtn)
+    // EXP & Stamina Bars (aligned under the 4x1 belt slots)
     const barTrackX = m.beltSlots[0]!.x
     const barTrackW = 4 * COMPACT_BELT_SLOT_SIZE + 3 * COMPACT_BELT_SLOT_GAP
     const expY = m.barY + 83
@@ -3082,113 +3404,122 @@ export class TouchControlsHud {
     const staRatio =
       state.maxStamina > 0 ? Math.max(0, Math.min(1, state.stamina / state.maxStamina)) : 1
 
-    ctx.fillStyle = '#090806'
-    ctx.fillRect(barTrackX, expY, barTrackW, 5)
-    ctx.fillStyle = '#d4af37'
-    ctx.fillRect(
-      barTrackX + 1,
-      expY + 1,
-      Math.round((barTrackW - 2) * Math.max(0, Math.min(1, state.xpRatio))),
-      3,
-    )
+    const drawGauge = (y: number, h: number, ratio: number, fill: string, hi: string): void => {
+      ctx.fillStyle = '#080808'
+      ctx.fillRect(barTrackX, y, barTrackW, h)
+      ctx.strokeStyle = '#5a5248'
+      ctx.lineWidth = 1
+      ctx.strokeRect(barTrackX + 0.5, y + 0.5, barTrackW - 1, h - 1)
+      const fillW = Math.round((barTrackW - 2) * Math.max(0, Math.min(1, ratio)))
+      if (fillW > 0) {
+        ctx.fillStyle = fill
+        ctx.fillRect(barTrackX + 1, y + 1, fillW, h - 2)
+        ctx.fillStyle = hi
+        ctx.fillRect(barTrackX + 1, y + 1, fillW, 1)
+      }
+      ctx.fillStyle = 'rgba(20, 17, 13, 0.72)'
+      for (let step = 1; step < 8; step++) {
+        ctx.fillRect(Math.round(barTrackX + (barTrackW * step) / 8), y + 1, 1, h - 2)
+      }
+    }
+    drawGauge(expY, 5, state.xpRatio, hasMobileAtlas ? '#a26b31' : '#d4af37', '#efc477')
+    drawGauge(staY, 6, staRatio, hasMobileAtlas ? '#888175' : '#e0a938', '#d8cab1')
 
-    ctx.fillStyle = '#090806'
-    ctx.fillRect(barTrackX, staY, barTrackW, 6)
-    ctx.fillStyle = '#e0a938'
-    ctx.fillRect(barTrackX + 1, staY + 1, Math.round((barTrackW - 2) * staRatio), 4)
-
-    // Authentic 1.13c Demon/Angel Gargoyle Wings FIRST, then bottom-up clipped 80x80 liquid, then overlapLeft/overlapRight ON TOP (`globes.ts:290-409`)
+    // Life & Mana Globes (forged iron filigree glass spheres when atlas is loaded; 1.13c fallback otherwise)
     const drawAuthenticWingAndGlobe = (isLife: boolean, ratio: number) => {
       const globe = isLife ? m.leftGlobe : m.rightGlobe
       const boundsX = globe.cx - 40
       const boundsY = globe.cy - 40
-      ctx.save()
-
-      // 1) Wing background (`800CtrlPnl7.dc6`) drawn FIRST behind liquid
-      if (isD2ImgReady(ctrlPnl)) {
-        if (isLife) {
-          ctx.drawImage(ctrlPnl, 0, 0, 117, 104, m.barX, m.barY, 117, 104)
-        } else {
-          ctx.drawImage(ctrlPnl, 683, 0, 117, 104, m.barX + m.barWidth - 117, m.barY, 117, 104)
-        }
-      }
-
-      // 2) Translucent dark socket bowl inside the 80x80 globe socket
-      ctx.beginPath()
-      ctx.arc(globe.cx, globe.cy, globe.r, 0, Math.PI * 2)
-      ctx.fillStyle = 'rgba(8, 6, 5, 0.58)'
-      ctx.fill()
-
-      // 3) Optional 25%-alpha potion regeneration preview + bottom-up source-clipped 80x80 liquid
-      const liquidImg = isLife ? (state.poisoned && globePoison ? globePoison : globeLife) : globeMana
       const potActive = isLife ? state.healthPotActive : state.manaPotActive
       const potPct = isLife ? (state.potionLifePercent ?? 0) / 100 : (state.potionManaPercent ?? 0) / 100
-      if (isD2ImgReady(liquidImg)) {
-        if (potActive && potPct > ratio) {
-          const prevH = Math.round(80 * Math.min(1, potPct))
-          if (prevH > 0) {
-            ctx.save()
-            ctx.globalAlpha = 0.28
+      ctx.save()
+
+      if (hasMobileAtlas) {
+        drawMobileOrb(ctx, mobileAtlas, globe.cx, globe.cy, globe.r, isLife ? 'life' : 'mana', ratio, {
+          poisoned: isLife && Boolean(state.poisoned),
+          potActive,
+          potRatio: potPct,
+        })
+      } else {
+        // 1) Wing background (`800CtrlPnl7.dc6`) drawn FIRST behind liquid
+        if (isD2ImgReady(ctrlPnl)) {
+          if (isLife) {
+            ctx.drawImage(ctrlPnl, 0, 0, 117, 104, m.barX, m.barY, 117, 104)
+          } else {
+            ctx.drawImage(ctrlPnl, 683, 0, 117, 104, m.barX + m.barWidth - 117, m.barY, 117, 104)
+          }
+        }
+
+        // 2) Translucent dark socket bowl inside the 80x80 globe socket
+        ctx.beginPath()
+        ctx.arc(globe.cx, globe.cy, globe.r, 0, Math.PI * 2)
+        ctx.fillStyle = 'rgba(8, 6, 5, 0.58)'
+        ctx.fill()
+
+        // 3) Optional 25%-alpha potion regeneration preview + bottom-up source-clipped 80x80 liquid
+        const liquidImg = isLife ? (state.poisoned && globePoison ? globePoison : globeLife) : globeMana
+        if (isD2ImgReady(liquidImg)) {
+          if (potActive && potPct > ratio) {
+            const prevH = Math.round(80 * Math.min(1, potPct))
+            if (prevH > 0) {
+              ctx.save()
+              ctx.globalAlpha = 0.28
+              ctx.drawImage(
+                liquidImg,
+                0,
+                80 - prevH,
+                80,
+                prevH,
+                boundsX,
+                boundsY + (80 - prevH),
+                80,
+                prevH,
+              )
+              ctx.restore()
+            }
+          }
+          const clipH = Math.round(80 * ratio)
+          if (clipH > 0) {
             ctx.drawImage(
               liquidImg,
               0,
-              80 - prevH,
+              80 - clipH,
               80,
-              prevH,
+              clipH,
               boundsX,
-              boundsY + (80 - prevH),
+              boundsY + (80 - clipH),
               80,
-              prevH,
+              clipH,
             )
-            ctx.restore()
           }
+        } else {
+          ctx.save()
+          ctx.beginPath()
+          ctx.arc(globe.cx, globe.cy, globe.r, 0, Math.PI * 2)
+          if (typeof ctx.clip === 'function') ctx.clip()
+          const fillH = Math.round(80 * ratio)
+          ctx.fillStyle = isLife ? (state.poisoned ? '#2e7d32' : '#b71c1c') : '#0d47a1'
+          ctx.fillRect(boundsX, boundsY + (80 - fillH), 80, fillH)
+          ctx.restore()
         }
-        const clipH = Math.round(80 * ratio)
-        if (clipH > 0) {
-          ctx.drawImage(
-            liquidImg,
-            0,
-            80 - clipH,
-            80,
-            clipH,
-            boundsX,
-            boundsY + (80 - clipH),
-            80,
-            clipH,
-          )
-        }
-      } else {
-        ctx.save()
-        ctx.beginPath()
-        ctx.arc(globe.cx, globe.cy, globe.r, 0, Math.PI * 2)
-        if (typeof ctx.clip === 'function') ctx.clip()
-        const fillH = Math.round(80 * ratio)
-        ctx.fillStyle = isLife ? (state.poisoned ? '#2e7d32' : '#b71c1c') : '#0d47a1'
-        ctx.fillRect(boundsX, boundsY + (80 - fillH), 80, fillH)
-        ctx.restore()
-      }
 
-      // 4) Glass highlight & gargoyle claw overlap (`overlap.dc6`) drawn ON TOP
-      if (isLife && isD2ImgReady(overlapLeft)) {
-        ctx.drawImage(overlapLeft, m.barX + 28, m.barY + 11)
-      } else if (!isLife && isD2ImgReady(overlapRight)) {
-        ctx.drawImage(overlapRight, m.barX + m.barWidth - 110, m.barY + 7)
+        // 4) Glass highlight & gargoyle claw overlap (`overlap.dc6`) drawn ON TOP
+        if (isLife && isD2ImgReady(overlapLeft)) {
+          ctx.drawImage(overlapLeft, m.barX + 28, m.barY + 11)
+        } else if (!isLife && isD2ImgReady(overlapRight)) {
+          ctx.drawImage(overlapRight, m.barX + m.barWidth - 110, m.barY + 7)
+        }
       }
 
       const showNumeric = isLife
         ? Boolean(state.showLifeText) || ratio < 0.999
         : Boolean(state.showManaText) || ratio < 0.999
       if (showNumeric) {
-        font.drawText(
-          ctx,
+        drawMobileLabel(
           isLife ? `${state.hp}/${state.maxHp}` : `${state.mana}/${state.maxMana}`,
           globe.cx,
           m.barY - 3,
-          {
-            font: 'font6',
-            color: 'white',
-            align: 'center',
-          },
+          'white',
         )
       }
       ctx.restore()
@@ -3200,39 +3531,53 @@ export class TouchControlsHud {
     // 3. Bottom-Right D2R 6x2 Skill Wheel + Compact LT/L2 Switcher + Context [A] + Weapon Swap [W]
     const showBankPreview = isBank2 || this.l2HeldPointers.size > 0
     if (showBankPreview) {
-      drawD2StonePanelBox(
-        ctx,
-        ctrlPnl,
-        miniPanelImg,
-        m.l2PreviewBar.x,
-        m.l2PreviewBar.y,
-        m.l2PreviewBar.width,
-        m.l2PreviewBar.height,
-        '#4fc3f7',
-        'rgba(12, 10, 8, 0.88)',
-        1.2,
-      )
+      if (hasMobileAtlas) {
+        drawMobileNineSlice(ctx, mobileAtlas, 'panel', m.l2PreviewBar, 1, 0.36)
+      } else {
+        drawD2StonePanelBox(
+          ctx,
+          ctrlPnl,
+          miniPanelImg,
+          m.l2PreviewBar.x,
+          m.l2PreviewBar.y,
+          m.l2PreviewBar.width,
+          m.l2PreviewBar.height,
+          '#4fc3f7',
+          'rgba(12, 10, 8, 0.88)',
+          1.2,
+        )
+      }
       const inactiveBankOffset = isBank2 ? 0 : 6
       const miniStartX = m.l2PreviewBar.x + 22
       const miniCy = Math.round(m.l2PreviewBar.y + m.l2PreviewBar.height / 2)
       for (let i = 0; i < 6; i++) {
         const miniCx = miniStartX + i * 36
         const miniSlot = this.resolveWheelSlot(inactiveBankOffset + i, state.hotkeys, lang)
-        drawD2CircularStoneSocket(
-          ctx,
-          ctrlPnl,
-          gemSocketImg,
-          miniCx,
-          miniCy,
-          13,
-          'rgba(18, 15, 11, 0.92)',
-        )
-        drawSkillSlotIcon(miniCx, miniCy, 13, miniSlot.skillId, false, false)
-        ctx.beginPath()
-        ctx.arc(miniCx, miniCy, 13, 0, Math.PI * 2)
-        ctx.strokeStyle = '#6c5834'
-        ctx.lineWidth = 1.2
-        ctx.stroke()
+        if (hasMobileAtlas) {
+          drawMobileSpriteFit(ctx, mobileAtlas, 'skill', miniCx - 13, miniCy - 14, 26, 27)
+          if (miniSlot.skillId >= 0) {
+            drawSkillSlotIcon(miniCx, miniCy, 11, miniSlot.skillId, false, false)
+            drawMobileSpriteFit(ctx, mobileAtlas, 'skillRim', miniCx - 13, miniCy - 14, 26, 27)
+          } else {
+            drawMobileSprite(ctx, mobileAtlas, 'plus', miniCx, miniCy, 10, 10, 0.45)
+          }
+        } else {
+          drawD2CircularStoneSocket(
+            ctx,
+            ctrlPnl,
+            gemSocketImg,
+            miniCx,
+            miniCy,
+            13,
+            'rgba(18, 15, 11, 0.92)',
+          )
+          drawSkillSlotIcon(miniCx, miniCy, 13, miniSlot.skillId, false, false)
+          ctx.beginPath()
+          ctx.arc(miniCx, miniCy, 13, 0, Math.PI * 2)
+          ctx.strokeStyle = '#6c5834'
+          ctx.lineWidth = 1.2
+          ctx.stroke()
+        }
       }
     }
 
@@ -3241,32 +3586,22 @@ export class TouchControlsHud {
       state.hotkeys !== null &&
       state.hotkeys.rightSkillId > 0 &&
       isAuraSkill(state.hotkeys.rightSkillId)
-    drawD2StoneButton(
-      ctx,
-      btnMediumImg,
-      levelSocketImg,
-      m.l2PreviewBar.l2Btn.x,
-      m.l2PreviewBar.l2Btn.y,
-      m.l2PreviewBar.l2Btn.width,
-      m.l2PreviewBar.l2Btn.height,
-      isBank2,
-      isBank2 ? '#4fc3f7' : rightAuraActive ? '#4fc3f7' : '#c7a158',
-      isBank2 ? 'rgba(13, 71, 161, 0.95)' : 'rgba(38, 30, 18, 0.94)',
-      1.6,
-    )
-    font.drawText(
-      ctx,
-      isBank2 ? (isZh ? '右手 2/2' : 'R-Hand 2/2') : isZh ? '左手 1/2' : 'L-Hand 1/2',
-      Math.round(m.l2PreviewBar.l2Btn.x + m.l2PreviewBar.l2Btn.width / 2),
-      Math.round(m.l2PreviewBar.l2Btn.y + 24),
-      {
-        font: 'font6',
-        color: isBank2 ? 'blue' : 'gold',
-        align: 'center',
-      },
-    )
+    if (hasMobileAtlas) {
+      drawMobileNineSlice(
+        ctx,
+        mobileAtlas,
+        isBank2 || rightAuraActive ? 'pressed' : 'key',
+        m.l2PreviewBar.l2Btn,
+        1,
+        0.45,
+      )
+    } else {
+      drawIronKeyFallback(m.l2PreviewBar.l2Btn, isBank2 || rightAuraActive)
+    }
+    const handLabel = isBank2 ? (isZh ? '右手 2/2' : 'R-Hand 2/2') : isZh ? '左手 1/2' : 'L-Hand 1/2'
+    caption(m.l2PreviewBar.l2Btn, handLabel, isBank2 ? 'blue' : 'white', 24)
 
-    // 5 Satellite Arc Skill Slots (authentic D2 stone socket + Level.dc6 `+` when unbound)
+    // 5 Satellite Arc Skill Slots (forged pewter bezel + live skill icon or cast-silver `+`)
     const bankOffset = isBank2 ? 6 : 0
     for (const arcSlot of m.wheel.arcSlots) {
       const slotHotkeyIndex = bankOffset + arcSlot.arcIndex
@@ -3280,65 +3615,97 @@ export class TouchControlsHud {
         slotDesc.skillId >= 0 && state.hotkeys?.isSkillOnCooldown
           ? state.hotkeys.isSkillOnCooldown(slotDesc.skillId, nowMs)
           : false
-      drawD2CircularStoneSocket(
-        ctx,
-        ctrlPnl,
-        gemSocketImg,
-        arcSlot.cx,
-        arcSlot.cy,
-        arcSlot.r,
-        isPickerTarget ? 'rgba(64, 48, 22, 0.95)' : 'rgba(16, 13, 10, 0.92)',
-      )
-      if (slotDesc.skillId >= 0) {
-        drawSkillSlotIcon(arcSlot.cx, arcSlot.cy, arcSlot.r, slotDesc.skillId, lowMana, onCooldown)
-      } else if (isD2ImgReady(levelBtnImg)) {
-        const plusFrame = isPickerTarget ? 0 : 2
-        ctx.drawImage(
-          levelBtnImg,
-          plusFrame * 30,
-          0,
-          30,
-          30,
-          Math.round(arcSlot.cx - 14),
-          Math.round(arcSlot.cy - 14),
-          28,
-          28,
+      if (hasMobileAtlas) {
+        const sw = arcSlot.r * 2 + 2
+        const sh = Math.round((sw * 187) / 181)
+        const sx = arcSlot.cx - sw / 2
+        const sy = arcSlot.cy - (sh - sw / 2)
+        drawMobileSpriteFit(ctx, mobileAtlas, 'skill', sx, sy, sw, sh)
+        if (slotDesc.skillId >= 0) {
+          drawSkillSlotIcon(arcSlot.cx, arcSlot.cy, arcSlot.r - 3, slotDesc.skillId, lowMana, onCooldown)
+          drawMobileSpriteFit(ctx, mobileAtlas, 'skillRim', sx, sy, sw, sh)
+        } else {
+          drawMobileSprite(ctx, mobileAtlas, 'plus', arcSlot.cx, arcSlot.cy, 17, 17, isPickerTarget ? 0.96 : 0.72)
+        }
+        if (isPickerTarget || lowMana || onCooldown || isBank2) {
+          ctx.beginPath()
+          ctx.arc(arcSlot.cx, arcSlot.cy, isPickerTarget || lowMana || onCooldown ? arcSlot.r - 1 : arcSlot.r - 3, 0, Math.PI * 2)
+          ctx.strokeStyle = isPickerTarget
+            ? '#e6c88a'
+            : lowMana
+              ? '#e05858'
+              : onCooldown
+                ? '#c4a86e'
+                : 'rgba(154, 198, 236, 0.44)'
+          ctx.lineWidth = isPickerTarget ? 2.4 : isBank2 && !lowMana && !onCooldown ? 1.2 : 1.5
+          ctx.stroke()
+        }
+        drawMobileNineSlice(
+          ctx,
+          mobileAtlas,
+          'key',
+          { x: arcSlot.cx - 12, y: arcSlot.cy + arcSlot.r - 8, width: 24, height: 15 },
+          1,
+          0.32,
         )
+        drawMobileLabel(slotDesc.keyLabel, arcSlot.cx, arcSlot.cy + arcSlot.r + 3, lowMana ? 'red' : 'white')
       } else {
-        font.drawText(ctx, '+', arcSlot.cx, arcSlot.cy + 4, {
-          font: 'font16',
-          color: 'gold',
+        drawD2CircularStoneSocket(
+          ctx,
+          ctrlPnl,
+          gemSocketImg,
+          arcSlot.cx,
+          arcSlot.cy,
+          arcSlot.r,
+          isPickerTarget ? 'rgba(64, 48, 22, 0.95)' : 'rgba(16, 13, 10, 0.92)',
+        )
+        if (slotDesc.skillId >= 0) {
+          drawSkillSlotIcon(arcSlot.cx, arcSlot.cy, arcSlot.r, slotDesc.skillId, lowMana, onCooldown)
+        } else if (isD2ImgReady(levelBtnImg)) {
+          const plusFrame = isPickerTarget ? 0 : 2
+          ctx.drawImage(
+            levelBtnImg,
+            plusFrame * 30,
+            0,
+            30,
+            30,
+            Math.round(arcSlot.cx - 14),
+            Math.round(arcSlot.cy - 14),
+            28,
+            28,
+          )
+        } else {
+          font.drawText(ctx, '+', arcSlot.cx, arcSlot.cy + 4, {
+            font: 'font16',
+            color: 'gold',
+            align: 'center',
+          })
+        }
+        ctx.beginPath()
+        ctx.arc(arcSlot.cx, arcSlot.cy, arcSlot.r, 0, Math.PI * 2)
+        ctx.strokeStyle = isPickerTarget
+          ? '#ffd54f'
+          : lowMana
+            ? '#ef5350'
+            : onCooldown
+              ? '#ffd54f'
+              : isBank2
+                ? '#64b5f6'
+                : '#c7a158'
+        ctx.lineWidth = isPickerTarget ? 3 : 2.2
+        ctx.stroke()
+
+        // Small corner key badge at bottom rim (does not obscure icon center)
+        ctx.fillStyle = 'rgba(10, 8, 6, 0.88)'
+        ctx.fillRect(arcSlot.cx - 11, arcSlot.cy + arcSlot.r - 8, 22, 12)
+        font.drawText(ctx, slotDesc.keyLabel, arcSlot.cx, arcSlot.cy + arcSlot.r + 1, {
+          font: 'font6',
+          color: lowMana ? 'red' : 'gold',
           align: 'center',
         })
       }
-      ctx.beginPath()
-      ctx.arc(arcSlot.cx, arcSlot.cy, arcSlot.r, 0, Math.PI * 2)
-      ctx.strokeStyle = isPickerTarget
-        ? '#ffd54f'
-        : lowMana
-          ? '#ef5350'
-          : onCooldown
-            ? '#ffd54f'
-            : isBank2
-              ? '#64b5f6'
-              : '#c7a158'
-      ctx.lineWidth = isPickerTarget ? 3 : 2.2
-      ctx.stroke()
-
-      // Small corner key badge at bottom rim (does not obscure icon center)
-      ctx.fillStyle = 'rgba(10, 8, 6, 0.88)'
-      ctx.fillRect(arcSlot.cx - 11, arcSlot.cy + arcSlot.r - 8, 22, 12)
-      font.drawText(ctx, slotDesc.keyLabel, arcSlot.cx, arcSlot.cy + arcSlot.r + 1, {
-        font: 'font6',
-        color: lowMana ? 'red' : 'gold',
-        align: 'center',
-      })
       if (slotDesc.charges !== undefined) {
-        font.drawText(ctx, `${slotDesc.charges}`, arcSlot.cx + arcSlot.r - 3, arcSlot.cy - arcSlot.r + 8, {
-          font: 'font6',
-          color: 'blue',
-          align: 'right',
-        })
+        drawMobileLabel(`${slotDesc.charges}`, arcSlot.cx + arcSlot.r - 3, arcSlot.cy - arcSlot.r + 8, 'blue', 'right')
       }
     }
 
@@ -3353,37 +3720,6 @@ export class TouchControlsHud {
       primaryDesc.skillId >= 0 && state.hotkeys?.isSkillOnCooldown
         ? state.hotkeys.isSkillOnCooldown(primaryDesc.skillId, nowMs)
         : false
-    drawD2CircularStoneSocket(
-      ctx,
-      ctrlPnl,
-      gemSocketImg,
-      m.wheel.cx,
-      m.wheel.cy,
-      m.wheel.mainR,
-      'rgba(20, 16, 12, 0.95)',
-    )
-    drawSkillSlotIcon(
-      m.wheel.cx,
-      m.wheel.cy,
-      m.wheel.mainR,
-      primaryDesc.skillId,
-      primaryLowMana,
-      primaryCooldown,
-    )
-    if (primaryIsAura) {
-      ctx.beginPath()
-      ctx.arc(m.wheel.cx, m.wheel.cy, m.wheel.mainR + 4, 0, Math.PI * 2)
-      ctx.strokeStyle = '#4fc3f7'
-      ctx.lineWidth = 2.2
-      ctx.stroke()
-    }
-    ctx.beginPath()
-    ctx.arc(m.wheel.cx, m.wheel.cy, m.wheel.mainR, 0, Math.PI * 2)
-    ctx.strokeStyle = primaryLowMana ? '#ef5350' : primaryIsAura ? '#4fc3f7' : '#ffd54f'
-    ctx.lineWidth = 3
-    ctx.stroke()
-    ctx.fillStyle = 'rgba(10, 8, 6, 0.9)'
-    ctx.fillRect(m.wheel.cx - 22, m.wheel.cy + m.wheel.mainR - 8, 44, 13)
     const primaryBadgeText = primaryIsAura
       ? isZh
         ? '光环 ON'
@@ -3395,13 +3731,86 @@ export class TouchControlsHud {
         : isZh
           ? `左 ${primaryDesc.keyLabel}`
           : `L ${primaryDesc.keyLabel}`
-    font.drawText(ctx, primaryBadgeText, m.wheel.cx, m.wheel.cy + m.wheel.mainR + 2, {
-      font: 'font6',
-      color: primaryLowMana ? 'red' : primaryIsAura ? 'blue' : 'gold',
-      align: 'center',
-    })
 
-    // Dedicated Context Interact / Loot Button ([A]) with D2 stone socket & gauntlet cursor icon
+    if (hasMobileAtlas) {
+      const pd = m.wheel.mainR * 2 + 6
+      const px = m.wheel.cx - pd / 2
+      const py = m.wheel.cy - pd / 2
+      drawMobileSpriteFit(ctx, mobileAtlas, 'primary', px, py, pd, pd)
+      if (primaryDesc.skillId >= 0) {
+        drawSkillSlotIcon(
+          m.wheel.cx,
+          m.wheel.cy,
+          m.wheel.mainR - 8,
+          primaryDesc.skillId,
+          primaryLowMana,
+          primaryCooldown,
+        )
+        drawMobileSpriteFit(ctx, mobileAtlas, 'primaryRim', px, py, pd, pd)
+      } else {
+        drawMobileSprite(ctx, mobileAtlas, 'plus', m.wheel.cx, m.wheel.cy, 22, 22, 0.72)
+      }
+      if (primaryIsAura || primaryLowMana) {
+        ctx.beginPath()
+        ctx.arc(m.wheel.cx, m.wheel.cy, m.wheel.mainR + 1, 0, Math.PI * 2)
+        ctx.strokeStyle = primaryLowMana ? '#e05858' : 'rgba(154, 198, 236, 0.65)'
+        ctx.lineWidth = 2
+        ctx.stroke()
+      }
+      drawMobileNineSlice(
+        ctx,
+        mobileAtlas,
+        'key',
+        { x: m.wheel.cx - 22, y: m.wheel.cy + m.wheel.mainR - 7, width: 44, height: 16 },
+        1,
+        0.34,
+      )
+      drawMobileLabel(
+        primaryBadgeText,
+        m.wheel.cx,
+        m.wheel.cy + m.wheel.mainR + 5,
+        primaryLowMana ? 'red' : primaryIsAura ? 'blue' : 'gold',
+      )
+    } else {
+      drawD2CircularStoneSocket(
+        ctx,
+        ctrlPnl,
+        gemSocketImg,
+        m.wheel.cx,
+        m.wheel.cy,
+        m.wheel.mainR,
+        'rgba(20, 16, 12, 0.95)',
+      )
+      drawSkillSlotIcon(
+        m.wheel.cx,
+        m.wheel.cy,
+        m.wheel.mainR,
+        primaryDesc.skillId,
+        primaryLowMana,
+        primaryCooldown,
+      )
+      if (primaryIsAura) {
+        ctx.beginPath()
+        ctx.arc(m.wheel.cx, m.wheel.cy, m.wheel.mainR + 4, 0, Math.PI * 2)
+        ctx.strokeStyle = '#4fc3f7'
+        ctx.lineWidth = 2.2
+        ctx.stroke()
+      }
+      ctx.beginPath()
+      ctx.arc(m.wheel.cx, m.wheel.cy, m.wheel.mainR, 0, Math.PI * 2)
+      ctx.strokeStyle = primaryLowMana ? '#ef5350' : primaryIsAura ? '#4fc3f7' : '#ffd54f'
+      ctx.lineWidth = 3
+      ctx.stroke()
+      ctx.fillStyle = 'rgba(10, 8, 6, 0.9)'
+      ctx.fillRect(m.wheel.cx - 22, m.wheel.cy + m.wheel.mainR - 8, 44, 13)
+      font.drawText(ctx, primaryBadgeText, m.wheel.cx, m.wheel.cy + m.wheel.mainR + 2, {
+        font: 'font6',
+        color: primaryLowMana ? 'red' : primaryIsAura ? 'blue' : 'gold',
+        align: 'center',
+      })
+    }
+
+    // Dedicated Context Interact / Loot Button ([A])
     const interactKind = this.lockedInteractable?.kind ?? (this.footLootQueue.length > 0 ? 'item' : null)
     const interactLabel =
       interactKind === 'npc'
@@ -3423,112 +3832,165 @@ export class TouchControlsHud {
               : isZh
                 ? '互动 A'
                 : 'Act A'
-    drawD2CircularStoneSocket(
-      ctx,
-      ctrlPnl,
-      gemSocketImg,
-      m.lootBtn.cx,
-      m.lootBtn.cy,
-      m.lootBtn.r,
-      interactKind !== null ? 'rgba(93, 67, 24, 0.95)' : 'rgba(28, 22, 16, 0.92)',
-    )
-    if (isD2ImgReady(cursorHandImg)) {
-      ctx.drawImage(
-        cursorHandImg,
-        0,
-        0,
-        Math.min(32, cursorHandImg.naturalWidth),
-        Math.min(32, cursorHandImg.naturalHeight),
-        Math.round(m.lootBtn.cx - 10),
-        Math.round(m.lootBtn.cy - 18),
-        20,
-        20,
+    if (hasMobileAtlas) {
+      const idiam = m.lootBtn.r * 2 + 2
+      drawMobileSpriteFit(
+        ctx,
+        mobileAtlas,
+        'interact',
+        m.lootBtn.cx - idiam / 2,
+        m.lootBtn.cy - idiam / 2,
+        idiam,
+        idiam,
       )
-    }
-    ctx.beginPath()
-    ctx.arc(m.lootBtn.cx, m.lootBtn.cy, m.lootBtn.r, 0, Math.PI * 2)
-    ctx.strokeStyle = interactKind !== null ? '#ffd54f' : '#8d703b'
-    ctx.lineWidth = 2.2
-    ctx.stroke()
-    font.drawText(
-      ctx,
-      interactLabel,
-      m.lootBtn.cx,
-      isD2ImgReady(cursorHandImg) ? m.lootBtn.cy + 13 : m.lootBtn.cy + 4,
-      {
-        font: 'font6',
-        color: interactKind !== null ? 'gold' : 'white',
-        align: 'center',
-      },
-    )
-
-    // Weapon Swap Button ([W I/II]) with authentic D2 stone button + Roman numeral I/II tab art
-    drawD2StoneButton(
-      ctx,
-      btnMediumImg,
-      levelSocketImg,
-      m.weaponSwapBtn.x,
-      m.weaponSwapBtn.y,
-      m.weaponSwapBtn.width,
-      m.weaponSwapBtn.height,
-      state.weaponSwapSet === 1,
-      state.weaponSwapSet === 1 ? '#ffd54f' : '#8d703b',
-      'rgba(28, 22, 16, 0.92)',
-      1.4,
-    )
-    if (state.weaponSwapSet === 1 && isD2ImgReady(invTab0Img)) {
-      ctx.drawImage(
-        invTab0Img,
-        2,
-        1,
-        62,
-        20,
-        m.weaponSwapBtn.x + 2,
-        m.weaponSwapBtn.y + 2,
-        m.weaponSwapBtn.width - 4,
-        16,
-      )
-    } else if (state.weaponSwapSet === 0 && isD2ImgReady(invSheetImg)) {
-      ctx.drawImage(
-        invSheetImg,
-        17,
+      drawMobileSprite(
+        ctx,
+        mobileAtlas,
+        'palm',
+        m.lootBtn.cx,
+        m.lootBtn.cy - 2,
         24,
-        62,
-        20,
-        m.weaponSwapBtn.x + 2,
-        m.weaponSwapBtn.y + 2,
-        m.weaponSwapBtn.width - 4,
-        16,
+        28,
+        interactKind !== null ? 1 : 0.88,
+      )
+      drawMobileNineSlice(
+        ctx,
+        mobileAtlas,
+        interactKind !== null ? 'pressed' : 'key',
+        { x: m.lootBtn.cx - 25, y: m.lootBtn.cy + 16, width: 50, height: 16 },
+        1,
+        0.34,
+      )
+      drawMobileLabel(interactLabel, m.lootBtn.cx, m.lootBtn.cy + 28, interactKind !== null ? 'gold' : 'white')
+    } else {
+      drawD2CircularStoneSocket(
+        ctx,
+        ctrlPnl,
+        gemSocketImg,
+        m.lootBtn.cx,
+        m.lootBtn.cy,
+        m.lootBtn.r,
+        interactKind !== null ? 'rgba(93, 67, 24, 0.95)' : 'rgba(28, 22, 16, 0.92)',
+      )
+      if (isD2ImgReady(cursorHandImg)) {
+        ctx.drawImage(
+          cursorHandImg,
+          0,
+          0,
+          Math.min(32, cursorHandImg.naturalWidth),
+          Math.min(32, cursorHandImg.naturalHeight),
+          Math.round(m.lootBtn.cx - 10),
+          Math.round(m.lootBtn.cy - 18),
+          20,
+          20,
+        )
+      }
+      ctx.beginPath()
+      ctx.arc(m.lootBtn.cx, m.lootBtn.cy, m.lootBtn.r, 0, Math.PI * 2)
+      ctx.strokeStyle = interactKind !== null ? '#ffd54f' : '#8d703b'
+      ctx.lineWidth = 2.2
+      ctx.stroke()
+      font.drawText(
+        ctx,
+        interactLabel,
+        m.lootBtn.cx,
+        isD2ImgReady(cursorHandImg) ? m.lootBtn.cy + 13 : m.lootBtn.cy + 4,
+        {
+          font: 'font6',
+          color: interactKind !== null ? 'gold' : 'white',
+          align: 'center',
+        },
       )
     }
-    font.drawText(
-      ctx,
-      state.weaponSwapSet === 1 ? (isZh ? '副手 II' : 'Swap II') : isZh ? '主手 I' : 'Swap I',
-      Math.round(m.weaponSwapBtn.x + m.weaponSwapBtn.width / 2),
-      Math.round(m.weaponSwapBtn.y + (isD2ImgReady(invSheetImg) ? 31 : 24)),
-      {
-        font: 'font6',
-        color: 'gold',
-        align: 'center',
-      },
-    )
+
+    // Weapon Swap Button ([W I/II])
+    if (hasMobileAtlas) {
+      drawMobileNineSlice(
+        ctx,
+        mobileAtlas,
+        state.weaponSwapSet === 1 ? 'pressed' : 'key',
+        m.weaponSwapBtn,
+        1,
+        0.45,
+      )
+      caption(
+        m.weaponSwapBtn,
+        state.weaponSwapSet === 1 ? (isZh ? '副手 II' : 'Swap II') : isZh ? '主手 I' : 'Swap I',
+        state.weaponSwapSet === 1 ? 'gold' : 'white',
+        24,
+      )
+    } else {
+      drawD2StoneButton(
+        ctx,
+        btnMediumImg,
+        levelSocketImg,
+        m.weaponSwapBtn.x,
+        m.weaponSwapBtn.y,
+        m.weaponSwapBtn.width,
+        m.weaponSwapBtn.height,
+        state.weaponSwapSet === 1,
+        state.weaponSwapSet === 1 ? '#ffd54f' : '#8d703b',
+        'rgba(28, 22, 16, 0.92)',
+        1.4,
+      )
+      if (state.weaponSwapSet === 1 && isD2ImgReady(invTab0Img)) {
+        ctx.drawImage(
+          invTab0Img,
+          2,
+          1,
+          62,
+          20,
+          m.weaponSwapBtn.x + 2,
+          m.weaponSwapBtn.y + 2,
+          m.weaponSwapBtn.width - 4,
+          16,
+        )
+      } else if (state.weaponSwapSet === 0 && isD2ImgReady(invSheetImg)) {
+        ctx.drawImage(
+          invSheetImg,
+          17,
+          24,
+          62,
+          20,
+          m.weaponSwapBtn.x + 2,
+          m.weaponSwapBtn.y + 2,
+          m.weaponSwapBtn.width - 4,
+          16,
+        )
+      }
+      font.drawText(
+        ctx,
+        state.weaponSwapSet === 1 ? (isZh ? '副手 II' : 'Swap II') : isZh ? '主手 I' : 'Swap I',
+        Math.round(m.weaponSwapBtn.x + m.weaponSwapBtn.width / 2),
+        Math.round(m.weaponSwapBtn.y + (isD2ImgReady(invSheetImg) ? 31 : 24)),
+        {
+          font: 'font6',
+          color: 'gold',
+          align: 'center',
+        },
+      )
+    }
 
     // Wheel Skill Picker Popup (long-press any satellite button, or short-press an empty satellite button)
     if (m.wheelSkillPicker !== null) {
       const picker = m.wheelSkillPicker
       const currentDesc = this.resolveWheelSlot(picker.hotkeyIndex, state.hotkeys, lang)
-      drawD2StonePanelBox(
-        ctx,
-        ctrlPnl,
-        miniPanelImg,
-        picker.x,
-        picker.y,
-        picker.width,
-        picker.height,
-        picker.side === 'right' ? '#4fc3f7' : '#ffd54f',
-        'rgba(12, 10, 8, 0.96)',
-        1.8,
-      )
+      if (hasMobileAtlas) {
+        drawMobileNineSlice(ctx, mobileAtlas, 'panel', picker, 1, 0.4)
+      } else {
+        drawD2StonePanelBox(
+          ctx,
+          ctrlPnl,
+          miniPanelImg,
+          picker.x,
+          picker.y,
+          picker.width,
+          picker.height,
+          picker.side === 'right' ? '#4fc3f7' : '#ffd54f',
+          'rgba(12, 10, 8, 0.96)',
+          1.8,
+        )
+      }
 
       const headerTitle = isZh
         ? picker.side === 'left'
@@ -3537,71 +3999,60 @@ export class TouchControlsHud {
         : picker.side === 'left'
           ? `Left Skill (${picker.keyLabel})`
           : `Right Skill (${picker.keyLabel})`
-      font.drawText(ctx, headerTitle, picker.x + 10, picker.y + 21, {
-        font: 'font6',
-        color: picker.side === 'right' ? 'blue' : 'gold',
-      })
+      drawMobileLabel(headerTitle, picker.x + 10, picker.y + 21, picker.side === 'right' ? 'blue' : 'gold', 'left')
 
-      drawD2StoneButton(
-        ctx,
-        btnMediumImg,
-        levelSocketImg,
-        picker.clearBtn.x,
-        picker.clearBtn.y,
-        picker.clearBtn.width,
-        picker.clearBtn.height,
-        false,
-        '#ef9a9a',
-        'rgba(54, 24, 20, 0.95)',
-        1.2,
-      )
-      font.drawText(
-        ctx,
-        isZh ? '清空' : 'Clear',
-        Math.round(picker.clearBtn.x + picker.clearBtn.width / 2),
-        picker.clearBtn.y + 16,
-        {
-          font: 'font6',
-          color: 'red',
-          align: 'center',
-        },
-      )
+      if (hasMobileAtlas) {
+        drawMobileNineSlice(ctx, mobileAtlas, 'key', picker.clearBtn, 1, 0.36)
+      } else {
+        drawD2StoneButton(
+          ctx,
+          btnMediumImg,
+          levelSocketImg,
+          picker.clearBtn.x,
+          picker.clearBtn.y,
+          picker.clearBtn.width,
+          picker.clearBtn.height,
+          false,
+          '#ef9a9a',
+          'rgba(54, 24, 20, 0.95)',
+          1.2,
+        )
+      }
+      drawMobileLabel(isZh ? '清空' : 'Clear', picker.clearBtn.x + picker.clearBtn.width / 2, picker.clearBtn.y + 16, 'red')
 
-      drawD2StoneButton(
-        ctx,
-        btnMediumImg,
-        levelSocketImg,
-        picker.closeBtn.x,
-        picker.closeBtn.y,
-        picker.closeBtn.width,
-        picker.closeBtn.height,
-        false,
-        '#c7a158',
-        'rgba(32, 26, 20, 0.95)',
-        1.2,
-      )
-      font.drawText(
-        ctx,
-        isZh ? '关闭' : 'Close',
-        Math.round(picker.closeBtn.x + picker.closeBtn.width / 2),
-        picker.closeBtn.y + 16,
-        {
-          font: 'font6',
-          color: 'gold',
-          align: 'center',
-        },
-      )
+      if (hasMobileAtlas) {
+        drawMobileNineSlice(ctx, mobileAtlas, 'key', picker.closeBtn, 1, 0.36)
+      } else {
+        drawD2StoneButton(
+          ctx,
+          btnMediumImg,
+          levelSocketImg,
+          picker.closeBtn.x,
+          picker.closeBtn.y,
+          picker.closeBtn.width,
+          picker.closeBtn.height,
+          false,
+          '#c7a158',
+          'rgba(32, 26, 20, 0.95)',
+          1.2,
+        )
+      }
+      drawMobileLabel(isZh ? '关闭' : 'Close', picker.closeBtn.x + picker.closeBtn.width / 2, picker.closeBtn.y + 16, 'gold')
 
       for (const cell of picker.cells) {
         const isSelected = currentDesc.skillId === cell.skillId
-        ctx.fillStyle = isSelected ? 'rgba(68, 52, 22, 0.96)' : 'rgba(22, 18, 14, 0.94)'
-        ctx.fillRect(cell.x, cell.y, cell.width, cell.height)
-        if (isD2ImgReady(levelSocketImg)) {
-          ctx.drawImage(levelSocketImg, 0, 0, 35, 36, cell.x, cell.y, cell.width, cell.height)
+        if (hasMobileAtlas) {
+          drawMobileNineSlice(ctx, mobileAtlas, isSelected ? 'pressed' : 'key', cell, 1, 0.35)
+        } else {
+          ctx.fillStyle = isSelected ? 'rgba(68, 52, 22, 0.96)' : 'rgba(22, 18, 14, 0.94)'
+          ctx.fillRect(cell.x, cell.y, cell.width, cell.height)
+          if (isD2ImgReady(levelSocketImg)) {
+            ctx.drawImage(levelSocketImg, 0, 0, 35, 36, cell.x, cell.y, cell.width, cell.height)
+          }
+          ctx.strokeStyle = isSelected ? '#ffd54f' : cell.isAura ? '#4fc3f7' : '#6c5834'
+          ctx.lineWidth = isSelected ? 2 : 1.2
+          ctx.strokeRect(cell.x, cell.y, cell.width, cell.height)
         }
-        ctx.strokeStyle = isSelected ? '#ffd54f' : cell.isAura ? '#4fc3f7' : '#6c5834'
-        ctx.lineWidth = isSelected ? 2 : 1.2
-        ctx.strokeRect(cell.x, cell.y, cell.width, cell.height)
         drawSkillSlotIcon(
           Math.round(cell.x + cell.width / 2),
           Math.round(cell.y + cell.height / 2 - 4),
@@ -3611,24 +4062,10 @@ export class TouchControlsHud {
           false,
         )
         if (cell.isAura) {
-          font.drawText(ctx, isZh ? '光环' : 'AURA', cell.x + cell.width - 2, cell.y + 10, {
-            font: 'font6',
-            color: 'blue',
-            align: 'right',
-          })
+          drawMobileLabel(isZh ? '光环' : 'AURA', cell.x + cell.width - 2, cell.y + 10, 'blue', 'right')
         }
         const cellLabel = (isZh ? cell.nameZh || cell.name : cell.name).slice(0, isZh ? 4 : 7)
-        font.drawText(
-          ctx,
-          cellLabel,
-          Math.round(cell.x + cell.width / 2),
-          cell.y + cell.height - 3,
-          {
-            font: 'font6',
-            color: isSelected ? 'gold' : 'white',
-            align: 'center',
-          },
-        )
+        caption(cell, cellLabel, isSelected ? 'gold' : 'white', cell.height - 4)
       }
     }
 

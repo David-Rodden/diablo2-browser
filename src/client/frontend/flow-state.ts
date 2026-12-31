@@ -216,6 +216,17 @@ export interface PopupModalState {
   readonly strId?: number | undefined
 }
 
+export type FrontendConfirmKind = 'delete_character' | 'convert_expansion' | 'hardcore_create'
+
+export type FrontendConfirmFocus = 'cancel' | 'confirm'
+
+export interface FrontendConfirmDialogState {
+  readonly kind: FrontendConfirmKind
+  readonly targetName: string
+  readonly isHardcore?: boolean | undefined
+  focusedButton: FrontendConfirmFocus
+}
+
 export interface LobbyGameEntry {
   readonly name: string
   readonly description: string
@@ -300,6 +311,8 @@ export interface BnetFlowState {
   /** Character selection scroll offset in roster entries (`D2Launch.dll` `0x6fa65ed4`, steps by 2 per row via `0x6fa4c250`). */
   charSelectScrollOffset?: number | undefined
   deleteConfirmOpen: boolean
+  /** Active front-end confirmation dialog (`D2Launch.dll` `0x6fa4a410` delete / `0x6fa4a590` convert / `0x6fa547a0` hardcore). */
+  confirmDialog?: FrontendConfirmDialogState | null | undefined
 
   // Stage 5: Battle.net Lobby & Create/Join Game Room
   lobbySubPanel: 'create' | 'join' | 'channel' | 'ladder'
@@ -307,6 +320,8 @@ export interface BnetFlowState {
   channelName: string
   chatMessages: string[]
   chatEntries: LobbyChatEntry[]
+  /** Scrollback offset in wrapped visual lines from the bottom (`0` = latest messages). */
+  lobbyChatScroll?: number | undefined
   chatInput: string
   gameName: string
   gamePassword: string
@@ -751,6 +766,9 @@ export const CANONICAL_D2LAUNCH_TBL_BY_ID: Readonly<Record<number, string>> = {
   5103: 'CANCEL',
   5150: 'CREATE GAME',
   5151: 'JOIN GAME',
+  5163: 'Are you sure that you want to delete this character? Take note: this will delete all versions of this Character.',
+  5166: 'YES',
+  5167: 'NO',
   5171: 'Connecting to Battle.net',
   5172: 'Querying gateway',
   5173: 'Connecting to the fastest server',
@@ -791,6 +809,7 @@ export const CANONICAL_D2LAUNCH_TBL_BY_ID: Readonly<Record<number, string>> = {
   5269: 'Game Name',
   5271: 'Password',
   5275: 'Game Name Players',
+  5303: 'WARNING: Once a Hardcore character dies, it cannot be played again. Are you sure you wish to create a Hardcore character?',
   5334: 'Gem Activated',
   5335: 'Gem Deactivated',
   5336: 'Perfect Gem Activated',
@@ -804,6 +823,8 @@ export const CANONICAL_D2LAUNCH_TBL_BY_ID: Readonly<Record<number, string>> = {
   11133: 'Expires in %d days',
   11134: 'Character Expired',
   22731: 'EXPANSION CHARACTER',
+  22734: 'Warning:  Once you convert a character to expansion, you cannot play it in original Diablo II games.',
+  22736: 'Are you sure you wish to continue?',
 }
 
 export const CANONICAL_D2LAUNCH_CHI_TBL_BY_ID: Readonly<Record<number, string>> = {
@@ -821,6 +842,9 @@ export const CANONICAL_D2LAUNCH_CHI_TBL_BY_ID: Readonly<Record<number, string>> 
   5103: '取消',
   5150: '創造遊戲',
   5151: '加入遊戲',
+  5163: '你確定真的要刪除這個人物嗎？注意：這會刪除掉這個人物的所有版本。',
+  5166: '是',
+  5167: '否',
   5171: '連接到Battle.net',
   5172: '查詢通訊閘',
   5173: '連接到最快速的伺服器',
@@ -861,6 +885,7 @@ export const CANONICAL_D2LAUNCH_CHI_TBL_BY_ID: Readonly<Record<number, string>> 
   5269: '遊戲名稱',
   5271: '密碼',
   5275: '遊戲名稱 玩者',
+  5303: '警告：如果你的專家級人物死亡，就無法再次使用這個人物。你確定要創造的是專家級人物嗎？',
   5334: '寶石啟用',
   5335: '寶石停用',
   5336: '完美的寶石啟用',
@@ -874,6 +899,8 @@ export const CANONICAL_D2LAUNCH_CHI_TBL_BY_ID: Readonly<Record<number, string>> 
   11133: '在 %d 天內失效',
   11134: '人物失效',
   22731: '資料片人物',
+  22734: '警告：當你轉換了你的人物之後，這個人物就只能出現在資料片中。',
+  22736: '你確定要繼續嗎？',
 }
 
 const DEFAULT_CHI_TERMS_OF_USE_TEXT = [
@@ -978,6 +1005,9 @@ export const CANONICAL_FRONTEND_STRINGS_CHI: Readonly<Record<string, any>> = {
   '5103': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[5103]!,
   '5150': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[5150]!,
   '5151': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[5151]!,
+  '5163': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[5163]!,
+  '5166': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[5166]!,
+  '5167': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[5167]!,
   '5171': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[5171]!,
   '5172': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[5172]!,
   '5173': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[5173]!,
@@ -1018,6 +1048,7 @@ export const CANONICAL_FRONTEND_STRINGS_CHI: Readonly<Record<string, any>> = {
   '5269': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[5269]!,
   '5271': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[5271]!,
   '5275': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[5275]!,
+  '5303': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[5303]!,
   '5334': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[5334]!,
   '5335': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[5335]!,
   '5336': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[5336]!,
@@ -1027,6 +1058,8 @@ export const CANONICAL_FRONTEND_STRINGS_CHI: Readonly<Record<string, any>> = {
   '11133': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[11133]!,
   '11134': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[11134]!,
   '22731': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[22731]!,
+  '22734': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[22734]!,
+  '22736': CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[22736]!,
   chooseClassTitle: '選擇英雄的職業',
   characterName: '人物名稱',
   expansionCharacter: CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[22731]!,
@@ -1036,6 +1069,7 @@ export const CANONICAL_FRONTEND_STRINGS_CHI: Readonly<Record<string, any>> = {
   createNewCharacter: '創造新人物',
   convertToExpansion: '轉換為資料片人物',
   deleteCharacter: '刪除人物',
+  confirmDelete: '確認刪除',
   classes: {
     am: {
       name: CANONICAL_D2LAUNCH_CHI_TBL_BY_ID[4011]!,
@@ -1280,12 +1314,14 @@ export function createInitialFlowState(initialRoster: RosterCharacter[] = []): B
     selectedSlotIndex: 0,
     charSelectScrollOffset: 0,
     deleteConfirmOpen: false,
+    confirmDialog: null,
 
     lobbySubPanel: 'create',
     gemActivated: false,
     channelName: '',
     chatMessages: [],
     chatEntries: [],
+    lobbyChatScroll: 0,
     chatInput: '',
     gameName: '',
     gamePassword: '',
@@ -1416,6 +1452,7 @@ export function openPopupModal(
   }
   state.popupModal = modal
   state.popup = modal
+  closeConfirmDialog(state)
   return state
 }
 
@@ -1448,6 +1485,8 @@ export function openTermsOfUse(state: BnetFlowState): BnetFlowState {
   state.termsScrollOffset = 0
   state.popupModal = null
   state.popup = null
+  closeConfirmDialog(state)
+  state.singlePlayerDifficultyDialogOpen = false
   state.loginError = null
   state.activeInput = null
   return state
@@ -1479,6 +1518,8 @@ export function agreeTermsOfUse(state: BnetFlowState): BnetFlowState {
   state.accountVerifyPassword = ''
   state.popupModal = null
   state.popup = null
+  closeConfirmDialog(state)
+  state.singlePlayerDifficultyDialogOpen = false
   state.loginError = null
   state.activeInput = 'accountName'
   return state
@@ -1493,6 +1534,8 @@ export function returnToBnetLogin(state: BnetFlowState): BnetFlowState {
   state.stageTicks = 0
   state.popupModal = null
   state.popup = null
+  closeConfirmDialog(state)
+  state.singlePlayerDifficultyDialogOpen = false
   state.loginError = null
   state.activeInput = state.accountName ? 'accountPassword' : 'accountName'
   return state
@@ -1818,6 +1861,8 @@ export function clickSinglePlayerButton(state: BnetFlowState): void {
   state.onlineConnected = false
   state.popupModal = null
   state.popup = null
+  closeConfirmDialog(state)
+  state.singlePlayerDifficultyDialogOpen = false
   state.loginError = null
   state.lastError = null
   state.stageTicks = 0
@@ -1884,6 +1929,8 @@ export function submitBattleNetLogin(state: BnetFlowState): boolean {
  * Enter Stage 3 (`char_create`) and reset all 7 classes to campfire back idle (`nu1`).
  */
 export function enterCharCreate(state: BnetFlowState): void {
+  closeConfirmDialog(state)
+  state.singlePlayerDifficultyDialogOpen = false
   state.stage = 'char_create'
   state.stageTicks = 0
   state.hoveredClass = null
@@ -2015,6 +2062,7 @@ export function submitCharacterCreate(
   state.roster = [newChar, ...state.roster]
   state.selectedSlotIndex = 0
   state.charSelectScrollOffset = 0
+  closeConfirmDialog(state)
   state.stageTicks = 0
   state.activeInput = null
   if (state.playMode === 'single') {
@@ -2296,6 +2344,7 @@ export function confirmCharacterSelect(state: BnetFlowState): boolean {
   if (state.stage !== 'char_select') return false
   const selected = state.roster[state.selectedSlotIndex]
   if (!selected) return false
+  closeConfirmDialog(state)
   if (state.playMode === 'single') {
     if (!isDifficultyUnlocked(selected, state.difficulty)) {
       state.difficulty = 'normal'
@@ -2364,10 +2413,164 @@ export const SINGLE_PLAYER_DIFFICULTY_DIALOG_113C = {
  *
  * Returns `true` when the dialog was opened (the caller must NOT start the game yet).
  */
+/**
+ * Authentic 1.13c `D2Launch.dll` confirmation popup layout (`0x6fa63740..0x6fa637d0` delete,
+ * `0x6fa63800..0x6fa63890` convert to expansion, `0x6fa63590..0x6fa63620` hardcore warning):
+ * `PopUpOKCancel2.dc6` (`264x176`) at `(268, 174)` with two `96x32` `CancelButtonBlank.dc6`
+ * buttons at `(281, 305)` (Cancel/No, `VK_ESCAPE`) and `(421, 305)` (Confirm/Yes, no `VK_RETURN`).
+ */
+export const CHAR_CONFIRM_DIALOG_113C = {
+  frame: { x: 268, y: 174, w: 264, h: 176 },
+  cancelButton: { x: 281, y: 305, w: 96, h: 32 },
+  confirmButton: { x: 421, y: 305, w: 96, h: 32 },
+} as const
+
+/** Close any active front-end confirmation dialog and reset `deleteConfirmOpen`. */
+export function closeConfirmDialog(state: BnetFlowState): void {
+  state.confirmDialog = null
+  state.deleteConfirmOpen = false
+}
+
+/**
+ * Keep `state.confirmDialog` and `state.deleteConfirmOpen` strictly consistent with the current
+ * stage and selected roster slot. Automatically resets if the stage changed, the selected slot
+ * changed, or the target character is no longer eligible.
+ */
+export function syncConfirmDialogState(state: BnetFlowState): FrontendConfirmDialogState | null {
+  const dialog = state.confirmDialog ?? null
+  if (!dialog) {
+    state.deleteConfirmOpen = false
+    return null
+  }
+  if (dialog.kind === 'delete_character' || dialog.kind === 'convert_expansion') {
+    if (state.stage !== 'char_select') {
+      closeConfirmDialog(state)
+      return null
+    }
+    const selected = state.roster[state.selectedSlotIndex]
+    if (
+      !selected ||
+      selected.name !== dialog.targetName ||
+      (dialog.kind === 'convert_expansion' && selected.isExpansion)
+    ) {
+      closeConfirmDialog(state)
+      return null
+    }
+    state.deleteConfirmOpen = dialog.kind === 'delete_character'
+    return dialog
+  }
+  if (
+    state.stage !== 'char_create' ||
+    !state.isHardcore ||
+    !state.selectedClass ||
+    state.charName.trim() !== dialog.targetName
+  ) {
+    closeConfirmDialog(state)
+    return null
+  }
+  state.deleteConfirmOpen = false
+  return dialog
+}
+
+/**
+ * Open the 1.13c Delete Character confirmation dialog (`D2Launch.dll` `0x6fa4a410`) for the
+ * currently selected character on `char_select`. Default focus is `'cancel'`.
+ */
+export function openDeleteCharacterConfirm(state: BnetFlowState): boolean {
+  if (state.stage !== 'char_select' || state.popupModal !== null) return false
+  const selected = state.roster[state.selectedSlotIndex]
+  if (!selected) return false
+  state.singlePlayerDifficultyDialogOpen = false
+  state.activeInput = null
+  state.confirmDialog = {
+    kind: 'delete_character',
+    targetName: selected.name,
+    isHardcore: selected.isHardcore,
+    focusedButton: 'cancel',
+  }
+  state.deleteConfirmOpen = true
+  return true
+}
+
+/**
+ * Open the 1.13c Convert to Expansion confirmation dialog (`D2Launch.dll` `0x6fa4a590`) for the
+ * currently selected Classic character on `char_select`. Default focus is `'cancel'`.
+ */
+export function openConvertCharacterConfirm(state: BnetFlowState): boolean {
+  if (state.stage !== 'char_select' || state.popupModal !== null) return false
+  const selected = state.roster[state.selectedSlotIndex]
+  if (!selected || selected.isExpansion) return false
+  state.singlePlayerDifficultyDialogOpen = false
+  state.activeInput = null
+  state.confirmDialog = {
+    kind: 'convert_expansion',
+    targetName: selected.name,
+    isHardcore: selected.isHardcore,
+    focusedButton: 'cancel',
+  }
+  state.deleteConfirmOpen = false
+  return true
+}
+
+/**
+ * Open the 1.13c Hardcore character creation warning dialog (`D2Launch.dll` `0x6fa547a0`) on
+ * `char_create` when `isHardcore` is checked. Default focus is `'cancel'`.
+ */
+export function openHardcoreCreateConfirm(state: BnetFlowState): boolean {
+  if (state.stage !== 'char_create' || state.popupModal !== null) return false
+  if (!state.isHardcore || !state.selectedClass) return false
+  const trimmedName = state.charName.trim()
+  if (!isValidCharacterName(trimmedName)) return false
+  state.activeInput = null
+  state.confirmDialog = {
+    kind: 'hardcore_create',
+    targetName: trimmedName,
+    isHardcore: true,
+    focusedButton: 'cancel',
+  }
+  state.deleteConfirmOpen = false
+  return true
+}
+
+export function setConfirmDialogFocus(state: BnetFlowState, focus: FrontendConfirmFocus): void {
+  const dialog = syncConfirmDialogState(state)
+  if (!dialog) return
+  dialog.focusedButton = focus
+}
+
+export function toggleConfirmDialogFocus(state: BnetFlowState): FrontendConfirmFocus | null {
+  const dialog = syncConfirmDialogState(state)
+  if (!dialog) return null
+  dialog.focusedButton = dialog.focusedButton === 'cancel' ? 'confirm' : 'cancel'
+  return dialog.focusedButton
+}
+
+/**
+ * Select a character slot on `char_select`, ensuring scroll visibility and resetting any open
+ * character confirmation or difficulty dialog when the selection changes.
+ */
+export function selectCharSelectSlot(state: BnetFlowState, slotIndex: number): boolean {
+  if (state.roster.length === 0) {
+    closeConfirmDialog(state)
+    state.singlePlayerDifficultyDialogOpen = false
+    return false
+  }
+  const clamped = Math.max(0, Math.min(state.roster.length - 1, slotIndex))
+  const changed = state.selectedSlotIndex !== clamped
+  state.selectedSlotIndex = clamped
+  ensureCharSelectSlotVisible(state, clamped)
+  if (changed) {
+    closeConfirmDialog(state)
+    state.singlePlayerDifficultyDialogOpen = false
+  }
+  return changed
+}
+
 export function openSinglePlayerDifficultyDialog(state: BnetFlowState): boolean {
   if (state.stage !== 'char_select' || state.playMode !== 'single') return false
   const selected = state.roster[state.selectedSlotIndex]
   if (!selected) return false
+  closeConfirmDialog(state)
   state.difficulty = 'normal'
   if (!isDifficultyUnlocked(selected, 'nightmare')) {
     state.singlePlayerDifficultyDialogOpen = false
@@ -2434,10 +2637,10 @@ export function toggleChatGem(
   }
   state.chatMessages.push(text)
   state.chatEntries.push(entry)
-  if (state.chatMessages.length > 14) {
+  while (state.chatMessages.length > LOBBY_CHAT_MAX_ENTRIES) {
     state.chatMessages.shift()
   }
-  if (state.chatEntries.length > 14) {
+  while (state.chatEntries.length > LOBBY_CHAT_MAX_ENTRIES) {
     state.chatEntries.shift()
   }
   return entry
@@ -2450,7 +2653,11 @@ export interface IncomingLobbyChatEntryInput {
   readonly text: string
   readonly rawText?: string | undefined
   readonly color?: number | undefined
+  readonly channelName?: string | undefined
 }
+
+/** Max retained Battle.net lobby chat entries (matches in-game `MESSAGE_LOG_MAX_ENTRIES = 128`). */
+export const LOBBY_CHAT_MAX_ENTRIES = 128
 
 /**
  * Append a Battle.net channel message (`SID_CHATEVENT 0x0F`, `D2Multi.dll` `0x6f9ea120`) into the
@@ -2480,12 +2687,17 @@ export function appendIncomingLobbyChatMessage(
   }
   if (state.stage === 'in_game') return false
 
+  if (entry.channelName && entry.channelName.trim()) {
+    state.channelName = entry.channelName.trim()
+  }
+
   const lobbyText =
     entry.kind === 'say' && entry.from && !entry.text.startsWith('<')
       ? `<${entry.from}> ${entry.rawText ?? entry.text}`
       : entry.text
   if (!lobbyText) return false
-  if (state.chatMessages[state.chatMessages.length - 1] === lobbyText) {
+  // Only dedup consecutive identical local `say` echoes; never drop repeated BNCS `/f l` / `/help` system lines.
+  if (entry.kind === 'say' && state.chatMessages[state.chatMessages.length - 1] === lobbyText) {
     return false
   }
   const normalizedColor =
@@ -2507,12 +2719,13 @@ export function appendIncomingLobbyChatMessage(
           ? 'system'
           : 'chat',
   })
-  if (state.chatMessages.length > 14) {
+  while (state.chatMessages.length > LOBBY_CHAT_MAX_ENTRIES) {
     state.chatMessages.shift()
   }
-  if (state.chatEntries.length > 14) {
+  while (state.chatEntries.length > LOBBY_CHAT_MAX_ENTRIES) {
     state.chatEntries.shift()
   }
+  state.lobbyChatScroll = 0
   return true
 }
 
@@ -2904,6 +3117,8 @@ export function applyOnlineCharactersToFlowState(
   state.onlineConnected = true
   state.popupModal = null
   state.popup = null
+  closeConfirmDialog(state)
+  state.singlePlayerDifficultyDialogOpen = false
   state.roster = characters.map((ch) => charSummaryToRosterCharacter(ch))
   const preservedIdx = options?.preserveSelectedName
     ? state.roster.findIndex(
@@ -3263,7 +3478,8 @@ export function returnToLoginAfterSessionLoss(state: BnetFlowState, reason: stri
   state.roster = []
   state.selectedSlotIndex = 0
   state.charSelectScrollOffset = 0
-  state.deleteConfirmOpen = false
+  closeConfirmDialog(state)
+  state.singlePlayerDifficultyDialogOpen = false
   state.charCreateError = null
   state.createGameError = null
   state.realmGames = []

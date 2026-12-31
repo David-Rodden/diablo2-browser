@@ -89,24 +89,46 @@ Same entry check (`pGame != 0`, `pUnit != 0`, `unitType in {0, 1}`, `dwGroupIdx 
 
 ## 3. `SUNIT_FreeUnit` (`D2Game:0x6FD020A0`) & `PLAYER_DestroyPlayerUnitResources` (`D2Game:0x6FC587E0`)
 
-### 3.1 `SUNIT_FreeUnit` (`0x6FD020A0..0x6FD021CE`)
+### 3.1 `SUNIT_FreeUnit` (`0x6FD020A0..0x6FD021CE`, 303 B; jump table `0x6FD021D0`, 24 B)
 
-1. Asserts `pGame != 0` (`SUnit.cpp:0x5A`), `pUnit != 0` (`0x5D`), `[pUnit] < 6` (`0x62`).
-2. `0x6FD020DD`: `SUNIT_DeactivateAndRemoveUnit(pGame, pUnit, 0)` (`0x6FD00C80`) — cancels player interaction (`0x6FD00BF0`), removes path collision (`D2Common.#10505`), removes from room (`D2Common.#11016`), unlinks from `pGame` unit hash (`pGame + 0x1120/0x1320/0x1520/0x1720`).
-3. `0x6FD020E2..0x6FD020EE`: if `[pUnit + 0x74] != 0`, `QUESTS_FreeUnitQuestChain` (`0x6FC53FF0`) and zero `[pUnit + 0x74]`.
-4. Switch `[pUnit]` via jump table `0x6FD021D0`:
-   - **`case 0` (`UNIT_PLAYER`, `0x6FD02104..0x6FD0213D`)**:
-     1. `0x6FD02106`: `SUBPARTY_ClearUnitBucketList(pGame, pUnit)` (`0x6FD0FD40`)
-     2. `0x6FD0210F`: `PLAYER_DestroyPlayerTownPortalPair(pUnit, pGame)` (`0x6FC586F0`) — asserts `pPlayerData != 0` (`Player.cpp:0x25C`)
-     3. `0x6FD02117`: `PARTY_LeavePartyForPlayer(pUnit, pGame)` (`0x6FCBC840`)
-     4. `0x6FD02120`: `PLAYER_DestroyPlayerUnitResources(pGame, pUnit)` (`0x6FC587E0`)
-     5. `0x6FD02125..0x6FD0213A`: if `[pUnit + 0x2C] != 0`, `D2Common.#10692` (`PATH_FreeDynamicPath`) and zero `[pUnit + 0x2C]`.
-   - **`case 1` (`UNIT_MONSTER`, `0x6FD0213F`)**: `0x6FD0FC60` -> `#10692` -> `0x6FCCFB90` (`MONSTER_DestroyMonsterUnit`).
-   - **`case 2` (`UNIT_OBJECT`, `0x6FD02160`)**: `0x6FC4EE60` -> `#10234` -> free `[pUnit+0x14]`.
-   - **`case 3` (`UNIT_MISSILE`, `0x6FD02185`)**: `#10692` -> `0x6FC8F880`.
-   - **`case 4` (`UNIT_ITEM`, `0x6FD021A1`)**: `0x6FC30700` -> `#11095` -> `#10234`.
-   - **`case 5` (`UNIT_TILE`, `0x6FD021B0`)**: `#10234`.
-5. Common tail (`0x6FD021B6..0x6FD021CE`): `0x6FC57220` (`QUESTS_FreeUnitQuestChain`), `0x6FC99FE0` (`UNIT_FreeEventNotifyList`), `D2Common.#10124` (`UNITS_FreeUnit`).
+Calling convention: custom/fastcall `ecx = pGame` (`edi`), `edx = pUnit` (`esi`), `ret` (0 stack bytes popped).
+
+1. Prologue & asserts (`0x6FD020A0..0x6FD020D9`): `edi = ecx` (`pGame`), `esi = edx` (`pUnit`), `ebp = 0`; asserts `pGame != 0` (`SUnit.cpp:0x5A`, line 90), `pUnit != 0` (`0x5D`, line 93), and signed `[pUnit] < 6` (`0x62`, line 98) via `Fog.#10265` (`0x6FC2A2DA`) + `Fog.#10024` (`0x6FC2A2C2`).
+2. `0x6FD020DD`: `SUNIT_DeactivateAndRemoveUnit(pGame, pUnit, 0)` (`0x6FD00C80`, `edi = pGame`, `eax = pUnit`, `[esp+4] = 0`) — cancels player interaction (`0x6FD00BF0`), removes path collision (`D2Common.#10505`; for `dwUnitType` `0..3` at `0x6FD00CB4`, `case 3` jumps to `0x6FD00CC8`), removes from room (`D2Common.#11016`), and unlinks from the `pGame` server-unit hash (`0x6FD002A0`, offsets `0x1120`/`0x1320`/`0x1520`/`0x1920`/`0x1720`/`0x1B20` for types `0..5`).
+3. `0x6FD020E2..0x6FD020EE`: if `[pUnit + 0x74] != 0`, calls `0x6FC53FF0` (`edi = pGame`, `edx = [pUnit + 0x74]`, `QUESTS_FreeUnitQuestChain`) and zeroes `[pUnit + 0x74]`.
+4. Switch unsigned `[pUnit]` (`cmp eax, 5; ja 0x6fd021b6`) via jump table `0x6FD021D0` (`0 -> 0x6FD02104`, `1 -> 0x6FD0213F`, `2 -> 0x6FD02160`, `3 -> 0x6FD02185`, `4 -> 0x6FD021A1`, `5 -> 0x6FD021B0`). Exact native register/stack ABIs (verified from each callee prologue):
+
+| `dwUnitType` | Label VA | Native `D2Game.dll` calls & exact register/stack ABI |
+|---|---|---|
+| `0` (`UNIT_PLAYER`) | `0x6FD02104` | `0x6FD02106`: `0x6FD0FD40` (`SUBPARTY_ClearUnitBucketList`, `edi = pGame`, `eax = pUnit`); `0x6FD0210F`: `0x6FC586F0` (`PLAYER_DestroyPlayerTownPortalPair`, `eax = pUnit`, `ebx = pGame` — asserts `pPlayerData != 0` at `Player.cpp:0x25C`); `0x6FD02117`: `0x6FCBC840` (`PARTY_LeavePartyForPlayer`, `eax = pUnit`, `[esp+4] = pGame`); `0x6FD02120`: `0x6FC587E0` (`PLAYER_DestroyPlayerUnitResources`, `eax = pUnit`, `ecx = pGame`); `0x6FD02125..0x6FD0213A`: if `[esi+0x2C] != 0`, `0x6FC2A58C` -> `D2Common.#10692` (`0x6FD84DC0`, `PATH_FreeDynamicPath`, `stdcall([edi+0x1C], [esi+0x2C])`) and `[esi+0x2C] = 0`. |
+| `1` (`UNIT_MONSTER`) | `0x6FD0213F` | `0x6FD0FC60` (`SUBPARTY_UnlinkUnitFromBucket`, `edi = pGame`, `esi = pUnit`); if `[esi+0x2C] != 0`, `D2Common.#10692([edi+0x1C], [esi+0x2C])` and `[esi+0x2C] = 0`; `0x6FCCFB90` (`MONSTER_DestroyMonsterUnit`, `esi = pUnit`, `[esp+4] = pGame`). |
+| `2` (`UNIT_OBJECT`) | `0x6FD02160` | `0x6FC4EE60` (`OBJECT_DestroyObjectUnit`, `eax = pGame`, `esi = pUnit`); `0x6FC2A5BC` -> `D2Common.#10234` (`0x6FD7F3E0`, `stdcall(pUnit)`); `0x6FC2A2EC` -> `Fog.#10046(ecx=[edi+0x1C], edx=[esi+0x14], "..\\Source\\D2Game\\UNIT\\SUnit.cpp", 0xA5, 0)` (does not zero `[esi+0x14]`). |
+| `3` (`UNIT_MISSILE`) | `0x6FD02185` | If `[esi+0x2C] != 0`, `D2Common.#10692([edi+0x1C], [esi+0x2C])` and `[esi+0x2C] = 0`; `0x6FD02199`: `push edi; call 0x6FC8F880` (`MISSILE_DestroyDataAndEvents`, **`esi = pUnit` (missile), `[esp+4] = edi = pGame`**). |
+| `4` (`UNIT_ITEM`) | `0x6FD021A1` | `0x6FC30700` (`edi = pGame`, `esi = pUnit`); `0x6FC2A652` -> `D2Common.#11095` (`0x6FD7A5C0`, `stdcall([edi+0x1C], pUnit)`); `D2Common.#10234(pUnit)`. |
+| `5` (`UNIT_TILE`) | `0x6FD021B0` | Shares tail of `case 4`: `D2Common.#10234(pUnit)`. |
+
+5. Common tail (`0x6FD021B6..0x6FD021CE`): `0x6FD021B8`: `0x6FC57220` (`edi = pGame`, `ebx = pUnit` — frees `[pUnit+0x90]` chain via `+0x1C`, zeroes `[pUnit+0x90]`); `0x6FD021BF`: `0x6FC99FE0` (`edi = pUnit` — frees `[pUnit+0xEC]` list via `+0x00`, zeroes `[pUnit+0xEC]` and `[pUnit+0xF0]`); `0x6FD021C5`: `0x6FC2A5CE` -> `D2Common.#10124` (`0x6FD83990`, `UNITS_FreeUnit(pUnit)` — frees statlist/skilllist, writes `dwUnitType = 6`, `dwUnitId = 0xFFFFFFFF`, frees `pUnit`).
+
+#### `case 3` (`UNIT_MISSILE`) Teardown Chain & Issue `#2220` (`pGame + 0xDC` Alias)
+
+- **`MISSILE_DestroyDataAndEvents` (`D2Game:0x6FC8F880..0x6FC8F896`, 23 B; `esi = pMissile`, `[esp+4] = pGame`, `ret 4`)** — sole direct xref in `D2Game.dll` is `0x6FD0219A`:
+  ```asm
+  6fc8f880: test   esi, esi                 ; pMissile == 0 -> early return
+  6fc8f882: je     0x6fc8f894
+  6fc8f884: push   esi
+  6fc8f885: call   0x6fc2b0e4               ; jmp [0x6fd18b2c] -> D2Common.#10178 (0x6FDBA350)
+  6fc8f88a: mov    eax, [esp+4]             ; pGame (pushed at 0x6FD02199)
+  6fc8f88e: push   esi                      ; pMissile
+  6fc8f88f: call   0x6fcae880               ; EVENT_RemoveUnitEvents(eax=pGame, [esp+4]=pMissile)
+  6fc8f894: ret    4
+  ```
+- **`MISSILE_FreeMissileData` (`D2Common.#10178`, `D2Common:0x6FDBA350..0x6FDBA380`, 49 B; `stdcall(pMissile)`)**: returns immediately if `pMissile == 0`, `[pMissile] != 3` (`UNIT_MISSILE`), or `[pMissile + 0x14] == 0`; otherwise frees `[pMissile + 0x14]` via `Fog.#10046` (`ecx = [pMissile + 8]`, `edx = [pMissile + 0x14]`, `"..\\Source\\D2Common\\UNITS\\Missile.cpp"`, line `0x3E`, `0`) and zeroes `[pMissile + 0x14]`.
+- **`EVENT_RemoveUnitEvents` (`D2Game:0x6FCAE880..0x6FCAE8BB`, 60 B; `eax = pGame`, `[esp+4] = pUnit`, `ret 4`)**: returns immediately if `pUnit == 0`; walks `eax = [pUnit + 0xDC]` (`pEventFirst`) saving `esi = [eax + 0x24]` (`pUnitNext`), calls `0x6FCAE6F0` (`EVENT_FreeNode(eax=pNode, edi=pGame)`), writes `[eax + 8] = 0` (`pNode->pUnit = 0`, including when `EVENT_FLAG_FIRING` `0x01` defers the free via `EVENT_FLAG_DEFERRED_FREE` `0x08`), and writes `[pUnit + 0xDC] = 0`.
+- **MPQ / table provenance**: `SUNIT_FreeUnit` `case 3`, `0x6FC8F880`, `D2Common.#10178`, `0x6FCAE880`, and `ROOM_DeactivateAnyUnitInRoom` `case 3` perform **zero** `sgptDataTables` / MPQ reads. Upstream caller `MISSILE_DispatchFrameTick` (`D2Game:0x6FC5E3F0`) reads `Missiles.bin` `+0x05` against byte offsets `0x08` and `0x0C` into `gdwBitMasks` (`u32[]` at `[0x6FD18BE0]`) — masks `0x04` (bit 2, `gdwBitMasks[2]`, `0x6FC5E4CB..0x6FC5E4D6`) and `0x08` (bit 3, `gdwBitMasks[3]`, `0x6FC5E484..0x6FC5E494`) — and dispatches `wSrvDoFunc` (`+0x0C`) via table `0x6FD2D970`, calling `SUNIT_FreeUnit` (`0x6FD020A0`) when it returns `2` (`0x6FC5E4E2..0x6FC5E4FE`).
+- **Idle-room deactivation & `pGame + 0xDC` root cause (`#2220`)**:
+  - `GAME_DeactivateUnusedRoomsTick` (`D2Game:0x6FC4CF30..0x6FC4CFC8`, 153 B, `stdcall(pGame)`) walks `pGame + 0xBC[0..4]` for rooms with `idleCount > 10` (`cmp eax, 0xa; jle`) and `canFree != 0`, walks `pRoom + 0x74` via `[esi + 0xE8]`, pushes `pGame`, and calls `ROOM_DeactivateAnyUnitInRoom` (`D2Game:0x6FC409B0`, jump table `0x6FC40B18`, `esi = pUnit`, `[esp+4] = pGame`). Its `case 3` (`0x6FC40A81`, shared tail; `cmp edi, 4; je 0x6fc40a91` skips only `dwUnitType == 4` `UNIT_ITEM`) skips serialization and unconditionally calls `SUNIT_FreeUnit(pGame, pUnit)` (`0x6FD020A0`).
+  - Per `MONREG_FindOrAllocActRoomNode` (`D2Game:0x6FC3E96A`: `mov esi, [ebp + ecx*4 + 0xd8]`), `pGame + 0xD8` is the 5-element per-act inactive-room node list head array (`pMonRegRoomNodes[0..4]`), so **`pGame + 0xDC` is Act 2 (`nAct = 1`) `pMonRegRoomNodes[1]`**.
+  - Passing swapped `(m, pGame, pUnit)` to `MISSILE_DestroyDataAndEvents113c` in `SUNIT_FreeUnit113c` (`src/server/game/replay-final11-113c.ts`, `case 3`) skipped freeing `pUnit + 0x14` (and zeroed `pGame + 0x14` whenever `*(u32*)(pGame + 0x00) === 3`) and invoked `EVENT_RemoveUnitEvents113c(m, pUnit, pGame)`, reading `pGame + 0xDC` (`pMonRegRoomNodes[1]`) instead of `pUnit->pEventFirst`. When `pGame + 0xDC !== 0`, `EVENT_FreeNode113c` dereferenced `*(u32*)(pUnit + 0xB8)` (`0`), throwing `SparseMemory113c: NULL base` (or corrupting `cur + 0x02 |= 0x08`, `cur + 0x08 = 0`, and `pGame + 0xDC = 0` if `*(u8*)(cur + 0x02) & 0x01` was set); when `0`, it leaked `pUnit + 0xDC` pointing at the freed missile. Fixed in `#2220` by calling `MISSILE_DestroyDataAndEvents113c(m, pUnit, pGame)`.
 
 ### 3.2 `PLAYER_DestroyPlayerUnitResources` (`0x6FC587E0..0x6FC5884F`)
 

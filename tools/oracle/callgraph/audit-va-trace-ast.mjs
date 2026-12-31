@@ -191,8 +191,10 @@ const DYNAMIC_LOAD_NAMES = new Set([
   'createRunnableDevEnvironment',
   'moduleRunner',
 ])
-/** Builtin modules that expose a loader, evaluator, or runtime flag hook. */
-const BANNED_BUILTIN_MODULES = new Set(['module', 'vm', 'inspector', 'repl', 'v8'])
+/** Builtin modules that expose a loader, evaluator, test-mocking, SEA, or runtime flag hook. */
+const BANNED_BUILTIN_MODULES = new Set(['module', 'vm', 'inspector', 'repl', 'v8', 'test', 'sea'])
+/** Explicit allowlist of `node:`-scheme-only builtins permitted outside `BANNED_BUILTIN_MODULES`. */
+const ALLOWED_NODE_SCHEME_ONLY_BUILTINS = new Set(['node:sqlite'])
 /** Third-party dynamic loader / transpiler packages forbidden even when listed in devDependencies. */
 const BANNED_LOADER_PACKAGES = new Set([
   'tsx',
@@ -1253,6 +1255,30 @@ function auditDynamicCode(ts, sf, relFile, role, constStrings, addViolationRaw, 
     return staticMemberName(callee) === 'bind'
   }
 
+  function isNodeSqliteGetBuiltinCallExpr(expr, checkShadow = true) {
+    if (!expr || !ts.isCallExpression(expr) || expr.questionDotToken) return false
+    const prop = expr.expression
+    if (!ts.isPropertyAccessExpression(prop) || prop.questionDotToken) return false
+    if (prop.name.text !== 'getBuiltinModule') return false
+    if (!ts.isIdentifier(prop.expression) || prop.expression.text !== 'process') return false
+    if (checkShadow && declaredNames.has('process')) return false
+    if (expr.arguments.length !== 1) return false
+    const arg = expr.arguments[0]
+    if (!ts.isStringLiteral(arg)) return false
+    return arg.text === 'node:sqlite'
+  }
+
+  function isSafeNodeSqliteBuiltinCall(identNode) {
+    if (relFile !== 'realm-server/storage/sqlite-storage.ts') return false
+    const prop = identNode.parent
+    if (!prop || !ts.isPropertyAccessExpression(prop) || prop.name !== identNode || prop.questionDotToken) {
+      return false
+    }
+    const call = prop.parent
+    if (!call || !ts.isCallExpression(call) || call.expression !== prop) return false
+    return isNodeSqliteGetBuiltinCallExpr(call, true)
+  }
+
   function isVitestExpectImportSpecifier(n) {
     if (!ts.isImportSpecifier(n)) return false
     const imported = (n.propertyName ?? n.name).text
@@ -1270,7 +1296,12 @@ function auditDynamicCode(ts, sf, relFile, role, constStrings, addViolationRaw, 
     const isNodeScheme = spec.startsWith('node:')
     const bare = isNodeScheme ? spec.slice(5) : spec
     const builtinRoot = normalizeBuiltinSpecifier(spec)
-    return NODE_BUILTIN_MODULES.has(bare) || (isNodeScheme && NODE_BUILTIN_MODULES.has(builtinRoot))
+    return (
+      NODE_BUILTIN_MODULES.has(bare) ||
+      (isNodeScheme &&
+        (NODE_BUILTIN_MODULES.has(builtinRoot) ||
+          (ALLOWED_NODE_SCHEME_ONLY_BUILTINS.has(spec) && NODE_BUILTIN_MODULES.has(spec))))
+    )
   }
 
   // Bindings declared anywhere in the file (used to disambiguate ambient locals, function-only names, `expect`, Node builtins, & vitest `vi`).
@@ -1343,6 +1374,9 @@ function auditDynamicCode(ts, sf, relFile, role, constStrings, addViolationRaw, 
         if (reqSpec !== null && isNodeBuiltinSpecifier(reqSpec)) {
           nodeBuiltinNamespaces.add(node.name.text)
         }
+      }
+      if (isNodeSqliteGetBuiltinCallExpr(init, false)) {
+        nodeBuiltinNamespaces.add(node.name.text)
       }
       if (
         ts.isArrowFunction(init) ||
@@ -1508,6 +1542,7 @@ function auditDynamicCode(ts, sf, relFile, role, constStrings, addViolationRaw, 
             const reqSpec = tryEvalStaticString(ts, init.arguments[0], constStrings)
             if (reqSpec !== null && isNodeBuiltinSpecifier(reqSpec)) isAliasToBuiltin = true
           }
+          if (isNodeSqliteGetBuiltinCallExpr(init, false)) isAliasToBuiltin = true
         }
         if (!isAliasToBuiltin) {
           const sc = ts.isParameter(node) ? node.parent : scopeOf(node)
@@ -1532,7 +1567,10 @@ function auditDynamicCode(ts, sf, relFile, role, constStrings, addViolationRaw, 
       ;(function scan(node) {
         if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
           const { expr: init } = unwrapParensAndCasts(ts, node.initializer)
-          if (ts.isIdentifier(init) && isNodeBuiltinIdent(init)) {
+          if (
+            (ts.isIdentifier(init) && isNodeBuiltinIdent(init)) ||
+            isNodeSqliteGetBuiltinCallExpr(init, true)
+          ) {
             const sc = scopeOf(node)
             let scopes = nodeBuiltinAliases.get(node.name.text)
             if (!scopes) nodeBuiltinAliases.set(node.name.text, (scopes = []))
@@ -1548,7 +1586,10 @@ function auditDynamicCode(ts, sf, relFile, role, constStrings, addViolationRaw, 
           ts.isIdentifier(node.left)
         ) {
           const { expr: rhs } = unwrapParensAndCasts(ts, node.right)
-          if (ts.isIdentifier(rhs) && isNodeBuiltinIdent(rhs)) {
+          if (
+            (ts.isIdentifier(rhs) && isNodeBuiltinIdent(rhs)) ||
+            isNodeSqliteGetBuiltinCallExpr(rhs, true)
+          ) {
             const sc = scopeOf(node)
             let scopes = nodeBuiltinAliases.get(node.left.text)
             if (!scopes) nodeBuiltinAliases.set(node.left.text, (scopes = []))
@@ -1566,7 +1607,9 @@ function auditDynamicCode(ts, sf, relFile, role, constStrings, addViolationRaw, 
 
   function isNodeBuiltinNamespaceExpr(raw) {
     const { expr: node } = unwrapParensAndCasts(ts, raw)
-    if (!node || !ts.isIdentifier(node) || !isValueReference(ts, node)) return false
+    if (!node) return false
+    if (isNodeSqliteGetBuiltinCallExpr(node, true)) return true
+    if (!ts.isIdentifier(node) || !isValueReference(ts, node)) return false
     if (nodeBuiltinNamespaces.has(node.text)) {
       const shadows = nodeBuiltinShadowScopes.get(node.text)
       if (!shadows || !shadows.some((s) => node.pos >= s.pos && node.end <= s.end)) return true
@@ -1679,7 +1722,12 @@ function auditDynamicCode(ts, sf, relFile, role, constStrings, addViolationRaw, 
     const isNodeScheme = spec.startsWith('node:')
     const bare = isNodeScheme ? spec.slice(5) : spec
     const builtinRoot = normalizeBuiltinSpecifier(spec)
-    if (NODE_BUILTIN_MODULES.has(bare) || (isNodeScheme && NODE_BUILTIN_MODULES.has(builtinRoot))) {
+    if (
+      NODE_BUILTIN_MODULES.has(bare) ||
+      (isNodeScheme &&
+        (NODE_BUILTIN_MODULES.has(builtinRoot) ||
+          (ALLOWED_NODE_SCHEME_ONLY_BUILTINS.has(spec) && NODE_BUILTIN_MODULES.has(spec))))
+    ) {
       if (BANNED_BUILTIN_MODULES.has(builtinRoot)) {
         addViolation(relFile, node, 'DYNAMIC_IMPORT', '<top-level>', `Loader/evaluator builtin module '${spec}' is forbidden in audited source files`)
       }
@@ -2431,6 +2479,15 @@ function auditDynamicCode(ts, sf, relFile, role, constStrings, addViolationRaw, 
           const p = node.parent
           const directCall = ts.isCallExpression(p) && p.expression === node && !p.questionDotToken
           if (!directCall) flagName(node, name, 'Reference to')
+        } else if (
+          name === 'getBuiltinModule' &&
+          relFile === 'realm-server/storage/sqlite-storage.ts' &&
+          !isKernel &&
+          !isVitestConfig &&
+          isSafeNodeSqliteBuiltinCall(node)
+        ) {
+          // Narrowly allow `process.getBuiltinModule('node:sqlite')` solely in sqlite-storage.ts
+          // because vite-node@2.1.9 strips `node:` from `node:sqlite` when running Vitest suites.
         } else if (!flagName(node, name, 'Reference to') && isGlobalObjectRef(node)) {
           checkGlobalFlow(node)
         }
@@ -3704,7 +3761,14 @@ function main() {
       const isNodeScheme = spec.startsWith('node:')
       const bare = isNodeScheme ? spec.slice(5) : spec
       const builtinRoot = normalizeBuiltinSpecifier(spec)
-      if (NODE_BUILTIN_MODULES.has(bare) || (isNodeScheme && NODE_BUILTIN_MODULES.has(builtinRoot))) continue
+      if (
+        NODE_BUILTIN_MODULES.has(bare) ||
+        (isNodeScheme &&
+          (NODE_BUILTIN_MODULES.has(builtinRoot) ||
+            (ALLOWED_NODE_SCHEME_ONLY_BUILTINS.has(spec) && NODE_BUILTIN_MODULES.has(spec))))
+      ) {
+        continue
+      }
       if (isRelativeSpecifier(spec)) {
         const targets = resolveRelativeSpecifier(absFile, spec)
         return targets.length === 1 ? relPosix(baseRoot, targets[0]) : spec

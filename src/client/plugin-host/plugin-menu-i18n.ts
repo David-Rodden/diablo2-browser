@@ -10,6 +10,7 @@ export type PluginMenuI18nKey =
   | 'pluginMenu.close'
   | 'pluginMenu.empty'
   | 'pluginMenu.resetAll'
+  | 'pluginMenu.confirmResetAll'
   | 'pluginMenu.corruptConfig'
   | 'pluginMenu.pluginErrorPrefix'
   | 'pluginMenu.status.active'
@@ -43,6 +44,10 @@ export const PLUGIN_MENU_I18N: Readonly<
   'pluginMenu.resetAll': {
     zh: '全部恢复默认',
     en: 'Reset All to Defaults',
+  },
+  'pluginMenu.confirmResetAll': {
+    zh: '确认将所有插件开关与配置恢复为默认值？',
+    en: 'Reset all plugin toggles and settings to their defaults?',
   },
   'pluginMenu.corruptConfig': {
     zh: '插件配置存储 (d2web.plugins.v1) 损坏，已临时回退到默认设置；修改设置或点击「全部恢复默认」后将修复存储。',

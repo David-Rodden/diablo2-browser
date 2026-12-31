@@ -783,12 +783,23 @@ describe('Item Drop Tracker Plugin (plugins/drop-tracker)', () => {
       searchInput.dispatchEvent({ type: 'input' })
       expect(container.querySelector('#d2-drops-search')).toBe(searchInput)
 
-      // Clear all drops
+      // Cancelled clearAll preserves drops; confirmed clearAll wipes them
+      let allowClear = false
+      const guardedPage = mountDropTrackerPage(container as unknown as HTMLElement, {
+        tracker: page.tracker,
+        lang: 'zh',
+        confirmFn: () => allowClear,
+      })
       const clearBtn = container.querySelector('#d2-drops-clear-btn')!
+      clearBtn.click()
+      await new Promise((r) => setTimeout(r, 10))
+      expect(container.querySelector('#d2-drops-total-count')?.textContent).not.toBe('0')
+      allowClear = true
       clearBtn.click()
       await new Promise((r) => setTimeout(r, 10))
       expect(container.querySelector('#d2-drops-total-count')?.textContent).toBe('0')
 
+      guardedPage.destroy()
       page.destroy()
       expect(dropTrackerPlugin.id).toBe('drop-tracker')
     })

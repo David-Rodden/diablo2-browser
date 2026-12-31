@@ -30,6 +30,7 @@ import {
   type RealmClock,
   type RealmSaveReason,
   type RealmStorage,
+  type SaveCharacterD2sOptions,
 } from '../src/server-host/index.ts'
 import type { RealmLogger } from './logger.ts'
 
@@ -39,6 +40,12 @@ export interface EnqueueSaveInput {
   readonly accountName: string
   readonly d2sBytes: Uint8Array
   readonly reason: RealmSaveReason
+  /** Optional monotonic fencing epoch enforced atomically by `storage.characters.saveD2s`. */
+  readonly expectedFencingEpoch?: number | undefined
+  /** Optional active character lock token enforced alongside `expectedFencingEpoch`. */
+  readonly expectedLockToken?: string | undefined
+  /** Optional monotonic per-character save sequence number enabling retry-queue deduplication. */
+  readonly saveSeq?: number | undefined
 }
 
 export interface SaveExecutionResult {
@@ -50,6 +57,21 @@ export interface SaveExecutionResult {
   readonly backupVersionId?: string | null | undefined
   readonly summary?: RealmCharacterSummaryJson | undefined
   readonly errorMessage?: string | undefined
+  /** True when rejected atomically by storage due to `STALE_EPOCH` or `LOCK_TOKEN_MISMATCH`. */
+  readonly staleEpoch?: boolean | undefined
+  /** True when superseded in queue or retry backoff by a newer `saveSeq` snapshot for the same character. */
+  readonly superseded?: boolean | undefined
+}
+
+interface CharEpochSeqState {
+  seq: number
+  taskId: number
+}
+
+interface CharSaveSeqTracker {
+  readonly byEpoch: Map<number | 'none', Map<string | null, CharEpochSeqState>>
+  highestNumericEpoch: number | undefined
+  readonly wakeWaiters: Set<() => void>
 }
 
 export interface FlushSavesResult {
@@ -87,13 +109,16 @@ export class SaveCoordinator {
 
   private readonly tailByChar = new Map<string, Promise<void>>()
   private readonly activeCountByChar = new Map<string, number>()
+  private readonly latestInFlightSeqByChar = new Map<string, CharSaveSeqTracker>()
   private readonly lastSavedAtMsByGame = new Map<number, number>()
+  private nextSaveTaskId = 1
   private totalInFlight = 0
   private failedSaveAttempts = 0
   private validationErrorCount = 0
   private persistentFailureCount = 0
   private totalRetryCount = 0
   private totalSucceededCount = 0
+  private totalSupersededCount = 0
 
   constructor(options: SaveCoordinatorOptions) {
     this.storage = options.storage
@@ -163,11 +188,26 @@ export class SaveCoordinator {
    * Enqueues a validated `.d2s` persistence task serialized per character.
    * Synchronously registers the in-flight promise BEFORE any `await` so an immediately following
    * `waitForChar(charName)` or `flushAll()` is guaranteed to wait for it.
+   *
+   * When `input.saveSeq` is supplied, any older queued or retry-sleeping save for the same
+   * character/epoch is superseded immediately and resolves `{ ok: true, superseded: true }`
+   * without inflating `persistentFailureCount` or emitting `SAVE_FAILURE` alerts.
    */
   enqueueSave(input: EnqueueSaveInput): Promise<SaveExecutionResult> {
     const key = canonicalRealmKey(input.charName)
     const snapshot = new Uint8Array(input.d2sBytes)
+    const taskId = this.nextSaveTaskId++
     this.recordSaveActivity(input.gameId, this.clock.nowMs())
+
+    if (input.saveSeq !== undefined || input.expectedFencingEpoch !== undefined) {
+      this.registerInFlightSave(
+        key,
+        input.saveSeq,
+        input.expectedFencingEpoch,
+        input.expectedLockToken,
+        taskId,
+      )
+    }
 
     const prev = this.tailByChar.get(key)
     this.totalInFlight++
@@ -185,10 +225,14 @@ export class SaveCoordinator {
         await prev.catch(() => {})
       }
       try {
-        const result = await this.executeWithRetry({
-          ...input,
-          d2sBytes: snapshot,
-        })
+        const result = await this.executeWithRetry(
+          key,
+          {
+            ...input,
+            d2sBytes: snapshot,
+          },
+          taskId,
+        )
         if (this.onSaveCompleted !== undefined) {
           try {
             this.onSaveCompleted(result)
@@ -206,6 +250,7 @@ export class SaveCoordinator {
         const remaining = (this.activeCountByChar.get(key) ?? 1) - 1
         if (remaining <= 0) {
           this.activeCountByChar.delete(key)
+          this.latestInFlightSeqByChar.delete(key)
         } else {
           this.activeCountByChar.set(key, remaining)
         }
@@ -219,7 +264,136 @@ export class SaveCoordinator {
     return exec()
   }
 
-  private async executeWithRetry(input: EnqueueSaveInput): Promise<SaveExecutionResult> {
+  private registerInFlightSave(
+    key: string,
+    saveSeq: number | undefined,
+    expectedFencingEpoch: number | undefined,
+    expectedLockToken: string | undefined,
+    taskId: number,
+  ): void {
+    let tracker = this.latestInFlightSeqByChar.get(key)
+    if (tracker === undefined) {
+      tracker = {
+        byEpoch: new Map(),
+        highestNumericEpoch: expectedFencingEpoch,
+        wakeWaiters: new Set(),
+      }
+      this.latestInFlightSeqByChar.set(key, tracker)
+    }
+
+    let shouldWake = false
+    if (expectedFencingEpoch !== undefined) {
+      const hadOtherInFlight =
+        tracker.highestNumericEpoch !== undefined || tracker.byEpoch.size > 0
+      if (
+        tracker.highestNumericEpoch === undefined ||
+        expectedFencingEpoch > tracker.highestNumericEpoch
+      ) {
+        if (hadOtherInFlight && tracker.highestNumericEpoch !== expectedFencingEpoch) {
+          // Wake sleeping lower-epoch retries so they fail fast with STALE_EPOCH instead of stalling.
+          shouldWake = true
+        }
+        tracker.highestNumericEpoch = expectedFencingEpoch
+      }
+    }
+
+    if (saveSeq !== undefined) {
+      const epochKey: number | 'none' = expectedFencingEpoch ?? 'none'
+      const tokenKey: string | null = expectedLockToken ?? null
+      let byToken = tracker.byEpoch.get(epochKey)
+      if (byToken === undefined) {
+        byToken = new Map()
+        tracker.byEpoch.set(epochKey, byToken)
+      }
+      const existing = byToken.get(tokenKey)
+      if (existing === undefined) {
+        byToken.set(tokenKey, { seq: saveSeq, taskId })
+      } else if (saveSeq > existing.seq) {
+        existing.seq = saveSeq
+        existing.taskId = taskId
+        shouldWake = true
+      }
+      // On saveSeq === existing.seq, preserve the first taskId as owner so duplicates resolve superseded.
+    }
+
+    if (shouldWake && tracker.wakeWaiters.size > 0) {
+      const waiters = Array.from(tracker.wakeWaiters)
+      tracker.wakeWaiters.clear()
+      for (const wake of waiters) {
+        wake()
+      }
+    }
+  }
+
+  private isSuperseded(
+    key: string,
+    saveSeq: number | undefined,
+    expectedFencingEpoch: number | undefined,
+    expectedLockToken: string | undefined,
+    taskId: number,
+  ): boolean {
+    if (saveSeq === undefined) return false
+    const tracker = this.latestInFlightSeqByChar.get(key)
+    if (tracker === undefined) return false
+    // Strictly same-epoch, same-lock-token superseding only; cross-epoch or mismatched-token
+    // writes must reach storage to emit STALE_EPOCH / LOCK_TOKEN_MISMATCH.
+    const state = tracker.byEpoch.get(expectedFencingEpoch ?? 'none')?.get(expectedLockToken ?? null)
+    if (state === undefined) return false
+    return state.seq > saveSeq || (state.seq === saveSeq && state.taskId !== taskId)
+  }
+
+  private async sleepOrSupersede(
+    key: string,
+    saveSeq: number | undefined,
+    expectedFencingEpoch: number | undefined,
+    expectedLockToken: string | undefined,
+    taskId: number,
+    delayMs: number,
+  ): Promise<void> {
+    if (this.isSuperseded(key, saveSeq, expectedFencingEpoch, expectedLockToken, taskId)) return
+    const sleepPromise = this.sleepFn(delayMs)
+    if (saveSeq === undefined && expectedFencingEpoch === undefined) {
+      await sleepPromise
+      return
+    }
+    const tracker = this.latestInFlightSeqByChar.get(key)
+    if (tracker === undefined) {
+      await sleepPromise
+      return
+    }
+    // Suppress unhandled rejection if supersede/wake resolves before sleepPromise settles.
+    sleepPromise.catch(() => {})
+    let wakeRef: (() => void) | null = null
+    const wakePromise = new Promise<void>((resolveWake) => {
+      wakeRef = resolveWake
+      tracker.wakeWaiters.add(resolveWake)
+    })
+    try {
+      await Promise.race([sleepPromise, wakePromise])
+    } finally {
+      if (wakeRef !== null) {
+        tracker.wakeWaiters.delete(wakeRef)
+      }
+    }
+  }
+
+  private async executeWithRetry(
+    key: string,
+    input: EnqueueSaveInput,
+    taskId: number,
+  ): Promise<SaveExecutionResult> {
+    if (this.isSuperseded(key, input.saveSeq, input.expectedFencingEpoch, input.expectedLockToken, taskId)) {
+      this.totalSupersededCount++
+      return {
+        ok: true,
+        superseded: true,
+        charName: input.charName,
+        reason: input.reason,
+        attempts: 0,
+        retries: 0,
+      }
+    }
+
     let summaryJson: RealmCharacterSummaryJson
     try {
       validateRealmD2sBytes(input.d2sBytes, this.tables)
@@ -246,20 +420,53 @@ export class SaveCoordinator {
       }
     }
 
+    const saveOptions: SaveCharacterD2sOptions | undefined =
+      input.expectedFencingEpoch !== undefined || input.expectedLockToken !== undefined
+        ? {
+            ...(input.expectedFencingEpoch !== undefined
+              ? { expectedFencingEpoch: input.expectedFencingEpoch }
+              : {}),
+            ...(input.expectedLockToken !== undefined
+              ? { expectedLockToken: input.expectedLockToken }
+              : {}),
+          }
+        : undefined
+
     const maxRetries = this.retryDelaysMs.length
     let lastError = 'Unknown save failure'
     let attemptsMade = 0
 
     for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {
+      if (this.isSuperseded(key, input.saveSeq, input.expectedFencingEpoch, input.expectedLockToken, taskId)) {
+        this.totalSupersededCount++
+        return {
+          ok: true,
+          superseded: true,
+          charName: input.charName,
+          reason: input.reason,
+          attempts: attemptsMade,
+          retries: Math.max(0, attemptsMade - 1),
+        }
+      }
       attemptsMade = attempt
       try {
-        const res = await this.storage.characters.saveD2s(
-          input.charName,
-          input.d2sBytes,
-          summaryJson,
-          input.reason,
-          this.clock.nowMs(),
-        )
+        const res =
+          saveOptions !== undefined
+            ? await this.storage.characters.saveD2s(
+                input.charName,
+                input.d2sBytes,
+                summaryJson,
+                input.reason,
+                this.clock.nowMs(),
+                saveOptions,
+              )
+            : await this.storage.characters.saveD2s(
+                input.charName,
+                input.d2sBytes,
+                summaryJson,
+                input.reason,
+                this.clock.nowMs(),
+              )
         this.totalSucceededCount++
         this.recordSaveActivity(input.gameId, this.clock.nowMs())
         if (attempt > 1) {
@@ -281,13 +488,47 @@ export class SaveCoordinator {
           summary: res.meta.summary,
         }
       } catch (err) {
-        this.failedSaveAttempts++
         lastError = err instanceof Error ? err.message : String(err)
+        const isStaleEpoch =
+          err instanceof RealmDomainError &&
+          (err.code === 'STALE_EPOCH' || err.code === 'LOCK_TOKEN_MISMATCH')
+        if (isStaleEpoch) {
+          this.logger.warn('save-coordinator', 'Rejected stale-epoch character save', {
+            gameId: input.gameId,
+            charName: input.charName,
+            accountName: input.accountName,
+            reason: input.reason,
+            expectedFencingEpoch: input.expectedFencingEpoch,
+            code: err.code,
+            error: lastError,
+          })
+          return {
+            ok: false,
+            staleEpoch: true,
+            charName: input.charName,
+            reason: input.reason,
+            attempts: attemptsMade,
+            retries: Math.max(0, attemptsMade - 1),
+            errorMessage: lastError,
+          }
+        }
+        this.failedSaveAttempts++
         const isPermanent =
           err instanceof RealmDomainError &&
           (err.code === 'CHARACTER_NOT_FOUND' ||
             err.httpStatus === 404 ||
             err.code === 'CORRUPT_SAVE')
+        if (this.isSuperseded(key, input.saveSeq, input.expectedFencingEpoch, input.expectedLockToken, taskId)) {
+          this.totalSupersededCount++
+          return {
+            ok: true,
+            superseded: true,
+            charName: input.charName,
+            reason: input.reason,
+            attempts: attemptsMade,
+            retries: Math.max(0, attemptsMade - 1),
+          }
+        }
         if (!isPermanent && attempt <= maxRetries) {
           const delayMs = this.retryDelaysMs[attempt - 1]!
           this.totalRetryCount++
@@ -300,10 +541,29 @@ export class SaveCoordinator {
             retryDelayMs: delayMs,
             error: lastError,
           })
-          await this.sleepFn(delayMs)
+          await this.sleepOrSupersede(
+            key,
+            input.saveSeq,
+            input.expectedFencingEpoch,
+            input.expectedLockToken,
+            taskId,
+            delayMs,
+          )
         } else {
           break
         }
+      }
+    }
+
+    if (this.isSuperseded(key, input.saveSeq, input.expectedFencingEpoch, input.expectedLockToken, taskId)) {
+      this.totalSupersededCount++
+      return {
+        ok: true,
+        superseded: true,
+        charName: input.charName,
+        reason: input.reason,
+        attempts: attemptsMade,
+        retries: Math.max(0, attemptsMade - 1),
       }
     }
 
@@ -389,6 +649,10 @@ export class SaveCoordinator {
 
   get totalSucceeded(): number {
     return this.totalSucceededCount
+  }
+
+  get totalSuperseded(): number {
+    return this.totalSupersededCount
   }
 
   /** Deterministic count of save validation & write failures observed by this coordinator. */

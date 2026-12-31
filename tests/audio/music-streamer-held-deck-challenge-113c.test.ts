@@ -9,7 +9,11 @@
 // =============================================================================
 
 import { beforeEach, describe, expect, it } from 'vitest'
-import { MusicStreamer } from '../../src/client/audio/music-streamer.ts'
+import {
+  MUSIC_LOAD_RETRY_DELAYS_TICKS,
+  MUSIC_UNLOCK_RELOAD_COOLDOWN_TICKS,
+  MusicStreamer,
+} from '../../src/client/audio/music-streamer.ts'
 import { getMusicTrack113c } from '../../src/common/audio/music-tracks-113c.ts'
 import { getSoundEnvironForLevel113c } from '../../src/common/audio/sound-environ-113c.ts'
 import { FakeAudioContext, FakeHTMLAudioElement } from './e2e/webaudio-fake.ts'
@@ -23,6 +27,8 @@ type GateMode =
   | 'deferred'
   /** `paused` flips to false at once (as a real element does) and the promise is settled by the test. */
   | 'started-deferred'
+  /** Network/decode failure: `paused` flips to false, `error.code = 4`, and `play()` rejects with NotSupportedError. */
+  | 'load-failed'
 
 interface Settle {
   resolve(): void
@@ -32,17 +38,32 @@ interface Settle {
 class HeldDeckElement extends FakeHTMLAudioElement {
   static mode: GateMode = 'allowed'
   readonly settle: Settle[] = []
+  error: { code: number } | null = null
+
+  override load(): void {
+    super.load()
+    this.error = null
+    this.paused = true
+  }
 
   override play(): Promise<void> {
     this.playCalls += 1
     const mode = HeldDeckElement.mode
     if (mode === 'allowed') {
+      this.error = null
       this.paused = false
       return Promise.resolve()
     }
     if (mode === 'blocked') {
       const err = new Error('play() failed because the user did not interact with the document first')
       err.name = 'NotAllowedError'
+      return Promise.reject(err)
+    }
+    if (mode === 'load-failed') {
+      this.paused = false
+      this.error = { code: 4 }
+      const err = new Error('The element has no supported sources.')
+      err.name = 'NotSupportedError'
       return Promise.reject(err)
     }
     if (mode === 'started-deferred') this.paused = false
@@ -88,6 +109,7 @@ describe('MusicStreamer held deck boundaries (MusicTick auto-restart, 0x6FAF5849
   const starts = (): number => elements.reduce((n, el) => n + el.playCalls, 0)
   const loads = (): number => elements.reduce((n, el) => n + el.srcHistory.length, 0)
   const running = (): HeldDeckElement[] => elements.filter((el) => !el.paused)
+  const totalReloadCalls = (): number => elements.reduce((n, el) => n + el.loadCalls, 0)
   const urlOf = (songId: number): string => getMusicTrack113c(songId)!.url
 
   beforeEach(() => {
@@ -353,14 +375,10 @@ describe('MusicStreamer held deck boundaries (MusicTick auto-restart, 0x6FAF5849
   })
 
   // ---------------------------------------------------------------------------
-  // Known pre-existing defect tracked in #2213, recorded as an expected failure. It is present on
-  // base 71f9ac8b (before Wave C4a) and is not fixed by this wave: the same-song shortcut in
-  // `playTrack` only checks `!paused`, so each explicit re-request of a held deck's song
-  // re-sources the element. The body states the intended behaviour. When #2213 is fixed this case
-  // starts passing, `it.fails` reports that, and it must be flipped to a normal `it`.
+  // #2213 Defect 1 (M2): re-requesting the song of a held deck is a no-op
   // ---------------------------------------------------------------------------
 
-  it.fails('KNOWN PRE-EXISTING DEFECT (#2213, on base 71f9ac8b; flip to a normal test when fixed): re-requesting the song of a held deck is a no-op, as it is for a playing deck', async () => {
+  it('re-requesting the song of a held deck is a no-op, as it is for a playing deck (#2213)', async () => {
     HeldDeckElement.mode = 'blocked'
     streamer.onEnterArea(TOWN_LEVEL)
     await ticks(10)
@@ -369,5 +387,141 @@ describe('MusicStreamer held deck boundaries (MusicTick auto-restart, 0x6FAF5849
       await ticks(1)
     }
     expect([starts(), loads()]).toEqual([1, 1])
+  })
+
+  it('re-requesting title or options music while held pending autoplay does not re-source the deck (#2213)', async () => {
+    HeldDeckElement.mode = 'blocked'
+    streamer.playTitleMusic()
+    await flush()
+    streamer.playTitleMusic()
+    streamer.playFrontendMusic()
+    await ticks(20)
+    expect([starts(), loads()]).toEqual([1, 1])
+
+    streamer.playOptionsMusic()
+    await flush()
+    streamer.playOptionsMusic()
+    await ticks(20)
+    expect([starts(), loads()]).toEqual([2, 2])
+  })
+
+  it('re-requesting the same song while play() is still deferred (in-flight) does not re-source (#2213)', async () => {
+    HeldDeckElement.mode = 'deferred'
+    streamer.playLevelMusic(TOWN_LEVEL)
+    for (let i = 0; i < 5; i += 1) {
+      streamer.playLevelMusic(TOWN_LEVEL)
+      streamer.playTrack(TOWN_SONG)
+    }
+    expect([starts(), loads()]).toEqual([1, 1])
+  })
+
+  // ---------------------------------------------------------------------------
+  // #2213 Defect 2 (M3): bounded backoff reload and gesture recovery after load failure
+  // ---------------------------------------------------------------------------
+
+  it('retries a failed load (NotSupportedError, paused=false, error.code=4) on bounded backoff and stops once exhausted (#2213)', async () => {
+    HeldDeckElement.mode = 'load-failed'
+    streamer.playLevelMusic(WILD_LEVEL)
+    await flush()
+    expect([starts(), loads(), totalReloadCalls()]).toEqual([1, 1, 0])
+
+    for (let i = 0; i < MUSIC_LOAD_RETRY_DELAYS_TICKS.length; i += 1) {
+      const delay = MUSIC_LOAD_RETRY_DELAYS_TICKS[i]!
+      await ticks(delay - 1)
+      expect([starts(), loads(), totalReloadCalls()]).toEqual([1 + i, 1 + i, i])
+      await ticks(1)
+      expect([starts(), loads(), totalReloadCalls()]).toEqual([2 + i, 2 + i, 1 + i])
+    }
+
+    // After exhausting MUSIC_LOAD_RETRY_DELAYS_TICKS, no further automatic retries happen.
+    await ticks(2000)
+    const maxAttempts = 1 + MUSIC_LOAD_RETRY_DELAYS_TICKS.length
+    expect([starts(), loads(), totalReloadCalls()]).toEqual([maxAttempts, maxAttempts, MUSIC_LOAD_RETRY_DELAYS_TICKS.length])
+  })
+
+  it('automatically recovers via reload once the transient network failure clears (#2213)', async () => {
+    HeldDeckElement.mode = 'load-failed'
+    streamer.playLevelMusic(WILD_LEVEL)
+    await flush()
+    expect([starts(), loads(), totalReloadCalls()]).toEqual([1, 1, 0])
+
+    // Unblock before the first backoff tick fires.
+    HeldDeckElement.mode = 'allowed'
+    await ticks(MUSIC_LOAD_RETRY_DELAYS_TICKS[0]!)
+    expect([starts(), loads(), totalReloadCalls()]).toEqual([2, 2, 1])
+    expect(running().length).toBe(1)
+    expect(running()[0]!.src).toBe(urlOf(WILD_SONG))
+    expect(running()[0]!.error).toBeNull()
+
+    // Further ticks do not reload again.
+    await ticks(500)
+    expect([starts(), loads(), totalReloadCalls()]).toEqual([2, 2, 1])
+  })
+
+  it('unlock() reloads a failed deck once per cooldown window even when called in a 5-call gesture burst (#2213)', async () => {
+    HeldDeckElement.mode = 'load-failed'
+    streamer.playLevelMusic(WILD_LEVEL)
+    await flush()
+    expect([starts(), loads(), totalReloadCalls()]).toEqual([1, 1, 0])
+
+    // 5 rapid unlock() calls on the same tick while still blocked -> only 1 reload, not 5.
+    for (let i = 0; i < 5; i += 1) {
+      streamer.unlock()
+      await flush()
+    }
+    expect([starts(), loads(), totalReloadCalls()]).toEqual([2, 2, 1])
+
+    // Still inside cooldown: another unlock() does nothing.
+    await ticks(MUSIC_UNLOCK_RELOAD_COOLDOWN_TICKS - 1)
+    streamer.unlock()
+    await flush()
+    expect([starts(), loads(), totalReloadCalls()]).toEqual([2, 2, 1])
+
+    // Past cooldown and unblocked: unlock() reloads cleanly and plays.
+    HeldDeckElement.mode = 'allowed'
+    await ticks(1)
+    streamer.unlock()
+    await flush()
+    expect([starts(), loads(), totalReloadCalls()]).toEqual([3, 3, 2])
+    expect(running().length).toBe(1)
+    expect(running()[0]!.error).toBeNull()
+  })
+
+  it('unlock() can still recover a failed deck after automatic retry budget is exhausted (#2213)', async () => {
+    HeldDeckElement.mode = 'load-failed'
+    streamer.playLevelMusic(WILD_LEVEL)
+    await flush()
+    const totalBackoff = MUSIC_LOAD_RETRY_DELAYS_TICKS.reduce((a, b) => a + b, 0)
+    await ticks(totalBackoff + 100)
+    const maxAttempts = 1 + MUSIC_LOAD_RETRY_DELAYS_TICKS.length
+    expect(starts()).toBe(maxAttempts)
+
+    HeldDeckElement.mode = 'allowed'
+    streamer.unlock()
+    await flush()
+    expect([starts(), loads(), totalReloadCalls()]).toEqual([maxAttempts + 1, maxAttempts + 1, MUSIC_LOAD_RETRY_DELAYS_TICKS.length + 1])
+    expect(running().length).toBe(1)
+    expect(running()[0]!.src).toBe(urlOf(WILD_SONG))
+  })
+
+  it('cancels pending load retries on stop() or switching to another track (#2213)', async () => {
+    HeldDeckElement.mode = 'load-failed'
+    streamer.playLevelMusic(WILD_LEVEL)
+    await flush()
+    await ticks(10)
+    streamer.stop()
+    await ticks(500)
+    expect([starts(), loads(), totalReloadCalls()]).toEqual([1, 1, 0])
+
+    streamer.playLevelMusic(WILD_LEVEL)
+    await flush()
+    await ticks(10)
+    HeldDeckElement.mode = 'allowed'
+    streamer.playLevelMusic(TOWN_LEVEL)
+    await ticks(100) // past 75-tick debounce
+    await ticks(500)
+    expect(running().length).toBe(1)
+    expect(running()[0]!.src).toBe(urlOf(TOWN_SONG))
+    expect(totalReloadCalls()).toBe(0)
   })
 })

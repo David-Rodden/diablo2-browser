@@ -120,6 +120,7 @@ export type RoomControlErrorCode =
   | 'SANDBOX_IRREVERSIBLE'
   | 'CONFIRMATION_REQUIRED'
   | 'CONTROL_NOT_IMPLEMENTED'
+  | 'INSUFFICIENT_PERMISSION'
   | 'BAD_REQUEST'
 
 export class RoomControlError extends Error {
@@ -158,16 +159,22 @@ export type RoomControlCommand =
       readonly autoBroadcast?: boolean | undefined
       readonly enableSandbox?: boolean | undefined
       readonly confirmed?: boolean | undefined
+      /** Atomic RBAC precondition: reject with 403 `INSUFFICIENT_PERMISSION` if sandbox state or sandbox controls are involved. */
+      readonly requireNonSandbox?: boolean | undefined
     }
   | {
       readonly action: 'cancel'
       readonly controlId: string
       readonly autoBroadcast?: boolean | undefined
+      /** Atomic RBAC precondition: reject with 403 `INSUFFICIENT_PERMISSION` if cancelling a sandbox control. */
+      readonly requireNonSandbox?: boolean | undefined
     }
   | {
       readonly action: 'reset_all'
       readonly confirmed?: boolean | undefined
       readonly autoBroadcast?: boolean | undefined
+      /** Atomic RBAC precondition: reject with 403 `INSUFFICIENT_PERMISSION` if sandbox is enabled or any active modifier requires sandbox. */
+      readonly requireNonSandbox?: boolean | undefined
     }
 
 export interface RoomControlExecuteResult {

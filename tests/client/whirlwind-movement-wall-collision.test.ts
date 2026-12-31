@@ -146,7 +146,7 @@ describe('Whirlwind (#151), Charge (#107/#352) & Leap (#132) wall/door/void coll
   it('prevents high-FRW Whirlwind (stepSpeed > 1.0) from tunneling through a mid-spin dynamic 1-subtile obstacle', () => {
     const world = createWorld(2)
     const barb = addBarb(world, 100, 100)
-    barb.velocityPercent = 250 // (6 * 350 / 100) / 16 = 1.3125 sub-tiles/tick (> 1.0)
+    barb.velocityPercent = 350 // trunc((6 << 8) * 350 / 100) / 4096 = 1.3125 sub-tiles/tick (> 1.0)
     world.setCollisionWordReader(() => COLLIDE_NONE)
 
     ;(world as any).applySkillCastToUnit(barb, 151, 120, 100, 1, true, 1000)

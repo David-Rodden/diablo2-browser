@@ -15,7 +15,7 @@
  *     [--no-oracle] [--allow-diverged]
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createMapServiceAreaLevelSource } from '../../src/client/map/map-service-area-source.ts'
@@ -23,6 +23,7 @@ import type { LocalAreaBootstrapResolver } from '../../src/netproto/index.ts'
 import type { PlayRecordingBundle113c } from '../../src/server-host/index.ts'
 import { createAreaBootstrapResolver } from '../../src/server-host/area-bootstrap.ts'
 import { loadMapServiceFromDir } from '../lib/node-map-loader.ts'
+import { readGzipBufferSync } from './lib/ndjson-gzip-lines.ts'
 import {
   C2S_PARTY_ACTION_ACCEPT_INVITE,
   C2S_PARTY_ACTION_INVITE,
@@ -55,13 +56,32 @@ import {
   type ObservedMonster,
   type ObservedPoint,
 } from './bot/index.ts'
-import { importPlayRecording } from './import-play-recording.ts'
+import {
+  createUnitStateProbe,
+  importPlayRecording,
+  strictLockstepViolations,
+} from './import-play-recording.ts'
 import {
   MultiClientBotDriver,
   ORACLE_TILES_DIR,
   listHostileMonstersInArea,
   loadOracleSave,
 } from './multi-client-bot-driver.ts'
+import {
+  compareMultiClientOracleWithRecording,
+  oracleQueue0InputsForMultiClient,
+  replayMultiClientPlayRecording113c,
+} from './multi-client-replay.ts'
+import {
+  BOT_PLAY_RECORDINGS_DIR,
+  computePlayRecordingOutcome,
+  upsertPlayRecordingManifestEntry,
+  validatePlayRecordingManifestEntry,
+  writeFileAtomic,
+} from './play-recording-manifest.ts'
+
+const MAX_SAFE_INPUTS = 7_500
+const MAX_SAFE_QUEUE0_INPUTS = 400
 
 const DEFAULT_SEED = 12345
 
@@ -1743,6 +1763,9 @@ async function main(): Promise<void> {
   }
 
   const selected = only === null ? SCENARIOS : SCENARIOS.filter((s) => s.name === only)
+  if (only !== null && only.trim().length === 0) {
+    throw new Error('--only requires a non-empty scenario name')
+  }
   if (selected.length === 0) {
     throw new Error(`Unknown --only=${String(only)}`)
   }
@@ -1757,35 +1780,115 @@ async function main(): Promise<void> {
     for (const sc of selected) {
       console.log(`\n=== Recording [${sc.group}] ${sc.name} ===`)
       const bundle = sc.record(resolveAreaBootstrap)
+      if (bundle.scenario.inputs.length > MAX_SAFE_INPUTS) {
+        throw new Error(
+          `${sc.name}: inputs.length=${String(bundle.scenario.inputs.length)} exceeds safe pre-Wine limit ${String(MAX_SAFE_INPUTS)} (d2oracle.c hard cap 8192)`,
+        )
+      }
+      const expectedQueue0 = oracleQueue0InputsForMultiClient(bundle.scenario)
+      if (expectedQueue0.length > MAX_SAFE_QUEUE0_INPUTS) {
+        throw new Error(
+          `${sc.name}: oracleQueue0.length=${String(expectedQueue0.length)} exceeds safe pre-Wine limit ${String(MAX_SAFE_QUEUE0_INPUTS)} (d2host hard cap 512)`,
+        )
+      }
       const tmpBundle = join(work, `${sc.name}.d2play.json`)
       const outDir = join(work, `out-${sc.name}`)
       writeFileSync(tmpBundle, `${JSON.stringify(bundle, null, 2)}\n`, 'utf8')
+      // Always stage into the temporary `outDir` only (never pass `bot: true` to
+      // `importPlayRecording`), then promote/upsert into `BOT_PLAY_RECORDINGS_DIR` ONLY after
+      // proving strict zero-divergence lockstep.
       const imported = await importPlayRecording({
         bundlePath: tmpBundle,
         outDir,
         name: sc.name,
         tilesDir: ORACLE_TILES_DIR,
-        verifyTs: true,
+        verifyTs: !runOracle,
         oracle: runOracle,
-        ...(runOracle
-          ? {
-              bot: true,
-              cellId: sc.name,
-              group: sc.group,
-              frozenAt: 'mp-highdiff-v1',
-              allowDiverged,
-            }
-          : {}),
+        allowDiverged: true,
       })
+
+      if (!runOracle) {
+        console.log(
+          `[dry-run-ts] ${sc.name}: frames=${String(imported.frames)}, inputs=${String(imported.inputs)}`,
+        )
+        continue
+      }
+
+      if (imported.oracleTracePath === null) {
+        throw new Error(`${sc.name}: importPlayRecording returned null oracleTracePath`)
+      }
+      const oracleBuf = readGzipBufferSync(imported.oracleTracePath)
+      const probe = createUnitStateProbe(oracleBuf)
+      const replayRes = replayMultiClientPlayRecording113c(bundle, {
+        resolveAreaBootstrap,
+        onBeforeReplay: probe.onBeforeReplay,
+        onFrame: probe.onFrame,
+        onAfterReplay: probe.onAfterReplay,
+      })
+      const stateDiv = probe.finish()
+      const cmp = compareMultiClientOracleWithRecording(oracleBuf, bundle, bundle.scenario, {
+        expectedQueue0,
+      })
+      const violations = strictLockstepViolations(cmp)
+      const pktDivFrame = cmp.firstDivergence === null ? null : cmp.firstDivergence.frame
+      const stateDivFrame = stateDiv === null ? null : stateDiv.frame
+      const outcome = computePlayRecordingOutcome(pktDivFrame, stateDivFrame)
+      const isStrictZeroDiv =
+        replayRes.firstMismatch === null &&
+        violations.length === 0 &&
+        cmp.firstDivergence === null &&
+        stateDiv === null &&
+        cmp.s2cOutOfFrame &&
+        outcome === 'zero-divergence' &&
+        cmp.matchingFrames === cmp.framesCompared
+
+      if (!isStrictZeroDiv) {
+        const msg =
+          `[DIVERGED] ${sc.name}: pkt=${pktDivFrame === null ? 'none' : `F${pktDivFrame}`}, ` +
+          `state=${stateDivFrame === null ? 'none' : `F${stateDivFrame}`}, ` +
+          `violations=${String(violations.length)}, oof=${String(cmp.s2cOutOfFrame)} ` +
+          `(NOT written to bot-recordings/ or manifest.json)`
+        console.error(msg)
+        if (violations.length > 0) {
+          console.error(`  strictLockstepViolations:\n    ${violations.join('\n    ')}`)
+        }
+        if (!allowDiverged) {
+          throw new Error(msg)
+        }
+        continue
+      }
+
+      const entry = validatePlayRecordingManifestEntry(
+        {
+          name: sc.name,
+          frames: bundle.scenario.frames,
+          inputs: bundle.scenario.inputs.length,
+          dllFramesCompared: cmp.framesCompared,
+          dllMatchingFrames: cmp.matchingFrames,
+          dllFirstDivergence: null,
+          dllFirstStateDivergence: null,
+          outcome: 'zero-divergence',
+          cellId: sc.name,
+          group: sc.group,
+          frozenAt: 'mp-highdiff-v1',
+        },
+        `MP high-diff manifest entry ${sc.name}`,
+      )
+      writeFileAtomic(join(BOT_PLAY_RECORDINGS_DIR, `${sc.name}.d2play.json`), JSON.stringify(bundle))
+      writeFileAtomic(
+        join(BOT_PLAY_RECORDINGS_DIR, `${sc.name}.dll-trace.ndjson.gz`),
+        readFileSync(imported.oracleTracePath),
+      )
+      upsertPlayRecordingManifestEntry(BOT_PLAY_RECORDINGS_DIR, entry)
       console.log(
         `[imported] ${sc.name}: oracle=${JSON.stringify({
           frames: imported.frames,
           inputs: imported.inputs,
-          matchingFrames: imported.manifestEntry?.dllMatchingFrames,
-          framesCompared: imported.manifestEntry?.dllFramesCompared,
-          firstDivergence: imported.manifestEntry?.dllFirstDivergence,
-          unitStateDivergence: imported.manifestEntry?.dllFirstStateDivergence,
-          outcome: imported.manifestEntry?.outcome,
+          matchingFrames: entry.dllMatchingFrames,
+          framesCompared: entry.dllFramesCompared,
+          firstDivergence: entry.dllFirstDivergence,
+          unitStateDivergence: entry.dllFirstStateDivergence,
+          outcome: entry.outcome,
         })}`,
       )
     }

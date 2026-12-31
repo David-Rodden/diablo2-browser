@@ -403,14 +403,13 @@ export function applyTransformRefresh0x6FB234D0(
     // 0x6FB234ED: PLRMODE_SEQUENCE (18) returns before resetting flags/anim.
     return
   }
-  if (unit.unitType === 'player' || unit.unitType === 'monster') {
+  if (unit.unitType === 'player') {
     unit.flags = (unit.flags & ~0x40) >>> 0
-    if (unit.unitType === 'monster') {
-      const npcUnit = world.npcMotion.getUnit(unit.id)
-      if (npcUnit) {
-        npcUnit.dwFlags = (npcUnit.dwFlags & ~0x40) >>> 0
-        npcUnit.wFrame = 0
-      }
+  } else if (unit.unitType === 'monster') {
+    const npcUnit = world.npcMotion.getUnit(unit.id)
+    if (npcUnit) {
+      npcUnit.dwFlags = (npcUnit.dwFlags & ~0x40) >>> 0
+      npcUnit.wFrame = 0
     }
   }
   if (isSelf) {
@@ -732,12 +731,13 @@ export function dispatchStateSetFunc0x6FB22530(
     case 15: {
       // 0x6FB23560: state 96 revive — clear bit 0x40, set UNITFLAG_ISREVIVE (0x80000000) before collision
       // refresh, unconditionally force mode 1 (Neutral), and run D2Common.#10704 (`D2Common_10214`).
-      unit.flags = ((unit.flags & ~0x40) | 0x80000000) >>> 0
       if (unit.unitType === 'monster') {
         const npcUnit = world.npcMotion.getUnit(unit.id)
         if (npcUnit) {
           npcUnit.dwFlags = ((npcUnit.dwFlags & ~0x40) | 0x80000000) >>> 0
         }
+      } else {
+        unit.flags = ((unit.flags & ~0x40) | 0x80000000) >>> 0
       }
       callbacks.applyRevive(unit)
       break

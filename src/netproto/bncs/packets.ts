@@ -29,6 +29,7 @@ export const BncsOpcode = {
   SID_JOINCHANNEL: 0x0c,
   SID_CHATCOMMAND: 0x0e,
   SID_CHATEVENT: 0x0f,
+  SID_LEAVECHAT: 0x10,
 } as const
 
 export const BncsCreateAccountStatus = {
@@ -250,6 +251,32 @@ export function encodeBncsJoinChannel(
   w.u32(flags)
   w.cstring(channel, codec)
   return encodeBncsFrame(BncsOpcode.SID_JOINCHANNEL, w.toUint8Array())
+}
+
+/**
+ * Encodes `SID_LEAVECHAT (0x10)` (empty 4-byte frame, `Bnclient.dll` `0x6ff2c4a0..0x6ff2c4d8`).
+ */
+export function encodeBncsLeaveChat(): Uint8Array {
+  return encodeBncsFrame(BncsOpcode.SID_LEAVECHAT, new Uint8Array(0))
+}
+
+/**
+ * Encodes `SID_NOTIFYJOIN (0x22)` (`Bnclient.dll` `0x6ff2c090..0x6ff2c0eb`):
+ * `u32 productId | u32 versionByte (0x0D) | cstring gameName | cstring gamePassword`.
+ */
+export function encodeBncsNotifyJoin(
+  gameName: string,
+  gamePassword = '',
+  productId = FOURCC_D2XP,
+  versionByte = 0x0d,
+  codec: TextCodec = defaultTextCodec,
+): Uint8Array {
+  const w = new ByteWriter(64)
+  w.u32(productId)
+  w.u32(versionByte)
+  w.cstring(gameName, codec)
+  w.cstring(gamePassword, codec)
+  return encodeBncsFrame(BncsOpcode.SID_NOTIFYJOIN, w.toUint8Array())
 }
 
 /**

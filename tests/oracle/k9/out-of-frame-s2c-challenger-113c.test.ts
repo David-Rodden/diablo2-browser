@@ -34,6 +34,10 @@ import {
   compareOracleWithRecording,
   normalizeLockstepPacket,
 } from '../../../tools/oracle/import-play-recording.ts'
+import {
+  iterNdjsonLines,
+  readGzipBufferSync,
+} from '../../../tools/oracle/lib/ndjson-gzip-lines.ts'
 import { readPlayRecordingManifest } from '../../../tools/oracle/play-recording-manifest.ts'
 import { assertPlayRecordingEntry } from '../play/play-recording-suite-helper.ts'
 
@@ -251,11 +255,12 @@ describe('[#2098 challenger] independent zero-drop recount over every committed 
         readFileSync(resolve(PLAY_ROOT, dir, `${name}.d2play.json`), 'utf8'),
       ) as { scenario: { frames: number }; d2cap: string }
       const lastFrame = bundle.scenario.frames
-      const lines = gunzipSync(readFileSync(resolve(PLAY_ROOT, dir, `${name}.dll-trace.ndjson.gz`)))
-        .toString('utf8')
-        .split('\n')
-        .filter((l) => l.trim().length > 0)
-      const header = JSON.parse(lines[0]!) as { s2cOutOfFrame?: unknown }
+      const oracleBuf = readGzipBufferSync(resolve(PLAY_ROOT, dir, `${name}.dll-trace.ndjson.gz`))
+      const lineIter = iterNdjsonLines(oracleBuf)
+      const firstLine = lineIter.next()
+      const header = JSON.parse(firstLine.done ? '{}' : firstLine.value) as {
+        s2cOutOfFrame?: unknown
+      }
       if (header.s2cOutOfFrame !== true) problems.push(`${name}: header lacks s2cOutOfFrame`)
 
       const recording = new Map<number, string[]>()
@@ -278,8 +283,10 @@ describe('[#2098 challenger] independent zero-drop recount over every committed 
       }
 
       let seenLast = false
-      for (let i = 1; i < lines.length; i++) {
-        const row = JSON.parse(lines[i]!) as SlimRow
+      for (const rawLine of lineIter) {
+        const trimmed = rawLine.trim()
+        if (trimmed.length === 0) continue
+        const row = JSON.parse(trimmed) as SlimRow
         const pre = (row.s2cPre ?? []).map((h) => h.toLowerCase())
         const inFrame = row.s2c.map((h) => h.toLowerCase())
         const post = (row.s2cPost ?? []).map((h) => h.toLowerCase())

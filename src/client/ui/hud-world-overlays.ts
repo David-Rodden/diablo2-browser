@@ -65,7 +65,10 @@ import {
 } from './hud-viewport-layout.ts'
 import type { HudManager } from './hud-manager.ts'
 import { renderLevelEntryTitle113c } from './level-entry-title.ts'
+import { drawMobileSpriteFit, isMobileHudAtlasReady } from './mobile-hud-sprites.ts'
+import { buildCompactHudLayoutOptions } from './hud-input-router.ts'
 import {
+  computeCompactD2rHudMetrics,
   layoutTouchGroundLabels,
   readSafeAreaInsetsLogical,
   toMonsterTargetHudInfo,
@@ -149,6 +152,7 @@ interface HudRenderInternal {
       font: D2FontRenderer,
       logicalWidth: number,
       logicalHeight: number,
+      reservedTopCss?: number,
     ) => AutomapHudFootprint | null | void
   }
   syncResolutionMode(): boolean
@@ -210,6 +214,10 @@ export function hudRepaintUnchanged(hud: HudManager, nowMs: number): boolean {
   if (hud.leftPanel !== 'none' && hud.leftPanel !== 'char') return false
   if (hud.rightPanel !== 'none' && hud.rightPanel !== 'inv' && hud.rightPanel !== 'skill') return false
   if (hud.worldPanels.npcMenu !== null || hud.worldPanels.npcSpeech !== null || hud.goldDialog !== null) return false
+  if (hud.touchControls.utilityMoving) {
+    internal.lastIdleRepaintSignature = null
+    return false
+  }
   if (hud.inventory.isIdentifyMode() || hud.pendingIdentifyScrollId !== null) return false
   if (hud.worldPanels.escapeMenuOpen) return false
   if (hud.chatInputOpen || hud.chatOverlayMessages.length > 0 || hud.overheadSpeechBubbles.length > 0) return false
@@ -318,6 +326,7 @@ export function hudRepaintUnchanged(hud: HudManager, nowMs: number): boolean {
       : 0,
     hud.touchControls.lockedMonster?.candidate.unitId ?? -1,
     hud.touchControls.utilityMenuExpanded ? 1 : 0,
+    hud.touchControls.utilityBarCollapsed ? 1 : 0,
     hud.touchControls.wheelPickerSlotIndex ?? -1,
     hud.touchControls.selectedPanelItem?.item.id ?? '',
     hud.touchControls.lockedInteractable?.id ?? -1,
@@ -394,6 +403,8 @@ export function ensureCanvas2DContext(rawCtx: CanvasRenderingContext2D): CanvasR
   return rawCtx
 }
 
+const LAST_MOBILE_UTILITY_RENDER_SIG = new WeakMap<HudManager, string>()
+
 /**
  * Tick stamina drain/recovery and draw the complete Diablo II HUD for the active `ViewportProfile`.
  */
@@ -408,9 +419,11 @@ export function renderHudFrame(
   const prevTouchEnabled = hud.touchControls.enabled
   const prevCompactActive = hud.touchControls.compactHudActive
   hud.touchControls.syncFromEnvironment()
+  const mobileUtilitySig = `${hud.touchControls.utilityBarCollapsed ? 1 : 0}:${hud.touchControls.utilityMenuExpanded ? 1 : 0}`
   if (
     prevTouchEnabled !== hud.touchControls.enabled ||
-    prevCompactActive !== hud.touchControls.compactHudActive
+    prevCompactActive !== hud.touchControls.compactHudActive ||
+    LAST_MOBILE_UTILITY_RENDER_SIG.get(hud) !== mobileUtilitySig
   ) {
     internal.lastHudFrameTiming = null
   }
@@ -430,11 +443,13 @@ export function renderHudFrame(
   }
   if (
     hud.enableIdleThrottle &&
+    !hud.touchControls.utilityMoving &&
     !isHudTextMoving(hud, nowMs) &&
     !shouldRenderHudFrame(internal.lastHudFrameTiming, hud.mouseX, hud.mouseY, nowMs)
   ) {
     return
   }
+  LAST_MOBILE_UTILITY_RENDER_SIG.set(hud, mobileUtilitySig)
   internal.lastHudFrameTiming = { mouseX: hud.mouseX, mouseY: hud.mouseY, drawMs: nowMs }
   if (hud.tradeHallMode) {
     hud.rightPanel = 'inv'
@@ -559,13 +574,69 @@ export function renderHudFrame(
   }
 
   if (hud.lowLifeWarning) drawLowLifeWarning(ctx, profile.width, profile.height, lowLifeIntensity(hud.hp, hud.maxHp), nowMs)
-  const automapFootprint = internal.callbacks.onRenderAutomapOverlay?.(ctx, hud.font, profile.width, profile.height) ?? null
+  const compactOpts = hud.touchControls.compactHudActive ? buildCompactHudLayoutOptions(hud) : null
+  const compactMetrics = compactOpts
+    ? computeCompactD2rHudMetrics(profile.width, profile.height, compactOpts)
+    : null
+  const reservedTopCss =
+    compactMetrics && resolveTouchHudContext(hud) === 'world'
+      ? Math.max(
+          compactMetrics.utilityGrip.y + compactMetrics.utilityGrip.height,
+          hud.touchControls.utilityBarCollapsed && !hud.touchControls.utilityMoving
+            ? 0
+            : compactMetrics.topUtilityBar.y + compactMetrics.topUtilityBar.height,
+        ) + 4
+      : 0
+  const automapFootprint =
+    internal.callbacks.onRenderAutomapOverlay?.(ctx, hud.font, profile.width, profile.height, reservedTopCss) ??
+    null
 
   // 0b. Top-Left Mercenary Portrait & Life Bar (R3.3) + Summoned Minions + Party Mini-Portraits (R5.1)
   // D2Client.dll 0x6FB0C7F0 / 0x6FB0BA90 / 0x6FB0C3D0:
   // portraitDisplayMode113c (`[0x6FBCC284]`): 0 = all, 1 = merc/summons only (party hidden), 2 = all hidden.
   const portraitMode =
     hud.portraitDisplayMode113c ?? (hud.showPartyPortraits === false ? 2 : 0)
+  const mobilePortraitAtlas = internal.images.get('mobileHudAtlas')
+  const useMobilePortraitFrames =
+    hud.touchControls.compactHudActive && isMobileHudAtlasReady(mobilePortraitAtlas)
+  const drawMobilePortraitFrame = (
+    x: number,
+    y: number,
+    lifePct: number | null,
+    drawContent: () => void,
+    highlightBorder = false,
+    hostileBorder = false,
+  ): void => {
+    if (!mobilePortraitAtlas) return
+    const fw = 50
+    const fh = 50
+    const fx = x - 1
+    const fy = y - 1
+    drawMobileSpriteFit(ctx, mobilePortraitAtlas, 'portrait', fx, fy, fw, fh)
+    drawContent()
+    drawMobileSpriteFit(ctx, mobilePortraitAtlas, 'portraitRim', fx, fy, fw, fh)
+    if (highlightBorder || hostileBorder) {
+      ctx.strokeStyle = hostileBorder ? '#c43b3b' : '#e6ce9c'
+      ctx.lineWidth = 1.4
+      ctx.strokeRect(fx + 1, fy + 1, fw - 2, fh - 2)
+    }
+    if (lifePct !== null) {
+      const barX = x + 3
+      const barY = y + 42
+      const barW = 42
+      const barH = 4
+      ctx.fillStyle = '#090908'
+      ctx.fillRect(barX, barY, barW, barH)
+      const pct = Math.max(0, Math.min(100, lifePct))
+      const fillW = Math.round(((barW - 2) * pct) / 100)
+      if (fillW > 0) {
+        ctx.fillStyle = pct <= 25 ? '#9e2626' : '#345f2a'
+        ctx.fillRect(barX + 1, barY + 1, fillW, barH - 2)
+        ctx.fillStyle = pct <= 25 ? '#e06464' : '#99b75c'
+        ctx.fillRect(barX + 1, barY + 1, fillW, 1)
+      }
+    }
+  }
   if (!hud.tradeHallMode && hud.leftPanel === 'none' && portraitMode !== 2) {
     const atlasImg = internal.images.get('portraitsAtlas')
     // D2Client.dll 0x6FB0C7F0 (portrait strip dispatcher): `nX = 0x0F` (0x6FB0C817), label `nY = 0x48`
@@ -580,30 +651,56 @@ export function renderHudFrame(
     for (let idx = 0; idx < samePartyAllies.length; idx++) {
       const member = samePartyAllies[idx]!
       const lifePct = Number(member.lifePct ?? 100)
-      ctx.fillStyle = 'rgba(16, 16, 20, 0.82)'
-      ctx.fillRect(slotX, 13, 48, 48)
-      ctx.strokeStyle = member.hostile ? '#c02020' : '#7a6840'
-      ctx.strokeRect(slotX + 0.5, 13.5, 47, 47)
-
-      drawPortraitLifeBar113c(ctx, slotX + 1, lifePct)
-
       const classIcon = member.portraitIcon || resolvePlayerClassPortraitIcon(member.charClass)
       const mRect =
         internal.portraitRects[classIcon] || internal.portraitRects[String(classIcon).toLowerCase()]
-      if (mRect && atlasImg) {
-        ctx.save()
-        ctx.globalAlpha = 0.5
-        ctx.drawImage(atlasImg, mRect.x, mRect.y, mRect.w, mRect.h, slotX + 1, 19, 46, 41)
-        ctx.restore()
-      }
-
       const memberName = String(member.name || `P${member.unitId ?? idx + 1}`)
-      // 0x6FB0AC70 centres the label on nX + 0x16; nX is the cel X (slotX + 1)
-      hud.font.drawText(ctx, memberName, slotX + 1 + 0x16, 0x48 + labelStagger, {
-        font: 'font6',
-        color: 'white',
-        align: 'center',
-      })
+      if (useMobilePortraitFrames) {
+        hud.font.drawText(ctx, memberName, slotX + 24, 10, {
+          font: 'font6',
+          color: 'white',
+          hexColor: '#ebe1cc',
+          weight: 'normal',
+          align: 'center',
+          shadow: true,
+        })
+        drawMobilePortraitFrame(
+          slotX,
+          13,
+          lifePct,
+          () => {
+            if (mRect && atlasImg) {
+              ctx.save()
+              ctx.globalAlpha = 0.65
+              ctx.drawImage(atlasImg, mRect.x, mRect.y, mRect.w, mRect.h, slotX + 4, 16, 40, 38)
+              ctx.restore()
+            }
+          },
+          false,
+          Boolean(member.hostile),
+        )
+      } else {
+        ctx.fillStyle = 'rgba(16, 16, 20, 0.82)'
+        ctx.fillRect(slotX, 13, 48, 48)
+        ctx.strokeStyle = member.hostile ? '#c02020' : '#7a6840'
+        ctx.strokeRect(slotX + 0.5, 13.5, 47, 47)
+
+        drawPortraitLifeBar113c(ctx, slotX + 1, lifePct)
+
+        if (mRect && atlasImg) {
+          ctx.save()
+          ctx.globalAlpha = 0.5
+          ctx.drawImage(atlasImg, mRect.x, mRect.y, mRect.w, mRect.h, slotX + 1, 19, 46, 41)
+          ctx.restore()
+        }
+
+        // 0x6FB0AC70 centres the label on nX + 0x16; nX is the cel X (slotX + 1)
+        hud.font.drawText(ctx, memberName, slotX + 1 + 0x16, 0x48 + labelStagger, {
+          font: 'font6',
+          color: 'white',
+          align: 'center',
+        })
+      }
       labelStagger = labelStagger === 0 ? 0x0a : 0
       slotX += PORTRAIT_STRIP_STRIDE_113C
     }
@@ -611,30 +708,44 @@ export function renderHudFrame(
     // 2. Mercenary (`0x6FB0B930` -> `0x6FB0B5A0`: only living mercenary in `g_pRosterPetList`)
     if (hud.merc && !hud.merc.isDead) {
       const mercLabel = internal.resolveLocalizedMercLabel(hud.merc, hud.lang)
-      hud.font.drawText(ctx, mercLabel, slotX + 24, 9, {
+      const hpPct =
+        (Number(hud.merc.hp ?? 0) * 100) / Math.max(1, Number(hud.merc.maxHp ?? 1))
+      const iconKey = String(hud.merc.iconKey || resolveMercPortraitIcon(hud.merc.classId))
+      const pRect = internal.portraitRects[iconKey] || internal.portraitRects[iconKey.toLowerCase()]
+      const mercHighlight = Boolean(hud.mercPortraitIconOpen113c && hud.worldPanels.gameExpansion !== false)
+      hud.font.drawText(ctx, mercLabel, slotX + 24, useMobilePortraitFrames ? 10 : 9, {
         font: 'font6',
         color: 'gold',
+        hexColor: useMobilePortraitFrames ? '#e6ce9c' : undefined,
+        weight: useMobilePortraitFrames ? 'normal' : undefined,
         align: 'center',
         shadow: true,
       })
 
-      const hpPct =
-        (Number(hud.merc.hp ?? 0) * 100) / Math.max(1, Number(hud.merc.maxHp ?? 1))
-      ctx.fillStyle = 'rgba(16, 16, 20, 0.85)'
-      ctx.fillRect(slotX, 13, 48, 48)
-      // D2Client.dll 0x6FAF5E69 (UI 0x23 `mercPortraitIconOpen113c`): highlight expansion merc portrait icon when active.
-      ctx.strokeStyle =
-        hud.mercPortraitIconOpen113c && hud.worldPanels.gameExpansion !== false
-          ? '#e8c860'
-          : '#8b7344'
-      ctx.strokeRect(slotX + 0.5, 13.5, 47, 47)
+      if (useMobilePortraitFrames) {
+        drawMobilePortraitFrame(
+          slotX,
+          13,
+          hpPct,
+          () => {
+            if (pRect && atlasImg) {
+              ctx.drawImage(atlasImg, pRect.x, pRect.y, pRect.w, pRect.h, slotX + 4, 16, 40, 38)
+            }
+          },
+          mercHighlight,
+        )
+      } else {
+        ctx.fillStyle = 'rgba(16, 16, 20, 0.85)'
+        ctx.fillRect(slotX, 13, 48, 48)
+        // D2Client.dll 0x6FAF5E69 (UI 0x23 `mercPortraitIconOpen113c`): highlight expansion merc portrait icon when active.
+        ctx.strokeStyle = mercHighlight ? '#e8c860' : '#8b7344'
+        ctx.strokeRect(slotX + 0.5, 13.5, 47, 47)
 
-      drawPortraitLifeBar113c(ctx, slotX + 1, hpPct)
+        drawPortraitLifeBar113c(ctx, slotX + 1, hpPct)
 
-      const iconKey = String(hud.merc.iconKey || resolveMercPortraitIcon(hud.merc.classId))
-      const pRect = internal.portraitRects[iconKey] || internal.portraitRects[iconKey.toLowerCase()]
-      if (pRect && atlasImg) {
-        ctx.drawImage(atlasImg, pRect.x, pRect.y, pRect.w, pRect.h, slotX + 1, 19, 46, 41)
+        if (pRect && atlasImg) {
+          ctx.drawImage(atlasImg, pRect.x, pRect.y, pRect.w, pRect.h, slotX + 1, 19, 46, 41)
+        }
       }
       slotX += 56
     }
@@ -645,50 +756,93 @@ export function renderHudFrame(
         const summon = hud.summonPortraits[sIdx]
         if (!summon) continue
         const sLabel = String(summon.label || '')
-        hud.font.drawText(ctx, sLabel, slotX + 24, 9, {
+        hud.font.drawText(ctx, sLabel, slotX + 24, useMobilePortraitFrames ? 10 : 9, {
           font: 'font6',
           color: 'white',
+          hexColor: useMobilePortraitFrames ? '#ebe1cc' : undefined,
+          weight: useMobilePortraitFrames ? 'normal' : undefined,
           align: 'center',
+          shadow: useMobilePortraitFrames,
         })
 
-        const sFrameY = summon.drawHp ? 13 : 18
-        const sFrameH = summon.drawHp ? 48 : 43
-        ctx.fillStyle = 'rgba(16, 16, 20, 0.85)'
-        ctx.fillRect(slotX, sFrameY, 48, sFrameH)
-        ctx.strokeStyle = '#6c5838'
-        ctx.strokeRect(slotX + 0.5, sFrameY + 0.5, 47, sFrameH - 1)
-
-        if (summon.drawHp) {
-          drawPortraitLifeBar113c(ctx, slotX + 1, Number(summon.lifePct ?? 100))
-        }
-
-        if (summon.customPortrait) {
-          ctx.drawImage(
-            summon.customPortrait,
-            0,
-            0,
-            summon.customPortrait.width,
-            summon.customPortrait.height,
-            slotX + 1,
-            19,
-            46,
-            41,
+        if (useMobilePortraitFrames) {
+          drawMobilePortraitFrame(
+            slotX,
+            13,
+            summon.drawHp ? Number(summon.lifePct ?? 100) : null,
+            () => {
+              if (summon.customPortrait) {
+                ctx.drawImage(
+                  summon.customPortrait,
+                  0,
+                  0,
+                  summon.customPortrait.width,
+                  summon.customPortrait.height,
+                  slotX + 4,
+                  16,
+                  40,
+                  38,
+                )
+              } else {
+                const sRect =
+                  internal.portraitRects[summon.iconKey] ||
+                  internal.portraitRects[String(summon.iconKey).toLowerCase()]
+                if (sRect && atlasImg) {
+                  ctx.drawImage(atlasImg, sRect.x, sRect.y, sRect.w, sRect.h, slotX + 4, 16, 40, 38)
+                }
+              }
+            },
           )
-        } else {
-          const sRect =
-            internal.portraitRects[summon.iconKey] ||
-            internal.portraitRects[String(summon.iconKey).toLowerCase()]
-          if (sRect && atlasImg) {
-            ctx.drawImage(atlasImg, sRect.x, sRect.y, sRect.w, sRect.h, slotX + 1, 19, 46, 41)
+          if (summon.iconType === 2 || summon.count > 1) {
+            hud.font.drawText(ctx, String(summon.count), slotX + 44, 52, {
+              font: 'font6',
+              color: 'white',
+              hexColor: '#f3ebda',
+              weight: 'normal',
+              align: 'right',
+              shadow: true,
+            })
           }
-        }
+        } else {
+          const sFrameY = summon.drawHp ? 13 : 18
+          const sFrameH = summon.drawHp ? 48 : 43
+          ctx.fillStyle = 'rgba(16, 16, 20, 0.85)'
+          ctx.fillRect(slotX, sFrameY, 48, sFrameH)
+          ctx.strokeStyle = '#6c5838'
+          ctx.strokeRect(slotX + 0.5, sFrameY + 0.5, 47, sFrameH - 1)
 
-        if (summon.iconType === 2 || summon.count > 1) {
-          hud.font.drawText(ctx, String(summon.count), slotX + 4, 30, {
-            font: 'font6',
-            color: 'white',
-            align: 'left',
-          })
+          if (summon.drawHp) {
+            drawPortraitLifeBar113c(ctx, slotX + 1, Number(summon.lifePct ?? 100))
+          }
+
+          if (summon.customPortrait) {
+            ctx.drawImage(
+              summon.customPortrait,
+              0,
+              0,
+              summon.customPortrait.width,
+              summon.customPortrait.height,
+              slotX + 1,
+              19,
+              46,
+              41,
+            )
+          } else {
+            const sRect =
+              internal.portraitRects[summon.iconKey] ||
+              internal.portraitRects[String(summon.iconKey).toLowerCase()]
+            if (sRect && atlasImg) {
+              ctx.drawImage(atlasImg, sRect.x, sRect.y, sRect.w, sRect.h, slotX + 1, 19, 46, 41)
+            }
+          }
+
+          if (summon.iconType === 2 || summon.count > 1) {
+            hud.font.drawText(ctx, String(summon.count), slotX + 4, 30, {
+              font: 'font6',
+              color: 'white',
+              align: 'left',
+            })
+          }
         }
         slotX += 56
       }
@@ -1128,8 +1282,29 @@ export function renderHudFrame(
     const xpState = internal.buildControlBarState()
     hud.xpRate.record(xpState.xp, nowMs)
     hud.xpGains.record(xpState.xp, nowMs)
-    if (hud.leftPanel === 'none' && hud.rightPanel === 'none' && !hud.worldPanels.escapeMenuOpen) {
-      const gainAnchor = drawXpBar(ctx, hud.font, xpState, profile.width, overlayLang, { perHour: hud.xpRate.perHour(nowMs), mouseX: hud.mouseX, mouseY: hud.mouseY, rightLimit: automapFootprint?.titleLeft ?? profile.width })
+    const railExpandedAtTop =
+      compactMetrics !== null &&
+      resolveTouchHudContext(hud) === 'world' &&
+      !hud.touchControls.utilityBarCollapsed &&
+      compactMetrics.topUtilityBar.y < 36
+    const gripAtTop =
+      compactMetrics !== null &&
+      resolveTouchHudContext(hud) === 'world' &&
+      compactMetrics.utilityGrip.y < 36
+    const mobileTopLeftBound =
+      railExpandedAtTop && gripAtTop
+        ? Math.min(compactMetrics.utilityGrip.x, compactMetrics.moreUtilityBtn.x)
+        : railExpandedAtTop
+          ? compactMetrics.moreUtilityBtn.x
+          : gripAtTop
+            ? compactMetrics.utilityGrip.x
+            : profile.width
+    const xpRightLimit = Math.min(automapFootprint?.titleLeft ?? profile.width, mobileTopLeftBound - 6)
+    const xpFitsTopBar =
+      mobileTopLeftBound >= profile.width ||
+      Math.round((profile.width - 300) / 2) + 300 <= mobileTopLeftBound - 6
+    if (hud.leftPanel === 'none' && hud.rightPanel === 'none' && !hud.worldPanels.escapeMenuOpen && xpFitsTopBar) {
+      const gainAnchor = drawXpBar(ctx, hud.font, xpState, profile.width, overlayLang, { perHour: hud.xpRate.perHour(nowMs), mouseX: hud.mouseX, mouseY: hud.mouseY, rightLimit: xpRightLimit })
       if (gainAnchor) drawXpGains(ctx, hud.font, hud.xpGains, nowMs, gainAnchor)
     }
   }
@@ -1222,6 +1397,7 @@ export function renderHudFrame(
       showManaText: hud.globes.manaTextPinned,
       beltMaxRows: hud.belt.maxRows,
       marginRightPx: safeInsets.right,
+      portraitRight: compactOpts?.portraitRight,
       itemRects: internal.itemRects,
     })
   } else {
@@ -1349,7 +1525,15 @@ export function renderHudFrame(
 
   // 7b. Mobile Left-Thumb Dynamic / Fixed Joystick Overlay (Mobile Phase 2, Issue #1382)
   if (hud.touchControls.enabled && resolveTouchHudContext(hud) === 'world') {
-    hud.touchControls.drawJoystick(ctx, hud.font, hud.lang, profile.width, profile.height, nowMs)
+    hud.touchControls.drawJoystick(
+      ctx,
+      hud.font,
+      hud.lang,
+      profile.width,
+      profile.height,
+      nowMs,
+      internal.images.get('mobileHudAtlas'),
+    )
   }
 
   // 8. Town NPC Stone Interaction Menu (`npcmenu.cpp` + `dialog.cpp` + `boxpieces.dc6`)

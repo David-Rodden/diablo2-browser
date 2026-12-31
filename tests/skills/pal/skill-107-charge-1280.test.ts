@@ -11,7 +11,7 @@ describe('Issue #1280: Paladin Charge (#107) dash displacement, state 18 (skill_
     expect(world.isSelfMeleeSkill(151)).toBe(false)
   })
 
-  it('2. SkillOn with Charge (#107) on a distant monster immediately starts Charge dash (state 18, 1.125 sub-tiles/tick) and stops at target', () => {
+  it('2. SkillOn with Charge (#107) on a distant monster immediately starts Charge dash (state 18, 1.40625 sub-tiles/tick) and stops at target', () => {
     const world = new ClientWorld()
     world.selfId = 1
     world.areaId = 2
@@ -43,19 +43,20 @@ describe('Issue #1280: Paladin Charge (#107) dash displacement, state 18 (skill_
     expect(pal.castState?.skillId).toBe(107)
     expect(pal.states.has(18)).toBe(true)
 
-    // 1.13c Charge step speed = 1.125 sub-tiles/tick
-    // 2 ticks = 2.25 sub-tiles (5002.25)
+    // 1.13c Charge step speed with naked player base stat67=100 (D2Client 0x6FADC0C2 / D2Game 0x6FCB97B8):
+    // totalPct = 150 + max(50, 100) = 250 -> trunc((9 << 8) * 250 / 100) / 4096 = 1.40625 sub-tiles/tick
+    // 2 ticks = 2.8125 sub-tiles (5002.8125)
     for (let t = 1; t <= 2; t++) {
       world.tick(40, 1000 + t * 40)
     }
-    expect(pal.x).toBeCloseTo(5002.25, 5)
-    expect(world.self.x).toBeCloseTo(5002.25, 5)
+    expect(pal.x).toBeCloseTo(5002.8125, 5)
+    expect(world.self.x).toBeCloseTo(5002.8125, 5)
     expect(pal.states.has(18)).toBe(true)
 
     for (let t = 3; t <= 4; t++) {
       world.tick(40, 1000 + t * 40)
     }
-    // At tick 4, reaches melee range of Skeleton -> clears state 18 & dash flags and advances SQ to impact strike phase (0x6FADB7D2)
+    // Reaches melee range of Skeleton -> clears state 18 & dash flags and advances SQ to impact strike phase (0x6FADB7D2)
     expect(pal.states.has(18)).toBe(false)
     expect(world.self.states.has(18)).toBe(false)
     expect((pal.usedSkillFlags ?? 0) & 0x1003).toBe(0)
@@ -154,9 +155,9 @@ describe('Issue #1280: Paladin Charge (#107) dash displacement, state 18 (skill_
     ;(world as any).applySkillCastToUnit(pal, 107, 5010, 5000, 1, true, 3000)
     expect(pal.states.has(18)).toBe(true)
 
-    // Tick 1: moves from 5000 -> 5001.125 (unblocked)
+    // Tick 1: moves from 5000 -> 5001.40625 (unblocked, + pattern at floor(5001.40625)=5001 spans 5000..5002)
     world.tick(40, 3040)
-    expect(pal.x).toBeCloseTo(5001.125, 5)
+    expect(pal.x).toBeCloseTo(5001.40625, 5)
     expect(pal.states.has(18)).toBe(true)
 
     // Tick 2: stepping into 5002 hits obstacle (5003, 5000) via `+` pattern -> 0x6FADB830 clears state 18 & truncates dwFrameRemain=0x100
@@ -186,10 +187,10 @@ describe('Issue #1280: Paladin Charge (#107) dash displacement, state 18 (skill_
     ;(world as any).applySkillCastToUnit(pal, 107, 5015, 5000, 1, true, 4000)
     expect(pal.states.has(18)).toBe(true)
 
-    // Advance 2 ticks to x = 5002.25
+    // Advance 2 ticks to x = 5002.8125 (1.40625 sub-tiles/tick)
     world.tick(40, 4040)
     world.tick(40, 4080)
-    expect(pal.x).toBeCloseTo(5002.25, 5)
+    expect(pal.x).toBeCloseTo(5002.8125, 5)
 
     // Server sends lagging LifeMana packet from origin (x: 5000, y: 5000) with potion vitals update
     world.apply({
@@ -203,7 +204,7 @@ describe('Issue #1280: Paladin Charge (#107) dash displacement, state 18 (skill_
     // Vitals updated, but position was NOT snapped back to 5000!
     expect(world.self.life).toBe(500)
     expect(world.self.mana).toBe(200)
-    expect(pal.x).toBeCloseTo(5002.25, 5)
-    expect(world.self.x).toBeCloseTo(5002.25, 5)
+    expect(pal.x).toBeCloseTo(5002.8125, 5)
+    expect(world.self.x).toBeCloseTo(5002.8125, 5)
   })
 })

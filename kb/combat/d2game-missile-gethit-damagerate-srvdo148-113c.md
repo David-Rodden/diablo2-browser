@@ -29,14 +29,14 @@ Authoritative disassembly and MPQ table cross-verification against Diablo II: Lo
 
 - Calls `SUNITDMG_CheckBlockDodgeEvade` (`0x6FCFB790`), returning bitmask `al`:
   - `0x01`: Shield Block
-  - `0x02`: Dodge
-  - `0x04`: Evade
-  - `0x08`: Avoid
+  - `0x02`: Avoid
+  - `0x04`: Dodge
+  - `0x08`: Evade
   - `0x10`: Weapon Block
 - At `0x6FC5AF09..0x6FC5AF3B`:
   - If `(al & 0x1F) != 0` AND `MissilesTxt.GetHit == 0` (`test BYTE PTR [ecx + 0x18], dl == 0`) AND `MissilesTxt.KnockBack == 0` (`BYTE PTR [ebx + 0xAE] == 0`):
     - Clears `RESULTFLAG_HIT` (`and edx, 0xFFFE`), sets `RESULTFLAG_SOFTHIT` (`or edx, 0x4000`), and masks `and eax, 0xFFFFFFE0`.
-    - Because `al & 0x1F` is cleared before `0x6FC5AF3E..0x6FC5AF54`, `RESULTFLAG_BLOCK (0x0010)`, `RESULTFLAG_DODGE (0x0100)`, and `RESULTFLAG_AVOID (0x0200)` are NOT set, so blocking or avoiding a `GetHit == 0 && KnockBack == 0` stream negates the tick's damage without locking the defender into `PLRMODE_BLOCK` / `MONMODE_BLOCK`.
+    - Because `al & 0x1F` is cleared before `0x6FC5AF3E..0x6FC5AF54`, `RESULTFLAG_BLOCK (0x0010)`, `RESULTFLAG_DODGE (0x0080)`, `RESULTFLAG_AVOID (0x0100)`, and `RESULTFLAG_EVADE (0x0200)` are NOT set, so blocking or avoiding a `GetHit == 0 && KnockBack == 0` stream negates the tick's damage without locking the defender into `PLRMODE_BLOCK` / `MONMODE_BLOCK`.
 
 ### 1.3 `DamageRate` (`STAT_DAMAGE_FRAMERATE = 327`, `0x6FC5AFAB..0x6FC5AFB6` -> `0x6FCFC13B`)
 

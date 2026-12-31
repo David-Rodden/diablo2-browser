@@ -36,7 +36,7 @@ import {
 import { CANONICAL_RUNES_TABLE, checkRunewordMatch, RUNE_CODE_TO_NAME } from '../../common/items/runeword.ts'
 import { getEmbeddedDropTables } from '../../common/items/embedded-drop-tables.ts'
 import { isA } from '../../common/items/item-types.ts'
-import { formatPropertyCode } from '../../common/items/item-tooltip.ts'
+import { formatPropertyCode, mergeFormattedProcStatLines } from '../../common/items/item-tooltip.ts'
 import { translateItemName } from '../../common/i18n/tooltip-i18n.ts'
 
 import {
@@ -2186,14 +2186,15 @@ function insertStatLinesBeforeSocketLine(
   existing: readonly { text: string; color?: D2ColorCode }[],
   added: readonly { text: string; color?: D2ColorCode }[],
 ): { text: string; color?: D2ColorCode }[] {
-  if (added.length === 0) return [...existing]
+  if (added.length === 0) return mergeFormattedProcStatLines(existing)
   const sockIdx = existing.findIndex(s =>
     /^(?:带插槽|凹槽|Socketed)\s*\(\d+\)$/i.test(s.text.trim()),
   )
   if (sockIdx === -1) {
-    return [...existing, ...added]
+    return mergeFormattedProcStatLines([...existing, ...added])
   }
-  return [...existing.slice(0, sockIdx), ...added, ...existing.slice(sockIdx)]
+  const mergedBefore = mergeFormattedProcStatLines([...existing.slice(0, sockIdx), ...added])
+  return [...mergedBefore, ...existing.slice(sockIdx)]
 }
 
 function inferCandidateRunewordItemTypes(

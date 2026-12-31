@@ -120,6 +120,7 @@ import {
   writeFileAtomic,
   type PlayRecordingManifestEntry,
 } from './play-recording-manifest.ts'
+import { buildHeadlessOracleEnv } from './wine-prefix-pool.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(HERE, '../..')
@@ -1289,13 +1290,20 @@ async function verifyAndMaybePersistOracle(
   }
 
   console.log(`[${name}] Running real 1.13c DLL under headless Wine (${bundle.scenario.frames} frames)...`)
+  const oracleTmp = join(runDir, 'tmp')
+  mkdirSync(oracleTmp, { recursive: true })
+  const oracleEnv = buildHeadlessOracleEnv(process.env, {
+    oraclePrefix: '',
+    tmpDir: oracleTmp,
+  })
   const run = spawnSync(
     join(REPO_ROOT, 'tools/oracle/run-headless-oracle.sh'),
     [scenarioPath, rawTracePath],
-    { cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+    { cwd: REPO_ROOT, env: oracleEnv, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
   )
   if (run.status !== 0 || !existsSync(rawTracePath)) {
-    const errMsg = `Real 1.13c DLL run failed (rc=${String(run.status)}):\n${run.stderr.slice(-4000)}`
+    const stderrTail = (run.stderr ?? String(run.error ?? run.signal ?? '')).slice(-4000)
+    const errMsg = `Real 1.13c DLL run failed (rc=${String(run.status)}, signal=${String(run.signal)}):\n${stderrTail}`
     if (!opts.allowDiverged) throw new Error(errMsg)
     return { ...baseReport, zeroDivergence: false, error: errMsg }
   }
